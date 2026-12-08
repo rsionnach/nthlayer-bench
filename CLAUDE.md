@@ -95,6 +95,11 @@ operator work.
     and making it a runtime dependency of three wheels — more surface than the
     duplication costs [opensrm-p3bm].
 
+    A commit that only raises the floor (and relocks) is typed `chore(deps):`,
+    not `fix:`. `chore` is hidden in `release-please-config.json`, so the bump
+    alone cuts no release and ships with this repo's next real change; a
+    `fix:` bump cuts a release that changes nothing for anyone [opensrm-nkve].
+
 ## Where to find detail
 
 - Source layout, per-feature design decisions, test-suite
