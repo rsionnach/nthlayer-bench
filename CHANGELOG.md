@@ -6,6 +6,19 @@ across the ecosystem under the v1.5 epic plan; we did not reconstruct phase-by-p
 git history because that history did not exist as commits at the time the work
 was being done. This narrative is the honest substitute.
 
+## [1.7.20](https://github.com/rsionnach/nthlayer-bench/compare/v1.7.19...v1.7.20) (2026-12-08)
+
+
+### Bug Fixes
+
+* nthlayer-common floor is 5.16.0, the version tested (opensrm-onrc) ([dc5c8e0](https://github.com/rsionnach/nthlayer-bench/commit/dc5c8e0ee4e2cb5c02d55f76f83f851f5775c939))
+* require nthlayer-common 5.17.0 (opensrm-hnkj) ([4a8f903](https://github.com/rsionnach/nthlayer-bench/commit/4a8f9033f7e8d6c40580f534e50ed0b45a328a97))
+
+
+### Documentation
+
+* README stops claiming approve/reject and lease writes ([4eb0ec4](https://github.com/rsionnach/nthlayer-bench/commit/4eb0ec495c4acf5141bdbe55a2b2aec9687292cc))
+
 ## [1.7.19](https://github.com/rsionnach/nthlayer-bench/compare/v1.7.18...v1.7.19) (2026-11-04)
 
 
