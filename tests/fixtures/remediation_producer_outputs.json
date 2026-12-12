@@ -1,0 +1,246 @@
+{
+  "remediation_degraded": {
+    "chain_depth": 0,
+    "created_at": "2026-12-12T22:53:57.228164+00:00",
+    "decision_id": null,
+    "id": "vrd-2026-12-12-fd030e42-00003",
+    "judgment": {
+      "action": "escalate",
+      "confidence": 0.0,
+      "dimensions": null,
+      "reasoning": "Agent operating in degraded mode: model call timed out",
+      "score": null,
+      "tags": [
+        "degraded",
+        "human-takeover-required"
+      ]
+    },
+    "lineage": {
+      "children": [],
+      "context": [
+        "vrd-anchor-breach"
+      ],
+      "parent": "vrd-anchor-breach"
+    },
+    "metadata": {
+      "cost_currency": null,
+      "cost_tokens": null,
+      "custom": {
+        "proposed_action": null,
+        "target": null
+      },
+      "latency_ms": null,
+      "ttl": 7776000
+    },
+    "outcome": {
+      "closed_at": null,
+      "ground_truth": null,
+      "override": null,
+      "resolution": null,
+      "status": "pending"
+    },
+    "parent_ids": [
+      "vrd-anchor-breach"
+    ],
+    "pipeline_latency_ms": null,
+    "producer": {
+      "instance": null,
+      "model": "canned",
+      "prompt_version": null,
+      "system": "nthlayer-respond"
+    },
+    "relations": [],
+    "service": "payment-api",
+    "subject": {
+      "agent": null,
+      "content_hash": null,
+      "environment": null,
+      "ref": "INC-2026-0001",
+      "service": "payment-api",
+      "summary": "DEGRADED: Manual remediation required \u2014 see correlation verdict for recommended actions",
+      "type": "remediation"
+    },
+    "type": "remediation",
+    "version": 1
+  },
+  "remediation_no_action": {
+    "chain_depth": 0,
+    "created_at": "2026-12-12T22:53:57.180134+00:00",
+    "decision_id": null,
+    "id": "vrd-2026-12-12-c68d37d6-00002",
+    "judgment": {
+      "action": "flag",
+      "confidence": 0.4,
+      "dimensions": null,
+      "reasoning": "No safe action fits.",
+      "score": null,
+      "tags": null
+    },
+    "lineage": {
+      "children": [],
+      "context": [
+        "vrd-anchor-breach"
+      ],
+      "parent": "vrd-anchor-breach"
+    },
+    "metadata": {
+      "cost_currency": null,
+      "cost_tokens": null,
+      "custom": {
+        "proposed_action": null,
+        "target": null
+      },
+      "latency_ms": null,
+      "ttl": 7776000
+    },
+    "outcome": {
+      "closed_at": null,
+      "ground_truth": null,
+      "override": null,
+      "resolution": null,
+      "status": "pending"
+    },
+    "parent_ids": [
+      "vrd-anchor-breach"
+    ],
+    "pipeline_latency_ms": null,
+    "producer": {
+      "instance": null,
+      "model": "canned",
+      "prompt_version": null,
+      "system": "nthlayer-respond"
+    },
+    "relations": [],
+    "service": "payment-api",
+    "subject": {
+      "agent": null,
+      "content_hash": null,
+      "environment": null,
+      "ref": "INC-2026-0001",
+      "service": "payment-api",
+      "summary": "No safe action fits",
+      "type": "remediation"
+    },
+    "type": "remediation",
+    "version": 1
+  },
+  "remediation_proposed": {
+    "chain_depth": 0,
+    "created_at": "2026-12-12T22:53:57.168502+00:00",
+    "decision_id": null,
+    "id": "vrd-2026-12-12-84017a93-00001",
+    "judgment": {
+      "action": "flag",
+      "confidence": 0.82,
+      "dimensions": null,
+      "reasoning": "Deploy correlates with the breach.",
+      "score": null,
+      "tags": null
+    },
+    "lineage": {
+      "children": [],
+      "context": [
+        "vrd-anchor-breach"
+      ],
+      "parent": "vrd-anchor-breach"
+    },
+    "metadata": {
+      "cost_currency": null,
+      "cost_tokens": null,
+      "custom": {
+        "proposed_action": "rollback",
+        "target": "payment-api"
+      },
+      "latency_ms": null,
+      "ttl": 7776000
+    },
+    "outcome": {
+      "closed_at": null,
+      "ground_truth": null,
+      "override": null,
+      "resolution": null,
+      "status": "pending"
+    },
+    "parent_ids": [
+      "vrd-anchor-breach"
+    ],
+    "pipeline_latency_ms": null,
+    "producer": {
+      "instance": null,
+      "model": "canned",
+      "prompt_version": null,
+      "system": "nthlayer-respond"
+    },
+    "relations": [],
+    "service": "payment-api",
+    "subject": {
+      "agent": null,
+      "content_hash": null,
+      "environment": null,
+      "ref": "INC-2026-0001",
+      "service": "payment-api",
+      "summary": "rollback on payment-api (requires approval)",
+      "type": "remediation"
+    },
+    "type": "remediation",
+    "version": 1
+  },
+  "triage": {
+    "chain_depth": 0,
+    "created_at": "2026-12-12T22:53:57.229767+00:00",
+    "decision_id": null,
+    "id": "vrd-2026-12-12-58da2bda-00004",
+    "judgment": {
+      "action": "flag",
+      "confidence": 0.7,
+      "dimensions": null,
+      "reasoning": "Error rate breach.",
+      "score": null,
+      "tags": null
+    },
+    "lineage": {
+      "children": [],
+      "context": [
+        "vrd-anchor-breach"
+      ],
+      "parent": "vrd-anchor-breach"
+    },
+    "metadata": {
+      "cost_currency": null,
+      "cost_tokens": null,
+      "custom": {},
+      "latency_ms": null,
+      "ttl": 7776000
+    },
+    "outcome": {
+      "closed_at": null,
+      "ground_truth": null,
+      "override": null,
+      "resolution": null,
+      "status": "pending"
+    },
+    "parent_ids": [
+      "vrd-anchor-breach"
+    ],
+    "pipeline_latency_ms": null,
+    "producer": {
+      "instance": null,
+      "model": "canned",
+      "prompt_version": null,
+      "system": "nthlayer-respond"
+    },
+    "relations": [],
+    "service": "payment-api",
+    "subject": {
+      "agent": null,
+      "content_hash": null,
+      "environment": null,
+      "ref": "INC-2026-0001",
+      "service": "payment-api",
+      "summary": "SEV-2: Error rate breach",
+      "type": "triage"
+    },
+    "type": "triage",
+    "version": 1
+  }
+}

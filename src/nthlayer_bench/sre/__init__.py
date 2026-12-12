@@ -48,6 +48,15 @@ from nthlayer_bench.sre.reasoning_capture import (
     submit_operator_note,
     submit_operator_note_verdict,
 )
+from nthlayer_bench.sre.remediation_reject import (
+    Ineligible,
+    RejectOutcome,
+    RejectTarget,
+    build_reject_override,
+    load_reject_target,
+    reject_and_close,
+    reject_target,
+)
 from nthlayer_bench.sre.write_queue import (
     DrainResult,
     PendingNote,
@@ -113,6 +122,14 @@ __all__ = [
     "operator_note_from_verdict",
     "submit_operator_note",
     "submit_operator_note_verdict",
+    # remediation reject
+    "Ineligible",
+    "RejectOutcome",
+    "RejectTarget",
+    "build_reject_override",
+    "load_reject_target",
+    "reject_and_close",
+    "reject_target",
     # write queue
     "DrainResult",
     "PendingNote",

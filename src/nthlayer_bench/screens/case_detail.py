@@ -9,9 +9,15 @@ Two-pane layout:
 
 Reachable directly via ``--case-id`` (BenchApp pushes this screen on
 mount) or by selecting a case in the case bench. Press ``r`` for the
-post-incident review; ``escape`` returns to the previous screen.
+post-incident review, ``x`` to reject respond's pending remediation
+proposal and close the case (opensrm-5rjv); ``escape`` returns to the
+previous screen.
 """
 from __future__ import annotations
+
+import asyncio
+from datetime import datetime, timezone
+from functools import partial
 
 from textual.app import ComposeResult
 from textual.binding import Binding
@@ -21,6 +27,19 @@ from textual.widgets import Footer, Header, Static
 
 from nthlayer_common.api_client import CoreAPIClient
 
+from nthlayer_bench.screens.reject_proposal import RejectProposalScreen
+from nthlayer_bench.sre.brief import BriefError
+from nthlayer_bench.sre.remediation_reject import (
+    INELIGIBLE_MESSAGES,
+    OUTCOME_MESSAGES,
+    RETRYABLE,
+    Ineligible,
+    RejectOutcome,
+    RejectTarget,
+    build_reject_override,
+    load_reject_target,
+    reject_and_close,
+)
 from nthlayer_bench.widgets.case_brief import CaseBriefPanel
 from nthlayer_bench.widgets.reasoning_capture import ReasoningCapturePanel
 
@@ -32,6 +51,7 @@ class CaseDetailScreen(Screen):
         Binding("escape", "app.pop_screen", "Back"),
         Binding("q", "app.pop_screen", "Back", show=False),
         Binding("r", "open_review", "Review"),
+        Binding("x", "reject_proposal", "Reject proposal"),
     ]
 
     def action_open_review(self) -> None:
@@ -71,6 +91,13 @@ class CaseDetailScreen(Screen):
         super().__init__()
         self._client = client
         self._case_id = case_id
+        # One reject at a time; a second ``x`` while one is in flight is
+        # dropped, as the pollers skip when locked (CLAUDE.md rule 4).
+        self._reject_lock = asyncio.Lock()
+        # A reject core did not finish (RETRYABLE): the next ``x`` replays
+        # this exact body, which core accepts as an identical override.
+        self._pending_reject: tuple[RejectTarget, dict] | None = None
+        self.last_reject_outcome: RejectOutcome | None = None
 
     @property
     def case_id(self) -> str:
@@ -78,6 +105,46 @@ class CaseDetailScreen(Screen):
         to compare the topmost screen's case against an incoming
         selection without reaching into private attrs."""
         return self._case_id
+
+    async def action_reject_proposal(self) -> None:
+        """Offer to reject respond's pending remediation proposal."""
+        if self._reject_lock.locked():
+            return
+        async with self._reject_lock:
+            if self._pending_reject is not None:
+                await self._submit_reject(*self._pending_reject)
+                return
+            try:
+                target = await load_reject_target(self._client, self._case_id)
+            except BriefError as exc:
+                self.notify(f"Could not read the case: {exc}", severity="error", markup=False)
+                return
+            if isinstance(target, Ineligible):
+                self.notify(INELIGIBLE_MESSAGES[target], severity="warning", markup=False)
+                return
+            self.app.push_screen(
+                RejectProposalScreen(target),
+                callback=partial(self._on_reject_confirmed, target),
+            )
+
+    async def _on_reject_confirmed(self, target: RejectTarget, reason: str | None) -> None:
+        if reason is None:
+            return
+        if self._reject_lock.locked():
+            self.notify("Another reject is in flight; nothing was sent. Press x again.",
+                        severity="warning", markup=False)
+            return
+        async with self._reject_lock:
+            # Built once: a retry must replay this body exactly.
+            body = build_reject_override(target, reason, now=datetime.now(timezone.utc))
+            await self._submit_reject(target, body)
+
+    async def _submit_reject(self, target: RejectTarget, body: dict) -> None:
+        outcome = await reject_and_close(self._client, target, body)
+        self.last_reject_outcome = outcome
+        self._pending_reject = (target, body) if outcome in RETRYABLE else None
+        severity, message = OUTCOME_MESSAGES[outcome]
+        self.notify(message, severity=severity, markup=False)
 
     def compose(self) -> ComposeResult:
         yield Header()

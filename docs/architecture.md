@@ -63,12 +63,16 @@ src/nthlayer_bench/
   write_queue=app.write_queue)`. Passes `write_queue` via
   `getattr(self.app, "write_queue", None)` — falls back to None for
   legacy inline-error behaviour if app doesn't expose one. escape/q →
-  `pop_screen`; r → push CaseReviewScreen (deferred import). `case_id`
+  `pop_screen`; r → push CaseReviewScreen (deferred import); x →
+  `action_reject_proposal` (see `remediation_reject` below). `case_id`
   property used by double-push guard. Never constructs its own
   CoreAPIClient (uses `app.client`).
 - `case_review.py` — CaseReviewScreen: single-pane with
   CaseReviewPanel; escape/q → `pop_screen`; pushed from
   CaseDetailScreen via `r` key.
+- `reject_proposal.py` — RejectProposalScreen (ModalScreen[str|None]):
+  names the proposal (`describe_proposal`, markup=False), takes an
+  optional reason; Enter dismisses with the reason, escape with None.
 - `situation_board.py` — SituationBoardScreen: system-state-at-a-glance
   dashboard; pushed from CaseBenchScreen via `s`; escape/q →
   `pop_screen`; composes SituationBoardPanel. Never constructs its own
@@ -126,6 +130,12 @@ src/nthlayer_bench/
   legacy producers). submit normalises empty/whitespace author →
   DEFAULT_AUTHOR. ReasoningCaptureError(BriefError). Spec:
   opensrm-81rn.4.
+- `remediation_reject.py` — `load_reject_target(client, case_id) ->
+  RejectTarget | Ineligible`; pure `reject_target(case, chain)`;
+  `build_reject_override(target, reason, *, now, reviewer)` (OverrideEvent
+  body); `reject_and_close(client, target, body) -> RejectOutcome`;
+  `INELIGIBLE_MESSAGES`, `OUTCOME_MESSAGES`, `RETRYABLE`,
+  `describe_proposal`. Design under "Per-feature design".
 - `situation_board.py` — `fetch_situation_board(client,
   breach_limit=10) -> SituationBoardView`;
   `render_situation_board(view) -> str`. Dataclasses:
@@ -257,7 +267,10 @@ src/nthlayer_bench/
   write queue + escalation integration).
 - `test_cli.py` — `_validate_case_id`: unset/empty/whitespace → None,
   strips whitespace, passes normal IDs, rejects /, ?, #, leading `..`.
-- `test_screens_*.py` — one file per screen.
+- `test_screens_*.py` — one file per screen (`test_screens_reject_proposal.py`
+  drives the reject flow through CaseDetailScreen).
+- `core_read.py`, `threshold_fixtures.py`, `remediation_fixtures.py` —
+  fixture helpers traced to core and to the producers, not to bench.
 - `test_sre_*.py` — one file per SRE logic module; defensive guards
   pinned.
 - `test_widgets_*.py` — one file per widget; lifecycle, error states,
@@ -479,6 +492,42 @@ when core recovers.
 - `ReasoningCapturePanel` falls back to legacy inline-error path when
   `write_queue is None` or `_cached_case is None` (first-submit-
   before-first-refresh) — never silently lose operator work.
+
+### `remediation_reject` — reject a remediation proposal (opensrm-5rjv)
+
+In worker mode respond stops at AWAITING_APPROVAL whenever its
+remediation proposes an action, and nothing resumes it (opensrm-zcup);
+respond resolves only the cases of RESOLVED incidents, so the case stays
+open and learn's retrospective closes as `max_age`. The Bench can reject,
+not approve. Rulings: Rob, 2026-12-12, on opensrm-5rjv.
+
+- A reject is an override of the remediation verdict, as respond's
+  `Coordinator.reject` treats it: `POST /verdicts/{id}/override`
+  (`corrected_action="reject"`, `reviewer` the note author value,
+  `reason` the operator's text, `decision_id` the verdict's or its id),
+  then `PUT /cases/{case}/resolve` with `resolution_id`
+  `override-<id>`, the child core writes. No Bench verdict shape.
+- Eligibility (`reject_target`): case `pending` or `leased`; the newest
+  verdict produced by `nthlayer-respond` (by `created_at`, id) is a
+  remediation with `metadata.custom.proposed_action` set and a pending
+  outcome in effect (`derived.reversed` false). Only respond's verdicts
+  are compared, so an operator note does not hide the action. Each
+  refusal is an `Ineligible` member with its own message.
+- The override body is built once per confirm and kept for retry:
+  core answers an identical replay 200. `UNREACHABLE` and
+  `CASE_NOT_RESOLVED` keep it on the screen and the next `x` replays it
+  with no second dialog; every other outcome clears it. A resolve 409
+  naming our own `override-<id>` counts as closed.
+- Reviewer is sent plain: the Bench's identity is the role label
+  `operator`. Hashing once a real identity exists is opensrm-mww9.
+- Known limits: a reject whose override landed but whose resolve did
+  not, followed by a Bench restart, loses the body; the proposal then
+  reads overridden and the action is not offered. A proposal older than
+  learn's 7-day expiry reads expired (not pending).
+- Fixtures: `tests/fixtures/remediation_producer_outputs.json`, written
+  by `generate_remediation_fixtures.py` running respond's agents in
+  worker mode from the workers checkout; core's read via
+  `tests/core_read.py`.
 
 ### `situation_board` — P4 operator dashboard (opensrm-81rn.2)
 

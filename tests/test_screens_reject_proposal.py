@@ -1,0 +1,195 @@
+"""Tests for the reject-proposal flow on CaseDetailScreen (opensrm-5rjv).
+
+Fixture provenance: ``tests/remediation_fixtures.py``. Assertions are on
+structured state (the screen stack, client calls and their arguments,
+``last_reject_outcome``), never on rendered text.
+"""
+from __future__ import annotations
+
+from unittest.mock import AsyncMock, patch
+
+import pytest
+from nthlayer_common.api_client import APIResult, CoreAPIClient
+from remediation_fixtures import CASE_ID, a_case, chain, produced
+from textual.app import App, ComposeResult
+from textual.widgets import Static
+
+from nthlayer_bench.screens.case_detail import CaseDetailScreen
+from nthlayer_bench.screens.reject_proposal import RejectProposalScreen
+from nthlayer_bench.sre.brief import PagingBrief
+from nthlayer_bench.sre.remediation_reject import RejectOutcome
+
+OK_OVERRIDE = APIResult(ok=True, status_code=200, data={"status": "overridden"})
+OK_RESOLVE = APIResult(ok=True, status_code=200, data={"resolved": True})
+
+
+class _Harness(App):
+    def __init__(self, screen: CaseDetailScreen) -> None:
+        super().__init__()
+        self._screen = screen
+
+    def compose(self) -> ComposeResult:
+        return iter([])
+
+    def on_mount(self) -> None:
+        self.push_screen(self._screen)
+
+
+def _client(rows: list[dict], *, case: dict | None = None,
+            override: list[APIResult] | None = None,
+            resolve: list[APIResult] | None = None) -> AsyncMock:
+    client = AsyncMock(spec=CoreAPIClient)
+    client.get_case.return_value = APIResult(ok=True, status_code=200, data=case or a_case())
+    client.get_verdict.return_value = APIResult(ok=True, status_code=200, data=rows[0])
+    client.get_descendants.return_value = APIResult(ok=True, status_code=200, data=rows[1:])
+    client.apply_override.side_effect = override or [OK_OVERRIDE]
+    client.resolve_case.side_effect = resolve or [OK_RESOLVE]
+    return client
+
+
+def _brief() -> PagingBrief:
+    return PagingBrief(case_id=CASE_ID, service="payment-api", severity=2,
+                       summary="breach", state="remediation_proposed")
+
+
+def _proposal_rows() -> list[dict]:
+    return chain(produced("triage", 1), produced("remediation_proposed", 2))
+
+
+async def _run(client, steps):
+    screen = CaseDetailScreen(client, CASE_ID)
+    app = _Harness(screen)
+    with patch("nthlayer_bench.widgets.case_brief.build_paging_brief",
+               new=AsyncMock(return_value=_brief())):
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            await steps(app, screen, pilot)
+    return screen
+
+
+async def _confirm(pilot, reason: str) -> None:
+    await pilot.press("x")
+    await pilot.pause()
+    for ch in reason:
+        await pilot.press(ch)
+    await pilot.press("enter")
+    await pilot.pause()
+    await pilot.pause()
+
+
+@pytest.mark.asyncio
+async def test_confirm_overrides_then_resolves():
+    rows = _proposal_rows()
+    rem = rows[-1]
+    client = _client(rows)
+
+    async def steps(app, screen, pilot):
+        await pilot.press("x")
+        await pilot.pause()
+        assert isinstance(app.screen, RejectProposalScreen)
+        proposal = app.screen.query_one("#reject-proposal", Static)
+        assert proposal._render_markup is False
+        for ch in "no":
+            await pilot.press(ch)
+        await pilot.press("enter")
+        await pilot.pause()
+        await pilot.pause()
+        assert app.screen is screen
+
+    screen = await _run(client, steps)
+    assert screen.last_reject_outcome is RejectOutcome.CLOSED
+    (verdict_id, body), _ = client.apply_override.await_args
+    assert verdict_id == rem["id"]
+    assert (body["corrected_action"], body["reason"], body["decision_id"]) == ("reject", "no", rem["id"])
+    client.resolve_case.assert_awaited_once_with(CASE_ID, f"override-{rem['id']}")
+
+
+@pytest.mark.asyncio
+async def test_escape_writes_nothing():
+    client = _client(_proposal_rows())
+
+    async def steps(app, screen, pilot):
+        await pilot.press("x")
+        await pilot.pause()
+        assert isinstance(app.screen, RejectProposalScreen)
+        await pilot.press("escape")
+        await pilot.pause()
+        assert app.screen is screen
+
+    screen = await _run(client, steps)
+    client.apply_override.assert_not_awaited()
+    client.resolve_case.assert_not_awaited()
+    assert screen.last_reject_outcome is None
+
+
+@pytest.mark.asyncio
+async def test_ineligible_case_opens_no_dialog():
+    client = _client(chain(produced("remediation_proposed", 1), produced("triage", 2)))
+
+    async def steps(app, screen, pilot):
+        await pilot.press("x")
+        await pilot.pause()
+        assert app.screen is screen
+
+    await _run(client, steps)
+    client.apply_override.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_unreadable_case_opens_no_dialog():
+    client = _client(_proposal_rows())
+    client.get_case.return_value = APIResult(ok=False, status_code=404, error="not_found")
+
+    async def steps(app, screen, pilot):
+        await pilot.press("x")
+        await pilot.pause()
+        assert app.screen is screen
+
+    await _run(client, steps)
+    client.apply_override.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("override", "resolve", "first"), [
+    ([APIResult(ok=False, status_code=0, error="connection_failed"), OK_OVERRIDE],
+     [OK_RESOLVE], RejectOutcome.UNREACHABLE),
+    ([OK_OVERRIDE, OK_OVERRIDE],
+     [APIResult(ok=False, status_code=0, error="connection_failed"), OK_RESOLVE],
+     RejectOutcome.CASE_NOT_RESOLVED),
+])
+async def test_retry_replays_the_same_body(override, resolve, first):
+    client = _client(_proposal_rows(), override=override, resolve=resolve)
+
+    async def steps(app, screen, pilot):
+        await _confirm(pilot, "no")
+        assert screen.last_reject_outcome is first
+        await pilot.press("x")
+        await pilot.pause()
+        await pilot.pause()
+        # The retry needs no second confirmation.
+        assert app.screen is screen
+
+    screen = await _run(client, steps)
+    assert screen.last_reject_outcome is RejectOutcome.CLOSED
+    bodies = [call.args[1] for call in client.apply_override.await_args_list]
+    assert len(bodies) == 2
+    assert bodies[0] == bodies[1]
+
+
+@pytest.mark.asyncio
+async def test_refused_reject_is_not_retried():
+    client = _client(_proposal_rows(),
+                     override=[APIResult(ok=False, status_code=409, error="conflict")])
+
+    async def steps(app, screen, pilot):
+        await _confirm(pilot, "")
+        assert screen.last_reject_outcome is RejectOutcome.OVERRIDE_CONFLICT
+        # A later x reads the case again; the proposal still reads pending
+        # here, so the dialog opens rather than a replay being sent.
+        await pilot.press("x")
+        await pilot.pause()
+        assert isinstance(app.screen, RejectProposalScreen)
+
+    await _run(client, steps)
+    client.resolve_case.assert_not_awaited()
+    assert client.apply_override.await_count == 1
