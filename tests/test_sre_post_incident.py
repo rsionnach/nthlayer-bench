@@ -31,6 +31,10 @@ from nthlayer_bench.sre.post_incident import (
 # Fixture builders                                                     #
 # ------------------------------------------------------------------ #
 
+# _verdict default: take the wire type from subject_type.
+_FROM_SUBJECT = object()
+
+
 def _verdict(
     *,
     verdict_id: str,
@@ -43,13 +47,13 @@ def _verdict(
     producer: str = "nthlayer-respond",
     parent_ids: list[str] | None = None,
     outcome_status: str | None = None,
-    wire_type: str | None = "from_subject",
+    wire_type: str | None | object = _FROM_SUBJECT,
 ) -> dict:
     """A decision as core stores it: common's ``to_dict`` writes the verdict
     type as the top-level ``type``, and core's put_verdict requires one. By
     default it is ``subject_type`` when that is one of common's
     VALID_VERDICT_TYPES; ``wire_type=None`` leaves it out."""
-    if wire_type == "from_subject":
+    if wire_type is _FROM_SUBJECT:
         wire_type = subject_type if subject_type in VALID_VERDICT_TYPES else None
     v = {
         "id": verdict_id,

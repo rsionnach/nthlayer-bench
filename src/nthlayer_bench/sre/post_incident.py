@@ -4,7 +4,8 @@ Walks the full verdict chain from ``case.underlying_verdict`` and assembles
 a structured ``PostIncidentReview`` covering:
 
 - chronological timeline (asc by ``created_at``)
-- worked vs. to-improve classification (from outcome_resolution outcomes)
+- worked vs. to-improve classification (from each decision's outcome in
+  effect, core's derived read)
 - per-verdict accuracy (confidence vs. resolved outcome)
 
 Every field traces to a verdict — no LLM call. Optional action-item
@@ -240,6 +241,9 @@ def _build_accuracy(chain: list[dict]) -> list[VerdictAccuracy]:
         if _outcome_in_effect_id(v) is not None:
             outcome_status = status
         elif status == "overridden" and override_by:
+            # A pre-9pz6 in-place override. Stricter than core's
+            # derived.reversed, which needs no override.by: jmy.19 surfaces
+            # an override only with its attribution, never an empty one.
             outcome_status = "overridden"
 
         judgment = v.get("judgment") or {}

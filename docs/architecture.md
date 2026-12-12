@@ -348,7 +348,8 @@ Migrated from `nthlayer-respond/feat/opensrm-0rg-cli`
   (the latest outcome child) and names that child in
   `derived.outcome_in_effect_id`; when it is set, `outcome_status` is
   that outcome's status. Needs nthlayer-core 4.2.0 or later: against an
-  older core no decision reads as resolved.
+  older core no decision reads as resolved, except a pre-9pz6 in-place
+  override.
 - `_is_outcome_resolution()` checks the top-level `type` (core 4.2.0+
   writes its children with common's `to_dict`, `subject.type` `custom`),
   `subject.type` and `verdict_type`; such rows get no accuracy row.

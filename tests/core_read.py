@@ -1,7 +1,7 @@
 """What core returns for a verdict read, and the outcome child it writes.
 
 Both are COPIES of nthlayer-core's rules, read from its source (4.2.0 to
-4.4.4) and CLAUDE.md hard rule 2, not from bench [opensrm-5lo1, opensrm-i0jq]:
+4.4.4) and nthlayer-core's CLAUDE.md hard rule 2, not from bench [opensrm-5lo1, opensrm-i0jq]:
 
 - ``core_read``: ``store.py`` ``_with_derived``. Every verdict read
   (``get_verdict``, ``query_verdicts``, ``descendants_of``) returns the
