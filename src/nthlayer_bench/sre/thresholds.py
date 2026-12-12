@@ -171,7 +171,12 @@ def format_value(value: object, *, seconds: bool = False) -> str:
     if value is None:
         return "n/a"
     if isinstance(value, numbers.Real) and not isinstance(value, bool):
-        return f"{float(value):.12g}" + ("s" if seconds else "")
+        try:
+            return f"{float(value):.12g}" + ("s" if seconds else "")
+        except OverflowError:
+            # An int beyond float range (only a malformed row carries one)
+            # prints as itself rather than breaking the whole board.
+            pass
     return one_line(value)
 
 

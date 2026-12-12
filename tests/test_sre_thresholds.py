@@ -200,3 +200,12 @@ def test_format_value_keeps_a_value_just_over_its_limit_distinct():
 def test_format_value_does_not_treat_bool_as_number():
     assert format_value(True) == one_line(True)
     assert format_value(None) != format_value(0)
+
+
+def test_huge_integer_measurement_renders_instead_of_raising():
+    """A JSON int beyond float range must not break the board."""
+    row = evaluation_assessment("calibration_not_evaluable")
+    row["data"]["outcome"]["bounds"][0]["measured"] = 10**400
+    (evaluation,) = latest_evaluations([row])
+    assert len(evaluation_detail_lines(evaluation)) == 1
+    assert format_value(10**400) == str(10**400)
