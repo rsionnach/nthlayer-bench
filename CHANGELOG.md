@@ -6,6 +6,23 @@ across the ecosystem under the v1.5 epic plan; we did not reconstruct phase-by-p
 git history because that history did not exist as commits at the time the work
 was being done. This narrative is the honest substitute.
 
+## [1.8.0](https://github.com/rsionnach/nthlayer-bench/compare/v1.7.20...v1.8.0) (2026-12-12)
+
+
+### Features
+
+* show threshold evaluations and breach bounds (opensrm-56ks) ([1a25de9](https://github.com/rsionnach/nthlayer-bench/commit/1a25de96037cc2befbd153c36e5735d031b46d1a))
+
+
+### Bug Fixes
+
+* post-incident accuracy reads core's derived outcome (opensrm-i0jq) ([30f8f86](https://github.com/rsionnach/nthlayer-bench/commit/30f8f86635f1fde5d277da58a312bbae49d4a03a))
+
+
+### Documentation
+
+* fold in advisory wording fixes (opensrm-i0jq) ([1dd00b0](https://github.com/rsionnach/nthlayer-bench/commit/1dd00b0952afcf004e0070071bfb7d7238baf155))
+
 ## [1.7.20](https://github.com/rsionnach/nthlayer-bench/compare/v1.7.19...v1.7.20) (2026-12-08)
 
 
