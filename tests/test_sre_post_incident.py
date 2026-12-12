@@ -576,6 +576,51 @@ async def test_a_row_typed_outcome_resolution_anywhere_is_not_a_decision():
 
 
 @pytest.mark.asyncio
+async def test_a_legacy_outcome_child_reaches_its_decision():
+    """The child a core before opensrm-5lo1 stored (server.py
+    post_verdict_outcome at 2099055^): top-level type and outcome_status, no
+    outcome dict, the original named in parent_ids only. Core's read still
+    puts its status in effect."""
+    triage = _verdict(verdict_id="vrd-triage-001", subject_type="triage",
+                      created_at="2026-04-28T10:00:00Z", summary="triage")
+    legacy = {
+        "id": "out-vrd-triage-001",
+        "type": "outcome_resolution",
+        "service": None,
+        "created_at": "2026-04-28T11:00:00Z",
+        "parent_ids": ["vrd-triage-001"],
+        "chain_depth": 1,
+        "pipeline_latency_ms": None,
+        "outcome_status": "confirmed",
+        "resolution": None,
+        "reasoning": None,
+    }
+    client = _make_client(case=_case(), anchor=_anchor(), descendants=[triage, legacy])
+
+    review = await build_post_incident_review(client, "case-123")
+
+    assert {r.verdict_id: r.outcome_status for r in review.accuracy} == {
+        "vrd-anchor-001": None, "vrd-triage-001": "confirmed"}
+
+
+# Not what core writes (its outcome_in_effect_id is a str or None): bench
+# reads such a derived block as naming no child, and falls back to the
+# stored in-place rule.
+@pytest.mark.parametrize("derived", [None, "x", {"outcome_in_effect_id": 7},
+                                     {"outcome_in_effect_id": ""}])
+def test_an_unusable_derived_block_names_no_child(derived):
+    pending = {"id": "vrd-1", "subject": {"type": "triage"},
+               "outcome": {"status": "confirmed"}, "derived": derived}
+    overridden = {"id": "vrd-2", "subject": {"type": "triage"}, "derived": derived,
+                  "outcome": {"status": "overridden", "override": {"by": "op"}}}
+
+    accuracy = _build_accuracy([pending, overridden])
+
+    assert [(r.verdict_id, r.outcome_status) for r in accuracy] == [
+        ("vrd-1", None), ("vrd-2", "overridden")]
+
+
+@pytest.mark.asyncio
 async def test_a_core_before_4_2_0_resolves_nothing():
     """A core before 4.2.0 returned rows as stored, with no ``derived``
     block: bench reads no outcome from a child it would have to find."""
