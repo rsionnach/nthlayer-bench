@@ -130,13 +130,17 @@ src/nthlayer_bench/
   `render_situation_board(view) -> str`. Dataclasses:
   `PortfolioSnapshot(total_services, healthy, warning, critical,
   exhausted, captured_at)`, `BreachEvent(verdict_id, service, summary,
-  created_at, severity str|None)`, `SituationBoardView(portfolio:
-  PortfolioSnapshot|None, recent_breaches: list[BreachEvent], queue:
-  CaseBenchView)`. SituationBoardError(BriefError). Three
-  `asyncio.gather` parallel fetches: `_fetch_portfolio` (GET
-  /assessments kind=portfolio_status limit=1),
-  `_fetch_recent_breaches` (GET /verdicts
-  verdict_type=quality_breach), `fetch_case_bench`. Cold start (empty
+  created_at, severity str|None, breaching_bounds)`,
+  `SituationBoardView(portfolio: PortfolioSnapshot|None,
+  recent_breaches: list[BreachEvent], queue: CaseBenchView, thresholds:
+  list[ThresholdEvaluation], thresholds_truncated: bool)`.
+  SituationBoardError(BriefError). Four `asyncio.gather` parallel
+  fetches: `_fetch_portfolio` (GET /assessments kind=portfolio_status
+  limit=1), `_fetch_recent_breaches` (GET /verdicts
+  verdict_type=quality_breach), `fetch_case_bench`,
+  `_fetch_threshold_evaluations` (GET /assessments
+  kind=judgment_threshold_evaluation limit=THRESHOLD_SCAN_LIMIT=500;
+  truncated when the scan fills its limit). Cold start (empty
   portfolio rows) → None, not an error. `_project_portfolio`: non-dict
   guard → None; `total_services` not int → None; missing counts via
   `_int_or_zero` → 0. `_to_breach_event`: `_safe_dict()` guards nested
@@ -152,8 +156,24 @@ src/nthlayer_bench/
   failure so a failed first poll doesn't suppress future events).
   `_to_escalation_event()` returns None for low-severity or
   malformed. Sorted newest-first by `(created_at, id)`. EscalationEvent
-  dataclass (verdict_id, service, severity, summary, created_at).
-  Spec: opensrm-81rn.5.
+  dataclass (verdict_id, service, severity, summary, created_at,
+  breaching_bounds). `escalation_message(event)` is the toast body:
+  summary plus up to TOAST_BREACHING_ROWS=3 breaching rows and a count
+  of the rest. Spec: opensrm-81rn.5, opensrm-56ks.
+- `thresholds.py` — judgment-threshold readouts shared by the two
+  modules above (opensrm-56ks). `latest_evaluations(rows)`: newest
+  `judgment_threshold_evaluation` per (service, data.threshold_key) by
+  `(created_at, id)`, outcome parsed with nthlayer-common's
+  `ThresholdOutcome.from_dict` (never re-implemented); an unparseable
+  newest outcome is shown as `unreadable`, not replaced by an older row.
+  Display order breach > not_evaluable/unreadable > within (CORE
+  §5.5.6 E4). `parse_breaching_bounds(custom)` reads a threshold
+  breach verdict's `metadata.custom.breaching_bounds` (rows `{bound,
+  measured, limit[, segment]}`, workers `breach_readout`).
+  `one_line()` escapes control characters in author-chosen names.
+  Test fixtures: `tests/fixtures/threshold_producer_outputs.json`,
+  written by `tests/fixtures/generate_threshold_fixtures.py` from the
+  producers (run from nthlayer-workers).
 - `write_queue.py` — In-memory FIFO for operator-note submissions
   during core outages. `WriteQueue` class: `enqueue(verdict, case_id)`
   appends `PendingNote`; `pending()` returns defensive copy;

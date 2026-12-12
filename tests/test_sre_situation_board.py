@@ -5,10 +5,15 @@ from unittest.mock import AsyncMock
 
 import pytest
 from nthlayer_common.api_client import APIResult, CoreAPIClient
+from threshold_fixtures import breach_verdict as threshold_breach_verdict
+from threshold_fixtures import case, evaluation_assessment
+
+import nthlayer_bench.sre.situation_board as sb
 
 from nthlayer_bench.sre.case_bench import CaseBenchView, CaseSummary
 from nthlayer_bench.sre.situation_board import (
     BreachEvent,
+    _to_breach_event,
     CoreUnreachableError,
     PortfolioSnapshot,
     SituationBoardError,
@@ -16,6 +21,7 @@ from nthlayer_bench.sre.situation_board import (
     fetch_situation_board,
     render_situation_board,
 )
+from nthlayer_bench.sre.thresholds import latest_evaluations
 
 
 # ------------------------------------------------------------------ #
@@ -69,14 +75,29 @@ def _make_client(
     breach_status: int = 200,
     cases: list[dict] | None = None,
     cases_status: int = 200,
+    threshold_rows: list[dict] | None = None,
+    threshold_status: int = 200,
 ) -> AsyncMock:
     client = AsyncMock(spec=CoreAPIClient)
-    client.get_assessments.return_value = APIResult(
-        ok=(portfolio_status == 200),
-        status_code=portfolio_status,
-        data=portfolio_rows,
-        error=None if portfolio_status == 200 else f"http_{portfolio_status}",
-    )
+    by_kind = {
+        "portfolio_status": APIResult(
+            ok=(portfolio_status == 200),
+            status_code=portfolio_status,
+            data=portfolio_rows,
+            error=None if portfolio_status == 200 else f"http_{portfolio_status}",
+        ),
+        "judgment_threshold_evaluation": APIResult(
+            ok=(threshold_status == 200),
+            status_code=threshold_status,
+            data=threshold_rows if threshold_rows is not None else [],
+            error=None if threshold_status == 200 else f"http_{threshold_status}",
+        ),
+    }
+
+    async def get_assessments(*, kind=None, service=None, limit=100):
+        return by_kind[kind]
+
+    client.get_assessments.side_effect = get_assessments
     client.get_verdicts.return_value = APIResult(
         ok=(breach_status == 200),
         status_code=breach_status,
@@ -472,3 +493,136 @@ class TestRenderSituationBoard:
     def test_queue_placeholder_when_empty(self):
         text = render_situation_board(self._view(queue=CaseBenchView()))
         assert "No active cases." in text
+
+
+# ------------------------------------------------------------------ #
+# Judgment thresholds (opensrm-56ks)                                   #
+# ------------------------------------------------------------------ #
+
+THRESHOLD_CASES = [
+    "segments_breach",
+    "feedback_latency_breach",
+    "audit_backlog_lower_bound",
+    "calibration_not_evaluable",
+    "stability_within",
+]
+
+
+@pytest.mark.asyncio
+async def test_threshold_evaluations_fetched_by_kind_and_projected():
+    rows = [evaluation_assessment(name) for name in THRESHOLD_CASES]
+    client = _make_client(portfolio_rows=[], breach_rows=[], cases=[], threshold_rows=rows)
+
+    view = await fetch_situation_board(client)
+
+    client.get_assessments.assert_any_await(
+        kind="judgment_threshold_evaluation", limit=sb.THRESHOLD_SCAN_LIMIT
+    )
+    assert sorted(e.threshold_key for e in view.thresholds) == sorted(
+        case(name)["threshold_key"] for name in THRESHOLD_CASES
+    )
+    assert [e.status for e in view.thresholds] == [
+        "breach", "breach", "breach", "not_evaluable", "within",
+    ]
+    assert view.thresholds_truncated is False
+
+
+@pytest.mark.asyncio
+async def test_no_threshold_evaluations_yields_empty_list():
+    client = _make_client(portfolio_rows=[], breach_rows=[], cases=[], threshold_rows=[])
+    view = await fetch_situation_board(client)
+    assert view.thresholds == []
+    assert view.thresholds_truncated is False
+
+
+@pytest.mark.asyncio
+async def test_threshold_scan_that_fills_its_limit_is_marked_truncated(monkeypatch):
+    monkeypatch.setattr(sb, "THRESHOLD_SCAN_LIMIT", 2)
+    rows = [evaluation_assessment(name) for name in THRESHOLD_CASES[:2]]
+    client = _make_client(portfolio_rows=[], breach_rows=[], cases=[], threshold_rows=rows)
+    view = await fetch_situation_board(client)
+    assert view.thresholds_truncated is True
+    client.get_assessments.assert_any_await(kind="judgment_threshold_evaluation", limit=2)
+
+
+@pytest.mark.asyncio
+async def test_threshold_scan_below_its_limit_is_not_truncated(monkeypatch):
+    monkeypatch.setattr(sb, "THRESHOLD_SCAN_LIMIT", 3)
+    rows = [evaluation_assessment(name) for name in THRESHOLD_CASES[:2]]
+    client = _make_client(portfolio_rows=[], breach_rows=[], cases=[], threshold_rows=rows)
+    view = await fetch_situation_board(client)
+    assert view.thresholds_truncated is False
+
+
+@pytest.mark.asyncio
+async def test_threshold_connection_failed_raises_core_unreachable():
+    client = _make_client(portfolio_rows=[], breach_rows=[], cases=[], threshold_status=0)
+    with pytest.raises(CoreUnreachableError):
+        await fetch_situation_board(client)
+
+
+@pytest.mark.asyncio
+async def test_threshold_other_error_raises_situation_board_error():
+    client = _make_client(portfolio_rows=[], breach_rows=[], cases=[], threshold_status=500)
+    with pytest.raises(SituationBoardError):
+        await fetch_situation_board(client)
+
+
+@pytest.mark.asyncio
+async def test_threshold_breach_event_carries_breaching_bounds():
+    verdict = threshold_breach_verdict("segments_breach")
+    client = _make_client(portfolio_rows=[], breach_rows=[verdict], cases=[])
+    view = await fetch_situation_board(client)
+    (event,) = view.recent_breaches
+    assert event.summary == case("segments_breach")["summary"]
+    assert event.severity == "high"
+    assert [(r.bound, r.segment, r.measured, r.limit) for r in event.breaching_bounds] == [
+        ("maximum_variance_from_overall", "smb", 0.08, 0.05)
+    ]
+
+
+@pytest.mark.asyncio
+async def test_slo_breach_event_has_no_breaching_bounds():
+    client = _make_client(portfolio_rows=[], breach_rows=[_breach_verdict()], cases=[])
+    view = await fetch_situation_board(client)
+    (event,) = view.recent_breaches
+    assert event.breaching_bounds == []
+
+
+class TestRenderThresholds:
+    def _render(self, names: list[str], **view_overrides) -> list[str]:
+        """The rendered board's threshold section, as lines."""
+        rows = [evaluation_assessment(name) for name in names]
+        view = SituationBoardView(thresholds=latest_evaluations(rows), **view_overrides)
+        section = render_situation_board(view).split("## Judgment thresholds\n", 1)[1]
+        return section.split("\n\n", 1)[0].split("\n")
+
+    def test_one_headline_per_threshold_plus_details(self):
+        lines = self._render(THRESHOLD_CASES)
+        headlines = [line for line in lines if line.startswith("- [")]
+        details = [line for line in lines if line.startswith("  - ")]
+        assert len(headlines) == len(THRESHOLD_CASES)
+        # segments 3 (bound, smb, consumer) + feedback_latency 1 (p90)
+        # + audit_backlog 1 + calibration 1 + stability 0.
+        assert len(details) == 6
+
+    def test_placeholder_when_no_evaluations(self):
+        assert self._render([]) == ["- No threshold evaluations yet."]
+
+    def test_truncation_note_is_its_own_line(self):
+        lines = self._render(["stability_within"], thresholds_truncated=True)
+        assert len(lines) == 2
+
+    def test_newline_in_threshold_key_does_not_add_a_line(self):
+        row = evaluation_assessment("stability_within")
+        row["data"]["threshold_key"] = "k\n- [within] forged"
+        view = SituationBoardView(thresholds=latest_evaluations([row]))
+        section = render_situation_board(view).split("## Judgment thresholds\n", 1)[1]
+        assert len(section.split("\n\n", 1)[0].split("\n")) == 1
+
+    def test_breach_row_lists_each_breaching_bound(self):
+        verdict = threshold_breach_verdict("segments_breach")
+        view = SituationBoardView(recent_breaches=[_to_breach_event(verdict)])
+        section = render_situation_board(view).split("## Recent quality breaches\n", 1)[1]
+        lines = section.split("\n\n", 1)[0].split("\n")
+        assert len(lines) == 2

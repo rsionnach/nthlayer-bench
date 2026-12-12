@@ -1,0 +1,141 @@
+{
+  "cases": {
+    "audit_backlog_lower_bound": {
+      "breaching_bounds": [
+        {
+          "bound": "maximum_age",
+          "limit": "24h",
+          "measured": 172800.0
+        }
+      ],
+      "outcome": {
+        "bounds": [
+          {
+            "bound": "maximum_age",
+            "limit": "24h",
+            "measured": 172800.0,
+            "reason": "lower_bound",
+            "status": "breach"
+          }
+        ],
+        "segments": [],
+        "status": "breach",
+        "type": "audit_backlog"
+      },
+      "summary": "audit_backlog threshold breach on credit-decision: maximum_age 172800s >= 24h (lower bound)",
+      "threshold_key": "credit-decision:audit_backlog:5450b1ba66d2"
+    },
+    "calibration_not_evaluable": {
+      "outcome": {
+        "bounds": [
+          {
+            "bound": "maximum_brier_score",
+            "limit": 0.05,
+            "measured": null,
+            "reason": "no_data_source",
+            "status": "not_evaluable"
+          }
+        ],
+        "segments": [],
+        "status": "not_evaluable",
+        "type": "calibration"
+      },
+      "threshold_key": "credit-decision:calibration:c07cbd2e6a44"
+    },
+    "feedback_latency_breach": {
+      "breaching_bounds": [
+        {
+          "bound": "maximum_p90",
+          "limit": "24h",
+          "measured": 90000.0
+        }
+      ],
+      "outcome": {
+        "bounds": [
+          {
+            "bound": "maximum_p50",
+            "limit": "1h",
+            "measured": 1800.0,
+            "reason": null,
+            "status": "within"
+          },
+          {
+            "bound": "maximum_p90",
+            "limit": "24h",
+            "measured": 90000.0,
+            "reason": null,
+            "status": "breach"
+          }
+        ],
+        "segments": [],
+        "status": "breach",
+        "type": "feedback_latency"
+      },
+      "summary": "feedback_latency threshold breach on credit-decision: maximum_p90 90000s > 24h",
+      "threshold_key": "credit-decision:feedback_latency:12fd0f33e552"
+    },
+    "segments_breach": {
+      "breaching_bounds": [
+        {
+          "bound": "maximum_variance_from_overall",
+          "limit": 0.05,
+          "measured": 0.08,
+          "segment": "smb"
+        }
+      ],
+      "outcome": {
+        "bounds": [
+          {
+            "bound": "maximum_variance_from_overall",
+            "limit": 0.05,
+            "measured": 0.08,
+            "reason": null,
+            "status": "breach"
+          }
+        ],
+        "segments": [
+          {
+            "measured": 0.01,
+            "reason": null,
+            "segment": "enterprise",
+            "status": "within"
+          },
+          {
+            "measured": 0.08,
+            "reason": null,
+            "segment": "smb",
+            "status": "breach"
+          },
+          {
+            "measured": null,
+            "reason": "no_data",
+            "segment": "consumer",
+            "status": "not_evaluable"
+          }
+        ],
+        "status": "breach",
+        "type": "segments"
+      },
+      "summary": "segments threshold breach on credit-decision: maximum_variance_from_overall (segment smb) 0.08 > 0.05",
+      "threshold_key": "credit-decision:segments:e445bce35917"
+    },
+    "stability_within": {
+      "outcome": {
+        "bounds": [
+          {
+            "bound": "maximum_drift",
+            "limit": 0.02,
+            "measured": 0.01,
+            "reason": null,
+            "status": "within"
+          }
+        ],
+        "segments": [],
+        "status": "within",
+        "type": "stability"
+      },
+      "threshold_key": "credit-decision:stability:f5789a8966a5"
+    }
+  },
+  "service": "credit-decision"
+}

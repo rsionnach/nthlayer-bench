@@ -35,10 +35,10 @@ The first cut establishes the connection model and the shell:
 
 Subsequent v1.5 work (Phase 4 of the [v1.5 epic plan](https://github.com/rsionnach/opensrm/blob/main/docs/superpowers/plans/2026-04-21-nthlayer-v1.5-epic-tree.md)) adds:
 
-- **Situation board** — live correlation_snapshot rollup with staleness highlighting.
+- **Situation board** — portfolio health counts, recent quality breaches (with each threshold breach's breaching bounds and segments), the newest evaluation of every judgment threshold (not-evaluable ones listed with their reason, never hidden), and the active queue by priority.
 - **Case bench** — case list with lease ownership, priority, and team filtering (with toggle to show all teams).
 - **Case detail** — verdict chain walk and reasoning capture. There is no approve / reject action yet: in worker mode nothing can resume an incident awaiting approval (opensrm-5rjv).
-- **Notification escalation** — staleness-driven warnings when core or workers stop heartbeating.
+- **Notification escalation** — a toast for each new high or critical quality breach, carrying its summary and, for a threshold breach, its breaching bounds.
 
 The SRE CLI commands previously stranded in `nthlayer-respond` (`brief`, `post-incident`, `suppress`, `shift-report`, `oncall`, `delegate`) will land here in priority order — `brief` and `post-incident` first, since they map directly onto case-detail and retrospective views. Inventory: [respond SRE CLI inventory spec](https://github.com/rsionnach/opensrm/blob/main/docs/superpowers/specs/2026-04-26-respond-sre-cli-inventory-for-bench.md).
 

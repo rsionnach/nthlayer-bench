@@ -34,6 +34,12 @@ from typing import Literal
 
 from nthlayer_common.api_client import CoreAPIClient
 
+from nthlayer_bench.sre.thresholds import (
+    BreachingBound,
+    describe_breaching_bound,
+    parse_breaching_bounds,
+)
+
 logger = logging.getLogger(__name__)
 
 # Severity strings produced by measure that warrant a toast. Low-severity
@@ -42,6 +48,10 @@ logger = logging.getLogger(__name__)
 ESCALATION_SEVERITIES: frozenset[str] = frozenset({"high", "critical"})
 
 DEFAULT_POLL_LIMIT = 20
+
+# A toast is a glance, not the detail view: at most this many breaching
+# rows are listed under the summary, then a count of the rest.
+TOAST_BREACHING_ROWS = 3
 
 
 EscalationSeverity = Literal["high", "critical"]
@@ -56,6 +66,9 @@ class EscalationEvent:
     severity: EscalationSeverity  # constrained to ESCALATION_SEVERITIES
     summary: str
     created_at: str               # ISO 8601 from verdict.created_at
+    # A threshold breach's breaching rows, incl. per-segment rows (empty
+    # for an SLO breach). opensrm-56ks.
+    breaching_bounds: list[BreachingBound] = field(default_factory=list)
 
 
 @dataclass
@@ -144,6 +157,19 @@ class EscalationMonitor:
         return new_events
 
 
+def escalation_message(event: EscalationEvent) -> str:
+    """The toast body: the verdict summary, then the first
+    :data:`TOAST_BREACHING_ROWS` breaching rows of a threshold breach and a
+    count of any others."""
+    lines = [event.summary or "(no summary)"]
+    shown = event.breaching_bounds[:TOAST_BREACHING_ROWS]
+    lines.extend(f"- {describe_breaching_bound(row)}" for row in shown)
+    hidden = len(event.breaching_bounds) - len(shown)
+    if hidden > 0:
+        lines.append(f"- and {hidden} more")
+    return "\n".join(lines)
+
+
 def _to_escalation_event(verdict: dict) -> EscalationEvent | None:
     """Project a verdict dict into an :class:`EscalationEvent`.
 
@@ -170,6 +196,7 @@ def _to_escalation_event(verdict: dict) -> EscalationEvent | None:
         severity=severity,
         summary=summary,
         created_at=verdict.get("created_at", ""),
+        breaching_bounds=parse_breaching_bounds(custom),
     )
 
 
@@ -178,4 +205,6 @@ __all__ = [
     "ESCALATION_SEVERITIES",
     "EscalationEvent",
     "EscalationMonitor",
+    "TOAST_BREACHING_ROWS",
+    "escalation_message",
 ]

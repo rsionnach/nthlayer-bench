@@ -1,0 +1,202 @@
+"""Tests for ``nthlayer_bench.sre.thresholds`` (opensrm-56ks).
+
+Fixtures come from the producers (see ``threshold_fixtures``); the
+statuses and reasons they carry are those of OPENSRM-CORE-v2 §5.5.6.
+"""
+from __future__ import annotations
+
+from nthlayer_common.manifest import ThresholdOutcome
+from threshold_fixtures import SERVICE, breach_verdict, case, evaluation_assessment
+
+from nthlayer_bench.sre.thresholds import (
+    UNREADABLE,
+    BreachingBound,
+    evaluation_detail_lines,
+    format_value,
+    latest_evaluations,
+    one_line,
+    parse_breaching_bounds,
+)
+
+ALL_CASES = [
+    "segments_breach",
+    "feedback_latency_breach",
+    "audit_backlog_lower_bound",
+    "calibration_not_evaluable",
+    "stability_within",
+]
+
+
+def test_fixture_list_covers_every_status():
+    """Guards the corpus itself: each spec status is exercised."""
+    statuses = {case(name)["outcome"]["status"] for name in ALL_CASES}
+    assert statuses == {"breach", "not_evaluable", "within"}
+
+
+# ------------------------------------------------------------------ #
+# latest_evaluations                                                   #
+# ------------------------------------------------------------------ #
+
+def test_one_evaluation_per_threshold_with_parsed_outcome():
+    rows = [evaluation_assessment(name) for name in ALL_CASES]
+    evaluations = latest_evaluations(rows)
+    assert len(evaluations) == len(ALL_CASES)
+    for evaluation in evaluations:
+        assert evaluation.service == SERVICE
+        assert isinstance(evaluation.outcome, ThresholdOutcome)
+    by_key = {e.threshold_key: e for e in evaluations}
+    for name in ALL_CASES:
+        c = case(name)
+        assert by_key[c["threshold_key"]].outcome == ThresholdOutcome.from_dict(c["outcome"])
+
+
+def test_newest_row_per_threshold_wins_regardless_of_input_order():
+    older = evaluation_assessment("stability_within", assessment_id="a-old",
+                                  created_at="2026-12-12T09:00:00+00:00")
+    newer = evaluation_assessment("stability_within", assessment_id="a-new",
+                                  created_at="2026-12-12T10:00:00+00:00")
+    newer["data"]["outcome"]["status"] = "not_evaluable"
+    for rows in ([older, newer], [newer, older]):
+        (evaluation,) = latest_evaluations(rows)
+        assert evaluation.assessment_id == "a-new"
+        assert evaluation.status == "not_evaluable"
+
+
+def test_same_created_at_tiebreaks_on_id():
+    a = evaluation_assessment("stability_within", assessment_id="a-1")
+    b = evaluation_assessment("stability_within", assessment_id="a-2")
+    (evaluation,) = latest_evaluations([b, a])
+    assert evaluation.assessment_id == "a-2"
+
+
+def test_same_key_on_two_services_kept_apart():
+    a = evaluation_assessment("stability_within", service="svc-a")
+    b = evaluation_assessment("stability_within", service="svc-b")
+    assert [e.service for e in latest_evaluations([a, b])] == ["svc-a", "svc-b"]
+
+
+def test_display_order_breach_then_not_evaluable_then_within():
+    rows = [evaluation_assessment(name) for name in reversed(ALL_CASES)]
+    statuses = [e.status for e in latest_evaluations(rows)]
+    assert statuses == ["breach", "breach", "breach", "not_evaluable", "within"]
+
+
+def test_not_evaluable_is_listed_with_its_reason():
+    """E3: not evaluable is reported, never dropped or shown as within."""
+    (evaluation,) = latest_evaluations([evaluation_assessment("calibration_not_evaluable")])
+    assert evaluation.status == "not_evaluable"
+    assert evaluation.outcome is not None
+    assert [b.reason for b in evaluation.outcome.bounds] == ["no_data_source"]
+    assert len(evaluation_detail_lines(evaluation)) == 1
+
+
+def test_unknown_reason_from_a_newer_writer_is_kept():
+    row = evaluation_assessment("calibration_not_evaluable")
+    row["data"]["outcome"]["bounds"][0]["reason"] = "probe_offline"
+    (evaluation,) = latest_evaluations([row])
+    assert evaluation.outcome is not None
+    assert evaluation.outcome.bounds[0].reason == "probe_offline"
+
+
+def test_newest_unreadable_row_is_shown_not_replaced_by_an_older_one():
+    older = evaluation_assessment("stability_within", assessment_id="a-old",
+                                  created_at="2026-12-12T09:00:00+00:00")
+    newer = evaluation_assessment("stability_within", assessment_id="a-new",
+                                  created_at="2026-12-12T10:00:00+00:00")
+    newer["data"]["outcome"]["status"] = "green"  # not a spec status
+    (evaluation,) = latest_evaluations([older, newer])
+    assert evaluation.assessment_id == "a-new"
+    assert evaluation.outcome is None
+    assert evaluation.status == UNREADABLE
+    assert len(evaluation_detail_lines(evaluation)) == 1
+
+
+def test_malformed_outcomes_are_unreadable_not_errors():
+    for outcome in (None, "breach", [], {"type": "stability"},
+                    {"type": "stability", "status": "within", "bounds": 5},
+                    {"type": "stability", "status": "within", "bounds": ["x"]}):
+        row = evaluation_assessment("stability_within")
+        row["data"]["outcome"] = outcome
+        (evaluation,) = latest_evaluations([row])
+        assert evaluation.status == UNREADABLE, outcome
+
+
+def test_rows_without_a_threshold_identity_are_skipped():
+    good = evaluation_assessment("stability_within")
+    no_service = evaluation_assessment("stability_within")
+    del no_service["service"]
+    no_key = evaluation_assessment("stability_within")
+    del no_key["data"]["threshold_key"]
+    bad_data = evaluation_assessment("stability_within")
+    bad_data["data"] = "x"
+    rows = ["not-a-dict", None, no_service, no_key, bad_data, good]
+    assert [e.assessment_id for e in latest_evaluations(rows)] == [good["id"]]
+
+
+def test_empty_input():
+    assert latest_evaluations([]) == []
+
+
+# ------------------------------------------------------------------ #
+# detail lines                                                         #
+# ------------------------------------------------------------------ #
+
+def test_detail_lines_cover_every_bound_and_segment_not_within():
+    """segments_breach: the breaching bound, plus smb (breach) and
+    consumer (not evaluable); enterprise is within and omitted."""
+    (evaluation,) = latest_evaluations([evaluation_assessment("segments_breach")])
+    assert len(evaluation_detail_lines(evaluation)) == 3
+
+
+def test_within_threshold_has_no_detail_lines():
+    (evaluation,) = latest_evaluations([evaluation_assessment("stability_within")])
+    assert evaluation_detail_lines(evaluation) == []
+
+
+# ------------------------------------------------------------------ #
+# breaching_bounds                                                     #
+# ------------------------------------------------------------------ #
+
+def test_breaching_bounds_parsed_from_breach_verdict():
+    for name in ("segments_breach", "feedback_latency_breach", "audit_backlog_lower_bound"):
+        custom = breach_verdict(name)["metadata"]["custom"]
+        expected = [
+            BreachingBound(bound=r["bound"], measured=r["measured"], limit=r["limit"],
+                           segment=r.get("segment"))
+            for r in case(name)["breaching_bounds"]
+        ]
+        assert parse_breaching_bounds(custom) == expected
+
+
+def test_segments_breach_row_carries_its_segment():
+    custom = breach_verdict("segments_breach")["metadata"]["custom"]
+    (row,) = parse_breaching_bounds(custom)
+    assert row.segment == "smb"
+
+
+def test_no_breaching_bounds_for_slo_breach_or_bad_values():
+    assert parse_breaching_bounds({"severity": "high"}) == []
+    assert parse_breaching_bounds({"breaching_bounds": None}) == []
+    assert parse_breaching_bounds({"breaching_bounds": "maximum_age"}) == []
+    assert parse_breaching_bounds({"breaching_bounds": ["x", 3, {"bound": "b"}]}) == [
+        BreachingBound(bound="b", measured=None, limit=None, segment=None)
+    ]
+
+
+# ------------------------------------------------------------------ #
+# formatting helpers                                                   #
+# ------------------------------------------------------------------ #
+
+def test_one_line_escapes_control_characters_only():
+    text = one_line("tier\nsmb\x1b[31m é")
+    assert "\n" not in text and "\x1b" not in text
+    assert "é" in text
+
+
+def test_format_value_keeps_a_value_just_over_its_limit_distinct():
+    assert format_value(0.0500000001) != format_value(0.05)
+
+
+def test_format_value_does_not_treat_bool_as_number():
+    assert format_value(True) == one_line(True)
+    assert format_value(None) != format_value(0)

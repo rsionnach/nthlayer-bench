@@ -1,6 +1,6 @@
 """Situation board — system-state-at-a-glance dashboard.
 
-Composes three live signals from core into a single operator-readable
+Composes four live signals from core into a single operator-readable
 view:
 
 - **Portfolio status** — latest ``portfolio_status`` assessment from
@@ -8,6 +8,10 @@ view:
   EXHAUSTED counts).
 - **Recent breaches** — most recent ``quality_breach`` verdicts from
   measure (the last few signals that flipped a service's state).
+- **Judgment thresholds** — the newest ``judgment_threshold_evaluation``
+  assessment per service and threshold, from measure (opensrm-56ks).
+  Not-evaluable outcomes are listed with their reasons, never hidden
+  (OPENSRM-CORE-v2 §5.5.6 E3).
 - **Active queue size** — case-count breakdown by priority, reusing the
   case-bench fetch.
 
@@ -29,6 +33,22 @@ from nthlayer_bench.sre.case_bench import (
     CaseBenchView,
     fetch_case_bench,
 )
+from nthlayer_bench.sre.thresholds import (
+    ASSESSMENT_KIND,
+    BreachingBound,
+    ThresholdEvaluation,
+    describe_breaching_bound,
+    evaluation_detail_lines,
+    latest_evaluations,
+    one_line,
+    parse_breaching_bounds,
+)
+
+# How many judgment_threshold_evaluation assessments one refresh reads.
+# measure re-emits each threshold's evaluation at least hourly (its
+# heartbeat), so this covers every threshold of a fleet with up to a few
+# hundred of them; past that, the board says the list may be incomplete.
+THRESHOLD_SCAN_LIMIT = 500
 
 
 @dataclass
@@ -52,6 +72,8 @@ class BreachEvent:
     summary: str
     created_at: str
     severity: str | None  # "low" | "high" | "critical" — set by measure
+    # A threshold breach's breaching rows (empty for an SLO breach).
+    breaching_bounds: list[BreachingBound] = field(default_factory=list)
 
 
 @dataclass
@@ -63,6 +85,10 @@ class SituationBoardView:
     portfolio: PortfolioSnapshot | None = None
     recent_breaches: list[BreachEvent] = field(default_factory=list)
     queue: CaseBenchView = field(default_factory=CaseBenchView)
+    thresholds: list[ThresholdEvaluation] = field(default_factory=list)
+    # True when the scan read THRESHOLD_SCAN_LIMIT rows, so a threshold
+    # evaluated only before them is missing from ``thresholds``.
+    thresholds_truncated: bool = False
 
 
 class SituationBoardError(BriefError):
@@ -79,14 +105,14 @@ async def fetch_situation_board(
     *,
     breach_limit: int = 10,
 ) -> SituationBoardView:
-    """Compose the situation-board view from three live core endpoints.
+    """Compose the situation-board view from four live core reads.
 
-    Fail-closed semantics: a connection failure on any of the three
+    Fail-closed semantics: a connection failure on any of the four
     fetches raises :class:`CoreUnreachableError` so the widget shows a
     single inline error rather than a half-rendered dashboard. Other
     non-2xx responses produce :class:`SituationBoardError`.
 
-    Fetches run in parallel via :func:`asyncio.gather` — three
+    Fetches run in parallel via :func:`asyncio.gather` — four
     independent core round-trips per cycle, no reason to serialise them.
     The first exception propagates directly (no ``ExceptionGroup``
     wrapping) so the widget's ``except CoreUnreachableError`` /
@@ -94,15 +120,18 @@ async def fetch_situation_board(
     Sibling tasks continue to completion and their results are
     discarded, which is fine at v1.5 demo scale.
     """
-    portfolio, breaches, queue = await asyncio.gather(
+    portfolio, breaches, queue, (thresholds, truncated) = await asyncio.gather(
         _fetch_portfolio(client),
         _fetch_recent_breaches(client, limit=breach_limit),
         fetch_case_bench(client),
+        _fetch_threshold_evaluations(client, limit=THRESHOLD_SCAN_LIMIT),
     )
     return SituationBoardView(
         portfolio=portfolio,
         recent_breaches=breaches,
         queue=queue,
+        thresholds=thresholds,
+        thresholds_truncated=truncated,
     )
 
 
@@ -122,6 +151,22 @@ async def _fetch_portfolio(client: CoreAPIClient) -> PortfolioSnapshot | None:
         # data." in that case.
         return None
     return _project_portfolio(rows[0])
+
+
+async def _fetch_threshold_evaluations(
+    client: CoreAPIClient, *, limit: int
+) -> tuple[list[ThresholdEvaluation], bool]:
+    """(newest evaluation per threshold, whether the scan was truncated)."""
+    result = await client.get_assessments(kind=ASSESSMENT_KIND, limit=limit)
+    if result.status_code == 0:
+        raise CoreUnreachableError(result.detail or {"error": result.error})
+    if not result.ok:
+        raise SituationBoardError(
+            f"get_assessments({ASSESSMENT_KIND}) failed: {result.error} "
+            f"(status={result.status_code})"
+        )
+    rows = result.data if isinstance(result.data, list) else []
+    return latest_evaluations(rows), len(rows) >= limit
 
 
 def _project_portfolio(assessment: object) -> PortfolioSnapshot | None:
@@ -194,6 +239,7 @@ def _to_breach_event(verdict: dict) -> BreachEvent:
         summary=summary,
         created_at=verdict.get("created_at", ""),
         severity=severity if isinstance(severity, str) else None,
+        breaching_bounds=parse_breaching_bounds(custom),
     )
 
 
@@ -235,11 +281,16 @@ def render_situation_board(view: SituationBoardView) -> str:
             breach_lines.append(
                 f"- `{event.created_at}` {severity}{event.service}: {event.summary}"
             )
+            breach_lines.extend(
+                f"  - {describe_breaching_bound(row)}" for row in event.breaching_bounds
+            )
         sections.append("\n".join(breach_lines))
     else:
         sections.append(
             "\n".join(["## Recent quality breaches", "- No recent quality breaches."])
         )
+
+    sections.append(_render_thresholds(view))
 
     # Queue
     if view.queue.flat:
@@ -252,3 +303,27 @@ def render_situation_board(view: SituationBoardView) -> str:
         sections.append("\n".join(["## Active queue", "- No active cases."]))
 
     return "\n\n".join(sections)
+
+
+def _render_thresholds(view: SituationBoardView) -> str:
+    lines = ["## Judgment thresholds"]
+    if not view.thresholds:
+        lines.append("- No threshold evaluations yet.")
+    for evaluation in view.thresholds:
+        kind = (
+            f" ({one_line(evaluation.outcome.type)})"
+            if evaluation.outcome is not None
+            else ""
+        )
+        lines.append(
+            f"- [{evaluation.status}] {one_line(evaluation.service)} "
+            f"{one_line(evaluation.threshold_key)}{kind} "
+            f"at `{one_line(evaluation.evaluated_at)}`"
+        )
+        lines.extend(f"  - {detail}" for detail in evaluation_detail_lines(evaluation))
+    if view.thresholds_truncated:
+        lines.append(
+            f"- Read the newest {THRESHOLD_SCAN_LIMIT} evaluations only: "
+            "a threshold not evaluated within them is not listed."
+        )
+    return "\n".join(lines)
