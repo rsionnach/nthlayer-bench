@@ -602,6 +602,10 @@ class TestRenderThresholds:
         headlines = [line for line in lines if line.startswith("- [")]
         details = [line for line in lines if line.startswith("  - ")]
         assert len(headlines) == len(THRESHOLD_CASES)
+        # Each headline leads with its status tag, in E4 order.
+        assert [line.split("]", 1)[0] for line in headlines] == [
+            "- [breach", "- [breach", "- [breach", "- [not_evaluable", "- [within",
+        ]
         # segments 3 (bound, smb, consumer) + feedback_latency 1 (p90)
         # + audit_backlog 1 + calibration 1 + stability 0.
         assert len(details) == 6

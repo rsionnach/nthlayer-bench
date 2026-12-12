@@ -11,6 +11,9 @@ from threshold_fixtures import SERVICE, breach_verdict, case, evaluation_assessm
 from nthlayer_bench.sre.thresholds import (
     UNREADABLE,
     BreachingBound,
+    describe_bound,
+    describe_breaching_bound,
+    describe_segment,
     evaluation_detail_lines,
     format_value,
     latest_evaluations,
@@ -65,8 +68,9 @@ def test_newest_row_per_threshold_wins_regardless_of_input_order():
 def test_same_created_at_tiebreaks_on_id():
     a = evaluation_assessment("stability_within", assessment_id="a-1")
     b = evaluation_assessment("stability_within", assessment_id="a-2")
-    (evaluation,) = latest_evaluations([b, a])
-    assert evaluation.assessment_id == "a-2"
+    for rows in ([a, b], [b, a]):
+        (evaluation,) = latest_evaluations(rows)
+        assert evaluation.assessment_id == "a-2"
 
 
 def test_same_key_on_two_services_kept_apart():
@@ -178,6 +182,8 @@ def test_no_breaching_bounds_for_slo_breach_or_bad_values():
     assert parse_breaching_bounds({"severity": "high"}) == []
     assert parse_breaching_bounds({"breaching_bounds": None}) == []
     assert parse_breaching_bounds({"breaching_bounds": "maximum_age"}) == []
+    assert parse_breaching_bounds({"breaching_bounds": {"bound": "b"}}) == []
+    assert parse_breaching_bounds({"breaching_bounds": 5}) == []  # not iterable
     assert parse_breaching_bounds({"breaching_bounds": ["x", 3, {"bound": "b"}]}) == [
         BreachingBound(bound="b", measured=None, limit=None, segment=None)
     ]
@@ -209,3 +215,50 @@ def test_huge_integer_measurement_renders_instead_of_raising():
     (evaluation,) = latest_evaluations([row])
     assert len(evaluation_detail_lines(evaluation)) == 1
     assert format_value(10**400) == str(10**400)
+
+
+# ------------------------------------------------------------------ #
+# What the rows say                                                    #
+# ------------------------------------------------------------------ #
+# These functions' return value IS their contract (the bead requires the
+# segment, reason, measured value, limit and unit to be shown), so they
+# are asserted exactly. Expected values are the producer fixtures' own
+# numbers: see fixtures/threshold_producer_outputs.json.
+
+def _outcome(name: str) -> ThresholdOutcome:
+    return ThresholdOutcome.from_dict(case(name)["outcome"])
+
+
+def test_breaching_row_shows_segment_measured_and_limit():
+    (row,) = parse_breaching_bounds(breach_verdict("segments_breach")["metadata"]["custom"])
+    assert describe_breaching_bound(row) == (
+        "maximum_variance_from_overall (segment smb): measured 0.08, limit 0.05"
+    )
+
+
+def test_breaching_duration_row_measures_in_seconds():
+    (row,) = parse_breaching_bounds(
+        breach_verdict("feedback_latency_breach")["metadata"]["custom"]
+    )
+    assert describe_breaching_bound(row) == "maximum_p90: measured 90000s, limit 24h"
+
+
+def test_bound_rows_show_status_measured_limit_and_reason():
+    (calibration,) = _outcome("calibration_not_evaluable").bounds
+    assert describe_bound(calibration) == (
+        "maximum_brier_score: not_evaluable, measured n/a, limit 0.05 (no_data_source)"
+    )
+    (backlog,) = _outcome("audit_backlog_lower_bound").bounds
+    assert describe_bound(backlog) == (
+        "maximum_age: breach, measured 172800s, limit 24h (lower_bound)"
+    )
+    p50, p90 = _outcome("feedback_latency_breach").bounds
+    assert describe_bound(p90) == "maximum_p90: breach, measured 90000s, limit 24h"
+
+
+def test_segment_rows_show_name_status_variance_and_reason():
+    segments = {s.segment: s for s in _outcome("segments_breach").segments}
+    assert describe_segment(segments["smb"]) == "segment smb: breach, variance 0.08"
+    assert describe_segment(segments["consumer"]) == (
+        "segment consumer: not_evaluable, variance n/a (no_data)"
+    )
