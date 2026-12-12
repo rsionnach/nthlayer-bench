@@ -13,7 +13,7 @@ import pytest
 from nthlayer_common.api_client import APIResult, CoreAPIClient
 
 from core_read import core_read, outcome_child, read_all
-from nthlayer_common.verdicts.models import Override
+from nthlayer_common.verdicts.models import VALID_VERDICT_TYPES, Override
 
 from nthlayer_bench.sre.post_incident import (
     AnchorVerdictMissingError,
@@ -43,7 +43,14 @@ def _verdict(
     producer: str = "nthlayer-respond",
     parent_ids: list[str] | None = None,
     outcome_status: str | None = None,
+    wire_type: str | None = "from_subject",
 ) -> dict:
+    """A decision as core stores it: common's ``to_dict`` writes the verdict
+    type as the top-level ``type``, and core's put_verdict requires one. By
+    default it is ``subject_type`` when that is one of common's
+    VALID_VERDICT_TYPES; ``wire_type=None`` leaves it out."""
+    if wire_type == "from_subject":
+        wire_type = subject_type if subject_type in VALID_VERDICT_TYPES else None
     v = {
         "id": verdict_id,
         "created_at": created_at,
@@ -56,6 +63,8 @@ def _verdict(
         "producer": {"system": producer, "instance": "test"},
         "metadata": {"custom": custom or {}},
     }
+    if wire_type is not None:
+        v["type"] = wire_type
     if parent_ids is not None:
         v["parent_ids"] = parent_ids
     if outcome_status is not None:
@@ -511,7 +520,7 @@ async def test_verdict_missing_id_is_skipped_from_accuracy():
     )
     malformed = {
         "created_at": "2026-04-28T10:01:00Z",
-        "subject": {"type": "investigation"},
+        "type": "investigation", "subject": {"type": "investigation"},
         "judgment": {"action": "flag", "confidence": 0.5, "reasoning": "no id"},
         # no "id" key
     }
@@ -556,6 +565,9 @@ async def test_a_row_typed_outcome_resolution_anywhere_is_not_a_decision():
         created_at="2026-04-28T10:00:00Z",
         summary="triage",
     )
+    # by_verdict_type and by_subject are not rows core writes (its children
+    # carry the top-level type, subject.type custom): defensive shapes for the
+    # two older places _is_outcome_resolution still looks.
     by_verdict_type = {
         "id": "out-via-verdict-type",
         "created_at": "2026-04-28T11:00:00Z",
@@ -565,7 +577,7 @@ async def test_a_row_typed_outcome_resolution_anywhere_is_not_a_decision():
         "verdict_type": "outcome_resolution",
     }
     by_subject = _verdict(verdict_id="out-via-subject", subject_type="outcome_resolution",
-                          created_at="2026-04-28T11:01:00Z")
+                          created_at="2026-04-28T11:01:00Z", wire_type=None)
     by_type = outcome_child("vrd-triage-001", "confirmed", created_at="2026-04-28T11:02:00Z")
     client = _make_client(case=_case(), anchor=_anchor(),
                           descendants=[triage, by_verdict_type, by_subject, by_type])
@@ -609,9 +621,9 @@ async def test_a_legacy_outcome_child_reaches_its_decision():
 @pytest.mark.parametrize("derived", [None, "x", {"outcome_in_effect_id": 7},
                                      {"outcome_in_effect_id": ""}])
 def test_an_unusable_derived_block_names_no_child(derived):
-    pending = {"id": "vrd-1", "subject": {"type": "triage"},
+    pending = {"id": "vrd-1", "type": "triage", "subject": {"type": "triage"},
                "outcome": {"status": "confirmed"}, "derived": derived}
-    overridden = {"id": "vrd-2", "subject": {"type": "triage"}, "derived": derived,
+    overridden = {"id": "vrd-2", "type": "triage", "subject": {"type": "triage"}, "derived": derived,
                   "outcome": {"status": "overridden", "override": {"by": "op"}}}
 
     accuracy = _build_accuracy([pending, overridden])
@@ -705,7 +717,7 @@ class TestMutationStyleOverride:
         chain = [
             {
                 "id": "vrd-1",
-                "subject": {"type": "triage"},
+                "type": "triage", "subject": {"type": "triage"},
                 "judgment": {"confidence": 0.85},
                 "outcome": {
                     "status": "overridden",
@@ -734,7 +746,7 @@ class TestMutationStyleOverride:
         chain = [
             {
                 "id": "vrd-1",
-                "subject": {"type": "triage"},
+                "type": "triage", "subject": {"type": "triage"},
                 "judgment": {"confidence": 0.85},
                 "outcome": {"status": "pending"},
             },
@@ -749,7 +761,7 @@ class TestMutationStyleOverride:
         chain = [
             {
                 "id": "vrd-1",
-                "subject": {"type": "triage"},
+                "type": "triage", "subject": {"type": "triage"},
                 "judgment": {"confidence": 0.85},
                 "outcome": {"status": "overridden", "override": {}},  # empty
             },
@@ -760,7 +772,7 @@ class TestMutationStyleOverride:
 
     def test_an_outcome_childs_status_reaches_its_decision(self):
         chain = [
-            {"id": "vrd-1", "subject": {"type": "triage"}, "judgment": {"confidence": 0.8},
+            {"id": "vrd-1", "type": "triage", "subject": {"type": "triage"}, "judgment": {"confidence": 0.8},
              "outcome": {"status": "pending"}, "created_at": "2026-05-25T09:00:00+00:00"},
             outcome_child("vrd-1", "confirmed", created_at="2026-05-25T11:00:00+00:00"),
         ]
@@ -777,7 +789,7 @@ class TestMutationStyleOverride:
             action="approve", reasoning="false positive", original_action="reject",
         )
         chain = [
-            {"id": "vrd-1", "subject": {"type": "triage"}, "judgment": {"confidence": 0.85},
+            {"id": "vrd-1", "type": "triage", "subject": {"type": "triage"}, "judgment": {"confidence": 0.85},
              "created_at": "2026-05-25T09:00:00+00:00"},
             outcome_child("vrd-1", "overridden", created_at="2026-05-25T10:00:00+00:00",
                           override=override),
@@ -846,7 +858,7 @@ class TestMutationStyleOverride:
         chain = [
             {
                 "id": "vrd-1",
-                "subject": {"type": "triage"},
+                "type": "triage", "subject": {"type": "triage"},
                 "judgment": {"confidence": 0.85},
                 "created_at": "2026-05-25T09:00:00+00:00",
                 "outcome": {

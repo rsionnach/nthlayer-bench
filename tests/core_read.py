@@ -9,8 +9,9 @@ Both are COPIES of nthlayer-core's rules, read from its source (4.2.0 to
   outcome_in_effect_id}``. An outcome child names the verdict by an
   ``outcome_of`` relation, or is a legacy ``outcome_resolution`` row naming it
   in ``parent_ids`` with no ``outcome_of`` relation; the child in effect has
-  the latest ``created_at``, a tie going to the row stored last (core's rowid;
-  here, list order). ``reversed``: a ``reverses`` relation names the verdict,
+  the latest parsed ``created_at`` (``_receipt_key``: a naive stamp read as
+  UTC, an unparseable one ranked last), a tie going to the row stored last
+  (core's rowid; here, list order). ``reversed``: a ``reverses`` relation names the verdict,
   or its stored status is ``overridden`` and it names nothing by
   ``outcome_of`` or ``reverses`` (overridden in place before opensrm-9pz6).
 - ``outcome_child``: ``server.py`` ``_child_of`` (``_outcome_child``,
@@ -26,7 +27,7 @@ from __future__ import annotations
 
 import copy
 from collections.abc import Iterable
-from datetime import datetime
+from datetime import datetime, timezone
 
 from nthlayer_common.verdicts.models import (
     Judgment,
@@ -55,6 +56,25 @@ def _is_outcome_child_per_core(child: dict, verdict_id: str) -> bool:
             and not _targets(child, {"outcome_of"}))
 
 
+_NO_TIMESTAMP = datetime.min.replace(tzinfo=timezone.utc)
+
+
+def _receipt_key(child: dict, received: int) -> tuple[bool, datetime, int]:
+    """store.py ``_receipt_key`` / ``_child_timestamp``: latest parsed
+    ``created_at`` (a naive one read as UTC), then the row stored last; a
+    missing or unparseable stamp ranks below every parsed one."""
+    raw = child.get("created_at")
+    ts = None
+    if isinstance(raw, str):
+        try:
+            ts = datetime.fromisoformat(raw)
+        except ValueError:
+            ts = None
+        if ts is not None and ts.tzinfo is None:
+            ts = ts.replace(tzinfo=timezone.utc)
+    return (ts is not None, ts or _NO_TIMESTAMP, received)
+
+
 def core_read(stored: dict, rows: Iterable[dict]) -> dict:
     """``stored`` as core returns it, ``rows`` being every verdict core holds
     in the order it stored them."""
@@ -69,7 +89,7 @@ def core_read(stored: dict, rows: Iterable[dict]) -> dict:
     children = [(i, v) for i, v in enumerate(rows) if _is_outcome_child_per_core(v, vid)]
     in_effect = None
     if children:
-        _, in_effect = max(children, key=lambda c: (c[1].get("created_at") or "", c[0]))
+        _, in_effect = max(children, key=lambda c: _receipt_key(c[1], c[0]))
         outcome = in_effect.get("outcome")
         verdict["outcome"] = (
             copy.deepcopy(outcome) if isinstance(outcome, dict)
