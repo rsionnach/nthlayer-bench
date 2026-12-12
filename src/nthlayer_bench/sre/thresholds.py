@@ -1,0 +1,244 @@
+"""Judgment-threshold readouts shared by the situation board and escalation.
+
+Two shapes come from nthlayer-workers' measure module (opensrm-g32d):
+
+- the ``judgment_threshold_evaluation`` assessment, whose
+  ``data.outcome`` is nthlayer-common's ``ThresholdOutcome.to_dict()``.
+  It is parsed here with ``ThresholdOutcome.from_dict``, the one
+  canonical reader, never re-implemented;
+- the threshold ``quality_breach`` verdict, whose
+  ``metadata.custom.breaching_bounds`` lists each breaching row as
+  ``{"bound", "measured", "limit"}``, plus ``"segment"`` for a segments
+  threshold (workers ``measure/thresholds/phase.py::breach_readout``).
+
+Pure: no I/O and no Textual. Spec: OPENSRM-CORE-v2 §5.5.6 (E3: a bound
+that cannot be measured MUST be reported as not evaluable, never shown as
+within bounds; E4: breach > not evaluable > within). Bead: opensrm-56ks.
+"""
+from __future__ import annotations
+
+import numbers
+from dataclasses import dataclass
+
+from nthlayer_common.manifest import BoundResult, SegmentResult, ThresholdOutcome
+
+ASSESSMENT_KIND = "judgment_threshold_evaluation"
+
+# Display order on the board: what needs a look first. An unreadable row
+# ranks with not_evaluable: in both cases the bench cannot say the
+# threshold is within bounds.
+UNREADABLE = "unreadable"
+_STATUS_RANK = {"breach": 0, "not_evaluable": 1, UNREADABLE: 1, "within": 2}
+
+
+@dataclass
+class ThresholdEvaluation:
+    """The newest evaluation of one threshold of one service.
+
+    ``outcome`` is None when the newest assessment's outcome could not be
+    parsed; the row is still shown (as ``unreadable``) rather than dropped
+    or replaced by an older evaluation, which would show a stale status as
+    if it were current."""
+
+    service: str
+    threshold_key: str
+    evaluated_at: str
+    assessment_id: str
+    outcome: ThresholdOutcome | None
+
+    @property
+    def status(self) -> str:
+        return self.outcome.status if self.outcome is not None else UNREADABLE
+
+
+@dataclass
+class BreachingBound:
+    """One row of a threshold breach verdict's ``breaching_bounds``.
+
+    ``measured`` and ``limit`` are kept as sent: ``limit`` is a ratio or a
+    Duration string, and for a Duration bound ``measured`` is seconds."""
+
+    bound: object
+    measured: object
+    limit: object
+    segment: object | None = None
+
+
+# ------------------------------------------------------------------ #
+# Parsing                                                              #
+# ------------------------------------------------------------------ #
+
+def latest_evaluations(rows: list[object]) -> list[ThresholdEvaluation]:
+    """The newest ``judgment_threshold_evaluation`` per (service,
+    threshold_key), ordered for display (see :func:`display_order`).
+
+    A row that is not a dict, or has no string ``service`` or
+    ``data.threshold_key``, cannot be attributed to a threshold and is
+    skipped. Newest is by (created_at, id), the same tiebreak the breach
+    feed uses."""
+    newest: dict[tuple[str, str], dict] = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        service = row.get("service")
+        data = row.get("data")
+        key = data.get("threshold_key") if isinstance(data, dict) else None
+        if not isinstance(service, str) or not isinstance(key, str):
+            continue
+        current = newest.get((service, key))
+        if current is None or _recency(row) > _recency(current):
+            newest[(service, key)] = row
+    evaluations = [
+        ThresholdEvaluation(
+            service=service,
+            threshold_key=key,
+            evaluated_at=_str(row.get("created_at")),
+            assessment_id=_str(row.get("id")),
+            outcome=_parse_outcome(row["data"].get("outcome")),
+        )
+        for (service, key), row in newest.items()
+    ]
+    return sorted(evaluations, key=display_order)
+
+
+def display_order(evaluation: ThresholdEvaluation) -> tuple[int, str, str]:
+    """Breach first, then not evaluable or unreadable, then within (E4);
+    then by service and threshold key."""
+    return (
+        _STATUS_RANK.get(evaluation.status, 1),
+        evaluation.service,
+        evaluation.threshold_key,
+    )
+
+
+def parse_breaching_bounds(custom: dict) -> list[BreachingBound]:
+    """``metadata.custom.breaching_bounds`` of a breach verdict. Empty for
+    a verdict without them (an SLO breach) or with a non-list value; a
+    non-dict entry is skipped."""
+    raw = custom.get("breaching_bounds")
+    if not isinstance(raw, list):
+        return []
+    return [
+        BreachingBound(
+            bound=row.get("bound"),
+            measured=row.get("measured"),
+            limit=row.get("limit"),
+            segment=row.get("segment"),
+        )
+        for row in raw
+        if isinstance(row, dict)
+    ]
+
+
+def _parse_outcome(raw: object) -> ThresholdOutcome | None:
+    try:
+        return ThresholdOutcome.from_dict(raw)  # type: ignore[arg-type]
+    except (ValueError, TypeError):
+        # from_dict raises ValueError for a malformed payload, and an
+        # iteration over a non-iterable bounds/segments raises TypeError.
+        return None
+
+
+def _recency(row: dict) -> tuple[str, str]:
+    return (_str(row.get("created_at")), _str(row.get("id")))
+
+
+def _str(value: object) -> str:
+    return value if isinstance(value, str) else ""
+
+
+# ------------------------------------------------------------------ #
+# Formatting                                                           #
+# ------------------------------------------------------------------ #
+
+def one_line(value: object) -> str:
+    """``value`` as display text on a single line: a str as is, anything
+    else via ``repr``, with control characters escaped. Threshold keys and
+    segment names are author-chosen, and a newline in one must not forge
+    a row of its own."""
+    text = value if isinstance(value, str) else repr(value)
+    return "".join(
+        ch if ch.isprintable() else ch.encode("unicode_escape").decode("ascii")
+        for ch in text
+    )
+
+
+def format_value(value: object, *, seconds: bool = False) -> str:
+    """A measured value or limit. A number prints with 12 significant
+    digits, the precision the workers' breach summary uses, so a value
+    just over its limit does not print as the limit; ``seconds`` adds the
+    unit for a Duration bound's measurement. None is ``n/a``."""
+    if value is None:
+        return "n/a"
+    if isinstance(value, numbers.Real) and not isinstance(value, bool):
+        try:
+            return f"{float(value):.12g}" + ("s" if seconds else "")
+        except OverflowError:
+            # An int beyond float range (only a malformed row carries one)
+            # prints as itself rather than breaking the whole board.
+            pass
+    return one_line(value)
+
+
+def describe_bound(bound: BoundResult) -> str:
+    """One bound of an evaluation: status, measured value, limit, reason."""
+    duration = isinstance(bound.limit, str)
+    text = (
+        f"{one_line(bound.bound)}: {bound.status}, "
+        f"measured {format_value(bound.measured, seconds=duration)}, "
+        f"limit {format_value(bound.limit)}"
+    )
+    if bound.reason is not None:
+        text += f" ({one_line(bound.reason)})"
+    return text
+
+
+def describe_segment(segment: SegmentResult) -> str:
+    """One listed segment of a segments evaluation. ``measured`` is the
+    segment's variance from the overall rate."""
+    text = (
+        f"segment {one_line(segment.segment)}: {segment.status}, "
+        f"variance {format_value(segment.measured)}"
+    )
+    if segment.reason is not None:
+        text += f" ({one_line(segment.reason)})"
+    return text
+
+
+def describe_breaching_bound(row: BreachingBound) -> str:
+    """One row of a breach verdict's breaching_bounds."""
+    name = one_line(row.bound)
+    if row.segment is not None:
+        name += f" (segment {one_line(row.segment)})"
+    duration = isinstance(row.limit, str)
+    return (
+        f"{name}: measured {format_value(row.measured, seconds=duration)}, "
+        f"limit {format_value(row.limit)}"
+    )
+
+
+def evaluation_detail_lines(evaluation: ThresholdEvaluation) -> list[str]:
+    """The detail under an evaluation's headline: every bound and segment
+    that is not within bounds. A within-bounds threshold has none."""
+    if evaluation.outcome is None:
+        return ["outcome could not be read"]
+    lines = [describe_bound(b) for b in evaluation.outcome.bounds if b.status != "within"]
+    lines += [describe_segment(s) for s in evaluation.outcome.segments if s.status != "within"]
+    return lines
+
+
+__all__ = [
+    "ASSESSMENT_KIND",
+    "UNREADABLE",
+    "BreachingBound",
+    "ThresholdEvaluation",
+    "describe_bound",
+    "describe_breaching_bound",
+    "describe_segment",
+    "display_order",
+    "evaluation_detail_lines",
+    "format_value",
+    "latest_evaluations",
+    "one_line",
+    "parse_breaching_bounds",
+]

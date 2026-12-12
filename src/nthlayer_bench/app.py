@@ -17,7 +17,11 @@ from textual.widgets import Footer, Header, Static
 from nthlayer_common.api_client import CoreAPIClient
 
 from nthlayer_bench import __version__
-from nthlayer_bench.sre.escalation import EscalationEvent, EscalationMonitor
+from nthlayer_bench.sre.escalation import (
+    EscalationEvent,
+    EscalationMonitor,
+    escalation_message,
+)
 from nthlayer_bench.sre.write_queue import WriteQueue
 
 # Notification poller cadence — the operator gets a toast within ~5s of
@@ -303,7 +307,7 @@ class BenchApp(App):
         # LLM agents and external systems; Rich-markup parsing on those
         # would let stray brackets reformat the toast.
         self.notify(
-            event.summary or "(no summary)",
+            escalation_message(event),
             title=title,
             severity=toast_severity,
             markup=False,

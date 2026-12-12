@@ -365,6 +365,37 @@ class TestBenchApp:
         assert call["severity"] == "error"  # critical → error (red)
         assert call["markup"] is False
 
+    async def test_toast_message_includes_threshold_breaching_bounds(self):
+        """opensrm-56ks: a threshold breach's toast body is
+        escalation_message(event), summary plus breaching rows."""
+        from nthlayer_bench.sre.escalation import EscalationEvent, escalation_message
+        from nthlayer_bench.sre.thresholds import BreachingBound
+
+        app = BenchApp(core_url="http://test:8000")
+        app._escalation_monitor._baseline_done = True
+        event = EscalationEvent(
+            verdict_id="vrd-t", service="credit-decision", severity="high",
+            summary="segments threshold breach on credit-decision",
+            created_at="2026-12-12T10:00:00+00:00",
+            breaching_bounds=[BreachingBound(bound="maximum_variance_from_overall",
+                                             measured=0.08, limit=0.05, segment="smb")],
+        )
+        messages = []
+
+        def fake_notify(message, **kwargs):
+            messages.append(message)
+
+        with _empty_case_bench(), patch.object(
+            app._escalation_monitor, "poll", new=AsyncMock(return_value=[event]),
+        ):
+            async with app.run_test() as pilot:
+                with patch.object(app, "notify", side_effect=fake_notify):
+                    await app._poll_escalations()
+                await pilot.pause()
+
+        assert messages == [escalation_message(event)]
+        assert len(messages[0].split("\n")) == 2
+
     async def test_app_dispatches_warning_severity_for_high_breaches(self):
         """High-severity breaches map to Textual's 'warning' (orange)
         rather than 'error' (red) so the operator can distinguish

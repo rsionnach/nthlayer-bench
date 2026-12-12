@@ -5,12 +5,16 @@ from unittest.mock import AsyncMock
 
 import pytest
 from nthlayer_common.api_client import APIResult, CoreAPIClient
+from threshold_fixtures import breach_verdict, case
 
 from nthlayer_bench.sre.escalation import (
     ESCALATION_SEVERITIES,
+    TOAST_BREACHING_ROWS,
     EscalationEvent,
     EscalationMonitor,
+    escalation_message,
 )
+from nthlayer_bench.sre.thresholds import BreachingBound
 
 
 # ------------------------------------------------------------------ #
@@ -366,3 +370,65 @@ async def test_verdict_with_non_dict_metadata_does_not_crash():
     events = await monitor.poll(_make_client(verdicts=[weird]))
     # Severity unreachable → row dropped from escalation queue.
     assert events == []
+
+
+# ------------------------------------------------------------------ #
+# Threshold breaches (opensrm-56ks)                                    #
+# ------------------------------------------------------------------ #
+
+async def _poll_new(verdicts: list[dict]) -> list[EscalationEvent]:
+    monitor = EscalationMonitor()
+    await monitor.poll(_make_client(verdicts=[]))  # baseline
+    return await monitor.poll(_make_client(verdicts=verdicts))
+
+
+@pytest.mark.asyncio
+async def test_threshold_breach_event_carries_summary_and_breaching_bounds():
+    for name in ("segments_breach", "feedback_latency_breach", "audit_backlog_lower_bound"):
+        (event,) = await _poll_new([breach_verdict(name)])
+        c = case(name)
+        assert event.severity == "high"
+        assert event.summary == c["summary"]
+        assert [(r.bound, r.segment, r.measured, r.limit) for r in event.breaching_bounds] == [
+            (r["bound"], r.get("segment"), r["measured"], r["limit"])
+            for r in c["breaching_bounds"]
+        ]
+
+
+@pytest.mark.asyncio
+async def test_slo_breach_event_has_no_breaching_bounds():
+    (event,) = await _poll_new([_breach(verdict_id="vrd-slo")])
+    assert event.breaching_bounds == []
+
+
+def _event(rows: int) -> EscalationEvent:
+    return EscalationEvent(
+        verdict_id="v", service="s", severity="high", summary="summary",
+        created_at="2026-12-12T10:00:00+00:00",
+        breaching_bounds=[
+            BreachingBound(bound="maximum_variance_from_overall", measured=0.1,
+                           limit=0.05, segment=f"seg-{i}")
+            for i in range(rows)
+        ],
+    )
+
+
+def test_toast_message_is_the_summary_alone_without_breaching_bounds():
+    assert escalation_message(_event(0)) == "summary"
+
+
+def test_toast_message_lists_each_row_up_to_the_cap():
+    for rows in range(1, TOAST_BREACHING_ROWS + 1):
+        assert len(escalation_message(_event(rows)).split("\n")) == 1 + rows
+
+
+def test_toast_message_counts_rows_past_the_cap():
+    rows = TOAST_BREACHING_ROWS + 2
+    lines = escalation_message(_event(rows)).split("\n")
+    assert len(lines) == 1 + TOAST_BREACHING_ROWS + 1
+
+
+def test_toast_message_placeholder_when_summary_empty():
+    event = _event(0)
+    event.summary = ""
+    assert escalation_message(event) == "(no summary)"
