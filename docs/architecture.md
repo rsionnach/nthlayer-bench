@@ -93,14 +93,15 @@ src/nthlayer_bench/
 - `post_incident.py` — `build_post_incident_review(client, case_id) ->
   PostIncidentReview`; `render_post_incident_review(review) -> str`.
   Chronological timeline (asc by `created_at`, ties by `verdict_id`).
-  Accuracy via `outcome_resolution` verdicts (parent_ids match,
-  latest-wins) + mutation-style `outcome.override` on original verdict
-  (jmy.19). worked/to_improve: confirmed→worked, overridden→to_improve.
+  Accuracy from core's derived read: each decision's outcome in effect
+  (`derived.outcome_in_effect_id` set) and its `override`, or a pre-9pz6
+  in-place override (jmy.19); needs nthlayer-core 4.2.0 or later
+  (opensrm-i0jq). worked/to_improve: confirmed→worked, overridden→to_improve.
   PostIncidentError(BriefError). ReviewState: "in_progress" |
   "resolved". `severity` from latest triage
   `metadata.custom.severity` (int only, never fabricated).
-  `_is_outcome_resolution()` checks both `subject.type` and
-  `verdict_type`. `VerdictAccuracy`: 5 `override_*` fields
+  `_is_outcome_resolution()` checks the top-level `type` (core's
+  to_dict child), `subject.type` and `verdict_type`. `VerdictAccuracy`: 5 `override_*` fields
   (override_by, override_at, override_action, override_reasoning,
   override_original_action); all-None when no override. render emits
   `## Overrides` section when any accuracy record has `override_by`
@@ -342,11 +343,15 @@ Migrated from `nthlayer-respond/feat/opensrm-0rg-cli`
 - Input: `case_id` (same anchor as brief — `case.underlying_verdict`).
 - Timeline: chronological ascending by `created_at`; ties broken by
   `verdict_id` (deterministic).
-- Accuracy: `outcome_resolution` verdicts matched via `parent_ids`;
-  multiple resolutions for same original → latest wins; outcomes
-  without `created_at` skipped (unorderable).
-- `_is_outcome_resolution()` checks both `subject.type` and
-  `verdict_type` — tolerates core variants.
+- Accuracy: from core's derived read, never by finding outcome children
+  (opensrm-i0jq). Core returns each verdict with its outcome in effect
+  (the latest outcome child) and names that child in
+  `derived.outcome_in_effect_id`; when it is set, `outcome_status` is
+  that outcome's status. Needs nthlayer-core 4.2.0 or later: against an
+  older core no decision reads as resolved.
+- `_is_outcome_resolution()` checks the top-level `type` (core 4.2.0+
+  writes its children with common's `to_dict`, `subject.type` `custom`),
+  `subject.type` and `verdict_type`; such rows get no accuracy row.
 - `worked`/`to_improve` classification: confirmed → worked,
   overridden → to_improve; `partial`/`superseded`/`expired`/None
   silently skipped (surface only clear signals).
@@ -364,12 +369,11 @@ Migrated from `nthlayer-respond/feat/opensrm-0rg-cli`
 - `VerdictAccuracy` carries 5 `override_*` fields (jmy.19):
   `override_by`, `override_at`, `override_action`,
   `override_reasoning`, `override_original_action` — populated from
-  `outcome.override` on the original verdict (mutation-style); all
-  None when no override. When both lineage-style `outcome_resolution`
-  child AND mutation-style `outcome.override` exist, lineage child
-  wins for `outcome_status` (preserves existing semantics) but
-  `override_*` fields are populated either way. Mutation-style
-  `outcome_status` surfaced only when no lineage child exists AND
+  the `override` of the outcome core reads in effect (an override
+  child's), or of a pre-9pz6 in-place override on the original; all
+  None when no override. A later outcome child is in effect over an
+  in-place override, override included (A1 §4.6 C3). The in-place
+  `overridden` status is surfaced only when no outcome child exists AND
   `outcome.override.by` is non-empty (prevents empty-override
   fabrication). `render_post_incident_review()` emits `## Overrides`
   section showing attribution (by, at), action transition

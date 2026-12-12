@@ -6,10 +6,14 @@ Logic-module tests use ``AsyncMock`` for ``CoreAPIClient`` and inject
 """
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock
 
 import pytest
 from nthlayer_common.api_client import APIResult, CoreAPIClient
+
+from core_read import core_read, outcome_child, read_all
+from nthlayer_common.verdicts.models import Override
 
 from nthlayer_bench.sre.post_incident import (
     AnchorVerdictMissingError,
@@ -94,6 +98,13 @@ def _make_client(
     descendants: list[dict] | None = None,
     descendants_status: int = 200,
 ) -> AsyncMock:
+    """Core answering for ``case``, ``anchor`` and ``descendants``, each
+    verdict read as core reads it (``core_read``) over those rows."""
+    rows = [v for v in [anchor, *(descendants or [])] if isinstance(v, dict)]
+    if isinstance(anchor, dict):
+        anchor = core_read(anchor, rows)
+    if descendants is not None:
+        descendants = [core_read(v, rows) if isinstance(v, dict) else v for v in descendants]
     client = AsyncMock(spec=CoreAPIClient)
     client.get_case.return_value = APIResult(
         ok=(case_status == 200),
@@ -211,13 +222,7 @@ async def test_confirmed_outcome_classified_as_worked():
         created_at="2026-04-28T10:00:00Z",
         summary="SEV-2: fraud-detect reversal rate breach",
     )
-    outcome = _verdict(
-        verdict_id="out-vrd-triage-001",
-        subject_type="outcome_resolution",
-        created_at="2026-04-28T11:00:00Z",
-        parent_ids=["vrd-triage-001"],
-        outcome_status="confirmed",
-    )
+    outcome = outcome_child("vrd-triage-001", "confirmed", created_at="2026-04-28T11:00:00Z", child_id="out-vrd-triage-001")
     client = _make_client(case=_case(), anchor=_anchor(), descendants=[triage, outcome])
 
     review = await build_post_incident_review(client, "case-123")
@@ -235,13 +240,7 @@ async def test_overridden_outcome_classified_as_to_improve():
         summary="approved: rollback on fraud-detect",
         custom={"proposed_action": "rollback", "target": "fraud-detect"},
     )
-    outcome = _verdict(
-        verdict_id="out-vrd-remediation-001",
-        subject_type="outcome_resolution",
-        created_at="2026-04-28T11:00:00Z",
-        parent_ids=["vrd-remediation-001"],
-        outcome_status="overridden",
-    )
+    outcome = outcome_child("vrd-remediation-001", "overridden", created_at="2026-04-28T11:00:00Z", child_id="out-vrd-remediation-001")
     client = _make_client(
         case=_case(),
         anchor=_anchor(),
@@ -265,13 +264,7 @@ async def test_other_outcome_statuses_not_classified():
         created_at="2026-04-28T10:00:00Z",
         summary="triage",
     )
-    outcome = _verdict(
-        verdict_id="out-vrd-triage-001",
-        subject_type="outcome_resolution",
-        created_at="2026-04-28T11:00:00Z",
-        parent_ids=["vrd-triage-001"],
-        outcome_status="partial",
-    )
+    outcome = outcome_child("vrd-triage-001", "partial", created_at="2026-04-28T11:00:00Z", child_id="out-vrd-triage-001")
     client = _make_client(case=_case(), anchor=_anchor(), descendants=[triage, outcome])
 
     review = await build_post_incident_review(client, "case-123")
@@ -290,20 +283,8 @@ async def test_latest_outcome_resolution_wins():
         created_at="2026-04-28T10:00:00Z",
         summary="triage",
     )
-    earlier_outcome = _verdict(
-        verdict_id="out-vrd-triage-001-a",
-        subject_type="outcome_resolution",
-        created_at="2026-04-28T11:00:00Z",
-        parent_ids=["vrd-triage-001"],
-        outcome_status="overridden",
-    )
-    later_outcome = _verdict(
-        verdict_id="out-vrd-triage-001-b",
-        subject_type="outcome_resolution",
-        created_at="2026-04-28T12:00:00Z",
-        parent_ids=["vrd-triage-001"],
-        outcome_status="confirmed",
-    )
+    earlier_outcome = outcome_child("vrd-triage-001", "overridden", created_at="2026-04-28T11:00:00Z", child_id="out-vrd-triage-001-a")
+    later_outcome = outcome_child("vrd-triage-001", "confirmed", created_at="2026-04-28T12:00:00Z", child_id="out-vrd-triage-001-b")
     client = _make_client(
         case=_case(),
         anchor=_anchor(),
@@ -329,13 +310,7 @@ async def test_accuracy_pairs_verdict_with_outcome():
         created_at="2026-04-28T10:00:00Z",
         confidence=0.85,
     )
-    outcome = _verdict(
-        verdict_id="out-vrd-triage-001",
-        subject_type="outcome_resolution",
-        created_at="2026-04-28T11:00:00Z",
-        parent_ids=["vrd-triage-001"],
-        outcome_status="confirmed",
-    )
+    outcome = outcome_child("vrd-triage-001", "confirmed", created_at="2026-04-28T11:00:00Z", child_id="out-vrd-triage-001")
     client = _make_client(case=_case(), anchor=_anchor(), descendants=[triage, outcome])
 
     review = await build_post_incident_review(client, "case-123")
@@ -372,13 +347,7 @@ async def test_accuracy_excludes_outcome_resolution_verdicts():
         subject_type="triage",
         created_at="2026-04-28T10:00:00Z",
     )
-    outcome = _verdict(
-        verdict_id="out-vrd-triage-001",
-        subject_type="outcome_resolution",
-        created_at="2026-04-28T11:00:00Z",
-        parent_ids=["vrd-triage-001"],
-        outcome_status="confirmed",
-    )
+    outcome = outcome_child("vrd-triage-001", "confirmed", created_at="2026-04-28T11:00:00Z", child_id="out-vrd-triage-001")
     client = _make_client(case=_case(), anchor=_anchor(), descendants=[triage, outcome])
 
     review = await build_post_incident_review(client, "case-123")
@@ -508,68 +477,23 @@ async def test_duration_minutes_none_on_mixed_naive_and_aware_datetimes():
 
 
 @pytest.mark.asyncio
-async def test_outcome_with_missing_created_at_is_skipped():
-    """An outcome_resolution missing `created_at` can't be reliably
-    ordered via the latest-wins tiebreaker — it must be skipped so its
-    empty timestamp doesn't shadow a well-formed predecessor."""
-    triage = _verdict(
-        verdict_id="vrd-triage-001",
-        subject_type="triage",
-        created_at="2026-04-28T10:00:00Z",
-        summary="triage",
-    )
-    valid_outcome = _verdict(
-        verdict_id="out-vrd-triage-001-good",
-        subject_type="outcome_resolution",
-        created_at="2026-04-28T11:00:00Z",
-        parent_ids=["vrd-triage-001"],
-        outcome_status="confirmed",
-    )
-    bad_outcome = _verdict(
-        verdict_id="out-vrd-triage-001-bad",
-        subject_type="outcome_resolution",
-        created_at="",  # malformed
-        parent_ids=["vrd-triage-001"],
-        outcome_status="overridden",
-    )
-    client = _make_client(
-        case=_case(),
-        anchor=_anchor(),
-        descendants=[triage, valid_outcome, bad_outcome],
-    )
-
-    review = await build_post_incident_review(client, "case-123")
-
-    # The valid outcome (confirmed) wins; the malformed one is ignored.
-    assert any("triage" in line for line in review.worked)
-    assert review.to_improve == []
-
-
-@pytest.mark.asyncio
-async def test_outcome_with_empty_parent_ids_does_not_crash():
-    """An outcome_resolution carrying an empty parent_ids list shouldn't
-    crash and shouldn't produce spurious accuracy entries."""
+async def test_an_outcome_child_naming_nothing_resolves_nothing():
+    """An outcome_resolution row that names no verdict (no ``outcome_of``,
+    empty ``parent_ids``) resolves nothing in core's read, and is no
+    decision either."""
     triage = _verdict(
         verdict_id="vrd-triage-001",
         subject_type="triage",
         created_at="2026-04-28T10:00:00Z",
     )
-    orphan_outcome = _verdict(
-        verdict_id="out-orphan",
-        subject_type="outcome_resolution",
-        created_at="2026-04-28T11:00:00Z",
-        parent_ids=[],  # explicitly empty
-        outcome_status="confirmed",
-    )
-    client = _make_client(
-        case=_case(),
-        anchor=_anchor(),
-        descendants=[triage, orphan_outcome],
-    )
+    orphan = {**outcome_child("vrd-gone", "confirmed", created_at="2026-04-28T11:00:00Z",
+                              child_id="out-orphan"),
+              "relations": [], "parent_ids": []}
+    client = _make_client(case=_case(), anchor=_anchor(), descendants=[triage, orphan])
 
     review = await build_post_incident_review(client, "case-123")
 
-    # No outcome was attributed to any verdict.
+    assert {r.verdict_id for r in review.accuracy} == {"vrd-anchor-001", "vrd-triage-001"}
     triage_record = next(r for r in review.accuracy if r.verdict_id == "vrd-triage-001")
     assert triage_record.outcome_status is None
 
@@ -622,34 +546,46 @@ async def test_severity_non_int_falls_back_to_none():
 
 
 @pytest.mark.asyncio
-async def test_outcome_resolution_via_verdict_type_field_is_detected():
-    """Some core deployments carry the type on `verdict_type` rather
-    than `subject.type`. Pin the dual-path detection so the matching
-    logic doesn't silently miss outcomes when the producer evolves."""
+async def test_a_row_typed_outcome_resolution_anywhere_is_not_a_decision():
+    """The type is read from the top-level ``type`` (core's to_dict child),
+    ``subject.type`` or ``verdict_type``; a row typed on any of them gets no
+    accuracy row."""
     triage = _verdict(
         verdict_id="vrd-triage-001",
         subject_type="triage",
         created_at="2026-04-28T10:00:00Z",
         summary="triage",
     )
-    # subject.type is something else, but verdict_type marks it as the outcome.
-    outcome = {
+    by_verdict_type = {
         "id": "out-via-verdict-type",
         "created_at": "2026-04-28T11:00:00Z",
         "subject": {"type": "operator_note"},
         "judgment": {"action": "approve", "confidence": 1.0, "reasoning": "r"},
         "metadata": {"custom": {}},
-        "parent_ids": ["vrd-triage-001"],
         "verdict_type": "outcome_resolution",
-        "outcome_status": "confirmed",
     }
-    client = _make_client(case=_case(), anchor=_anchor(), descendants=[triage, outcome])
+    by_subject = _verdict(verdict_id="out-via-subject", subject_type="outcome_resolution",
+                          created_at="2026-04-28T11:01:00Z")
+    by_type = outcome_child("vrd-triage-001", "confirmed", created_at="2026-04-28T11:02:00Z")
+    client = _make_client(case=_case(), anchor=_anchor(),
+                          descendants=[triage, by_verdict_type, by_subject, by_type])
 
     review = await build_post_incident_review(client, "case-123")
 
-    assert any("triage" in line for line in review.worked)
-    triage_record = next(r for r in review.accuracy if r.verdict_id == "vrd-triage-001")
-    assert triage_record.outcome_status == "confirmed"
+    assert {r.verdict_id for r in review.accuracy} == {"vrd-anchor-001", "vrd-triage-001"}
+
+
+@pytest.mark.asyncio
+async def test_a_core_before_4_2_0_resolves_nothing():
+    """A core before 4.2.0 returned rows as stored, with no ``derived``
+    block: bench reads no outcome from a child it would have to find."""
+    triage = _verdict(verdict_id="vrd-triage-001", subject_type="triage",
+                      created_at="2026-04-28T10:00:00Z")
+    child = outcome_child("vrd-triage-001", "confirmed", created_at="2026-04-28T11:00:00Z")
+
+    accuracy = _build_accuracy([triage, child])
+
+    assert [(r.verdict_id, r.outcome_status) for r in accuracy] == [("vrd-triage-001", None)]
 
 
 # ------------------------------------------------------------------ #
@@ -714,9 +650,9 @@ class TestRenderPostIncidentReview:
 # ------------------------------------------------------------------ #
 
 class TestMutationStyleOverride:
-    """opensrm-jmy.19: bench surfaces outcome.override attribution off
-    the original verdict (mutation-style), parallel to its existing
-    outcome_resolution lineage walk (lineage-style)."""
+    """opensrm-jmy.19, opensrm-i0jq: bench surfaces the override attribution
+    of the outcome core reads in effect: an override child's, or a pre-9pz6
+    in-place override stored on the original."""
 
     def test_build_accuracy_extracts_override_fields_from_original(self):
         """A verdict whose own outcome.status=='overridden' with a populated
@@ -738,7 +674,7 @@ class TestMutationStyleOverride:
                 },
             },
         ]
-        accuracy = _build_accuracy(chain)
+        accuracy = _build_accuracy(read_all(chain))
         assert len(accuracy) == 1
         a = accuracy[0]
         assert a.verdict_id == "vrd-1"
@@ -758,7 +694,7 @@ class TestMutationStyleOverride:
                 "outcome": {"status": "pending"},
             },
         ]
-        a = _build_accuracy(chain)[0]
+        a = _build_accuracy(read_all(chain))[0]
         assert a.outcome_status is None  # pending isn't a final status in this view
         assert a.override_by is None
         assert a.override_reasoning is None
@@ -773,33 +709,41 @@ class TestMutationStyleOverride:
                 "outcome": {"status": "overridden", "override": {}},  # empty
             },
         ]
-        a = _build_accuracy(chain)[0]
+        a = _build_accuracy(read_all(chain))[0]
         assert a.override_by is None
         assert a.outcome_status is None  # no real override → no mutation-style status
 
-    def test_lineage_outcome_resolution_still_works(self):
-        """Pre-jmy.19 lineage-style behaviour is unchanged."""
+    def test_an_outcome_childs_status_reaches_its_decision(self):
         chain = [
-            {
-                "id": "vrd-1",
-                "subject": {"type": "triage"},
-                "judgment": {"confidence": 0.85},
-                "outcome": {"status": "pending"},  # no mutation-style override
-            },
-            {
-                "id": "vrd-2",
-                "subject": {"type": "outcome_resolution"},
-                "verdict_type": "outcome_resolution",
-                "parent_ids": ["vrd-1"],
-                "created_at": "2026-05-25T10:00:00+00:00",
-                "outcome_status": "confirmed",
-            },
+            {"id": "vrd-1", "subject": {"type": "triage"}, "judgment": {"confidence": 0.8},
+             "outcome": {"status": "pending"}, "created_at": "2026-05-25T09:00:00+00:00"},
+            outcome_child("vrd-1", "confirmed", created_at="2026-05-25T11:00:00+00:00"),
         ]
-        accuracy_records = _build_accuracy(chain)
-        # Only non-outcome verdicts appear in accuracy; the resolution itself doesn't.
-        target = [a for a in accuracy_records if a.verdict_id == "vrd-1"][0]
-        assert target.outcome_status == "confirmed"
-        assert target.override_by is None  # mutation-style fields stay None
+        accuracy_records = _build_accuracy(read_all(chain))
+        assert [r.verdict_id for r in accuracy_records] == ["vrd-1"]
+        assert accuracy_records[0].outcome_status == "confirmed"
+        assert accuracy_records[0].override_by is None
+
+    def test_an_override_child_carries_its_attribution(self):
+        """POST /verdicts/{id}/override stores override-<id> carrying the
+        Override; core's read puts it in effect on the original."""
+        override = Override(
+            by="operator-hash", at=datetime(2026, 5, 25, 10, 0, tzinfo=UTC),
+            action="approve", reasoning="false positive", original_action="reject",
+        )
+        chain = [
+            {"id": "vrd-1", "subject": {"type": "triage"}, "judgment": {"confidence": 0.85},
+             "created_at": "2026-05-25T09:00:00+00:00"},
+            outcome_child("vrd-1", "overridden", created_at="2026-05-25T10:00:00+00:00",
+                          override=override),
+        ]
+        a = _build_accuracy(read_all(chain))[0]
+        assert a.outcome_status == "overridden"
+        assert a.override_by == "operator-hash"
+        assert a.override_at == "2026-05-25T10:00:00+00:00"
+        assert a.override_action == "approve"
+        assert a.override_reasoning == "false positive"
+        assert a.override_original_action == "reject"
 
     def test_render_includes_override_section(self):
         """When a verdict has mutation-style override attribution, the
@@ -850,13 +794,16 @@ class TestMutationStyleOverride:
         output = render_post_incident_review(review)
         assert "Overrides" not in output  # no section when no overrides exist
 
-    def test_build_accuracy_lineage_wins_when_both_present(self):
-        """Lineage child sets outcome_status; mutation override_* still populated."""
+    def test_a_later_outcome_child_is_in_effect_over_an_in_place_override(self):
+        """Core reads the latest outcome child in effect (A1 §4.6 C3), so a
+        confirmation after a pre-9pz6 in-place override replaces it, override
+        included."""
         chain = [
             {
                 "id": "vrd-1",
                 "subject": {"type": "triage"},
                 "judgment": {"confidence": 0.85},
+                "created_at": "2026-05-25T09:00:00+00:00",
                 "outcome": {
                     "status": "overridden",
                     "override": {
@@ -868,21 +815,11 @@ class TestMutationStyleOverride:
                     },
                 },
             },
-            {
-                "id": "vrd-2",
-                "subject": {"type": "outcome_resolution"},
-                "verdict_type": "outcome_resolution",
-                "parent_ids": ["vrd-1"],
-                "created_at": "2026-05-25T11:00:00+00:00",
-                "outcome_status": "confirmed",
-            },
+            outcome_child("vrd-1", "confirmed", created_at="2026-05-25T11:00:00+00:00"),
         ]
-        a = [r for r in _build_accuracy(chain) if r.verdict_id == "vrd-1"][0]
-        # Lineage wins for outcome_status.
+        a = [r for r in _build_accuracy(read_all(chain)) if r.verdict_id == "vrd-1"][0]
         assert a.outcome_status == "confirmed"
-        # Override_* still populated from the mutation-style data.
-        assert a.override_by == "operator-hash"
-        assert a.override_reasoning == "false positive"
+        assert a.override_by is None
 
     def test_render_multiple_overrides_preserves_accuracy_order(self):
         """Multiple verdicts with overrides render in review.accuracy order."""

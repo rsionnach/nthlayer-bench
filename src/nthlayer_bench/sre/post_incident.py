@@ -47,23 +47,20 @@ class TimelineEntry:
 class VerdictAccuracy:
     """Accuracy record for a single verdict.
 
-    outcome_status is populated from either pattern:
-    - lineage-style: latest outcome_resolution child verdict's status (existing behaviour)
-    - mutation-style: the original verdict's own outcome.status (opensrm-jmy.19)
-
-    When mutation-style outcome.status == "overridden", the override_*
-    fields below capture the operator attribution from outcome.override.
-    Both patterns coexist; the renderer surfaces both when both exist.
+    outcome_status is the status of the outcome core reads in effect for
+    the verdict, from its outcome children (opensrm-i0jq), or
+    ``overridden`` for a verdict a core before opensrm-9pz6 overrode in
+    place (opensrm-jmy.19). The override_* fields carry the operator
+    attribution from that outcome's ``override``.
     """
 
     verdict_id: str
     role: str                  # original verdict's subject.type
     confidence: float | None   # original verdict's judgment.confidence
     outcome_status: str | None  # confirmed | overridden | partial | superseded | expired
-    # NEW (jmy.19) — populated only when the original verdict has been
-    # mutation-style overridden (outcome.status=="overridden" with a
-    # non-empty outcome.override). All-None for non-override outcomes
-    # and for lineage-style-only resolutions.
+    # Populated only when the outcome in effect is an override carrying an
+    # ``override`` (an override child's, or a pre-9pz6 in-place override).
+    # All-None for every other outcome.
     override_by: str | None = None
     override_at: str | None = None
     override_action: str | None = None
@@ -165,15 +162,29 @@ def _verdict_summary(v: dict) -> str:
 
 
 def _is_outcome_resolution(v: dict) -> bool:
-    """Detect outcome_resolution verdicts robustly across core variants.
+    """Whether ``v`` is an outcome child rather than a decision.
 
-    Some core deployments carry the type on ``verdict_type`` rather than
-    ``subject.type``; check both so the matching logic doesn't silently
-    miss outcomes when the producer evolves.
+    Core 4.2.0 and later serialise the child with common's ``to_dict``, so
+    its type is the top-level ``type`` (its ``subject.type`` is ``custom``)
+    [opensrm-i0jq]. ``subject.type`` and ``verdict_type`` are kept for rows
+    that carry the type there.
     """
+    if v.get("type") == "outcome_resolution":
+        return True
     if (v.get("subject") or {}).get("type") == "outcome_resolution":
         return True
     return v.get("verdict_type") == "outcome_resolution"
+
+
+def _outcome_in_effect_id(v: dict) -> str | None:
+    """The id of the outcome child core read ``v``'s outcome from, or None
+    when it has none (``derived.outcome_in_effect_id``, core 4.2.0 and
+    later, opensrm-5lo1)."""
+    derived = v.get("derived")
+    if not isinstance(derived, dict):
+        return None
+    child_id = derived.get("outcome_in_effect_id")
+    return child_id if isinstance(child_id, str) and child_id else None
 
 
 def _verdict_to_entry(v: dict) -> TimelineEntry:
@@ -191,38 +202,21 @@ def _verdict_to_entry(v: dict) -> TimelineEntry:
 
 
 def _build_accuracy(chain: list[dict]) -> list[VerdictAccuracy]:
-    """For each non-outcome verdict, emit a VerdictAccuracy combining:
+    """For each decision in the chain (outcome children are skipped), its
+    outcome as core reads it.
 
-    - lineage-style: latest outcome_resolution child status (existing)
-    - mutation-style: the original verdict's outcome.status and
-      outcome.override fields (jmy.19)
+    Core returns every verdict with its outcome in effect, read from its
+    outcome children, and names the child in ``derived.outcome_in_effect_id``
+    [opensrm-5lo1, opensrm-i0jq]: ``outcome_status`` is that outcome's
+    status, and the ``override_*`` fields come from its ``override``, which
+    an operator override's child carries. Bench never looks for the child
+    itself.
 
-    When both signals exist for the same verdict, both are surfaced:
-    the lineage child wins for outcome_status; the override_* fields
-    are populated from outcome.override regardless. When only the
-    mutation-style signal exists, it fills in outcome_status as a
-    fallback (mirrors the spec § 2 contract that the original is
-    authoritative for operator-imposed amendments).
-
-    Outcome resolutions carry ``parent_ids: [original_id]`` per core's
-    immutable verdict contract. Multiple outcome resolutions for the
-    same original are possible (resupersession); the latest one wins.
+    A verdict with no outcome child but a stored ``outcome.status`` of
+    ``overridden`` with ``override.by`` set was overridden in place by a core
+    before opensrm-9pz6 (jmy.19): it reads as ``overridden``. An empty
+    override dict is a malformed payload, not an override.
     """
-    # Map original_id → latest outcome_resolution (by created_at).
-    outcomes_for: dict[str, dict] = {}
-    for v in chain:
-        if not _is_outcome_resolution(v):
-            continue
-        # Skip outcomes with no created_at — they can't be reliably
-        # ordered, and the latest-wins tiebreaker would silently pick
-        # them ahead of well-formed predecessors via empty-string compare.
-        if not v.get("created_at"):
-            continue
-        for parent in v.get("parent_ids") or []:
-            existing = outcomes_for.get(parent)
-            if existing is None or _sort_asc_key(v) > _sort_asc_key(existing):
-                outcomes_for[parent] = v
-
     accuracy: list[VerdictAccuracy] = []
     for v in chain:
         if _is_outcome_resolution(v):
@@ -231,33 +225,21 @@ def _build_accuracy(chain: list[dict]) -> list[VerdictAccuracy]:
         if not original_id:
             continue
 
-        # Lineage-style outcome_status (existing behaviour).
-        outcome = outcomes_for.get(original_id)
-        outcome_status = None
-        if outcome is not None:
-            outcome_status = outcome.get("outcome_status") or (
-                (outcome.get("outcome") or {}).get("status")
-            )
-
-        # Mutation-style outcome.status + outcome.override (jmy.19).
-        # The original verdict's outcome dict may carry status="overridden"
-        # and a populated override dict. The `or {}` falls absent/None
-        # outcome and override blobs through to an empty dict so the
-        # downstream `.get()` calls return None natively.
-        own_outcome = v.get("outcome") or {}
-        own_status = own_outcome.get("status")
-        override = own_outcome.get("override") or {}
+        # The `or {}` falls absent/None outcome and override blobs through
+        # to an empty dict so the `.get()` calls return None natively.
+        outcome = v.get("outcome") or {}
+        status = outcome.get("status")
+        override = outcome.get("override") or {}
         override_by = override.get("by")
         override_at = override.get("at")
         override_action = override.get("action")
         override_reasoning = override.get("reasoning")
         override_original_action = override.get("original_action")
 
-        # Mutation-style fallback: when there's no lineage outcome child,
-        # promote outcome.status="overridden" to outcome_status — but only
-        # if override.by is also set (empty override dict = malformed
-        # payload, not a real override; spec § 2 contract).
-        if outcome_status is None and own_status == "overridden" and override_by:
+        outcome_status = None
+        if _outcome_in_effect_id(v) is not None:
+            outcome_status = status
+        elif status == "overridden" and override_by:
             outcome_status = "overridden"
 
         judgment = v.get("judgment") or {}
@@ -472,7 +454,7 @@ def render_post_incident_review(review: PostIncidentReview) -> str:
         lines.append("- (no verdicts to score)")
 
     # Overrides section — rendered only when at least one VerdictAccuracy
-    # carries mutation-style override attribution (jmy.19). Omit the header
+    # carries override attribution (jmy.19, opensrm-i0jq). Omit the header
     # entirely when no overrides exist so operators reading the plain-text
     # output don't see a dangling empty section.
     override_records = [a for a in review.accuracy if a.override_by]
