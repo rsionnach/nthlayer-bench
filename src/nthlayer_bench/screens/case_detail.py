@@ -9,9 +9,15 @@ Two-pane layout:
 
 Reachable directly via ``--case-id`` (BenchApp pushes this screen on
 mount) or by selecting a case in the case bench. Press ``r`` for the
-post-incident review; ``escape`` returns to the previous screen.
+post-incident review, ``x`` to reject respond's pending remediation
+proposal and close the case (opensrm-5rjv); ``escape`` returns to the
+previous screen.
 """
 from __future__ import annotations
+
+import weakref
+from datetime import datetime, timezone
+from functools import partial
 
 from textual.app import ComposeResult
 from textual.binding import Binding
@@ -21,8 +27,33 @@ from textual.widgets import Footer, Header, Static
 
 from nthlayer_common.api_client import CoreAPIClient
 
+from nthlayer_bench.screens.reject_proposal import RejectProposalScreen
+from nthlayer_bench.sre.brief import BriefError
+from nthlayer_bench.sre.remediation_reject import (
+    INELIGIBLE_MESSAGES,
+    OUTCOME_MESSAGES,
+    RETRYABLE,
+    Ineligible,
+    RejectOutcome,
+    RejectTarget,
+    build_reject_override,
+    load_reject_target,
+    reject_and_close,
+)
 from nthlayer_bench.widgets.case_brief import CaseBriefPanel
 from nthlayer_bench.widgets.reasoning_capture import ReasoningCapturePanel
+
+
+# Cases with a reject in flight, per app. App-level because the writes
+# outlive the screen: a reopened case is a new CaseDetailScreen, and a guard
+# held on the screen would let it start a second reject while the first is
+# still writing. Single-threaded event loop, so check-and-add cannot
+# interleave (the skip-if-busy rule, CLAUDE.md rule 4).
+_REJECTS_IN_FLIGHT: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+
+
+def _rejects_in_flight(app: object) -> set[str]:
+    return _REJECTS_IN_FLIGHT.setdefault(app, set())
 
 
 class CaseDetailScreen(Screen):
@@ -32,6 +63,7 @@ class CaseDetailScreen(Screen):
         Binding("escape", "app.pop_screen", "Back"),
         Binding("q", "app.pop_screen", "Back", show=False),
         Binding("r", "open_review", "Review"),
+        Binding("x", "reject_proposal", "Reject proposal"),
     ]
 
     def action_open_review(self) -> None:
@@ -71,6 +103,17 @@ class CaseDetailScreen(Screen):
         super().__init__()
         self._client = client
         self._case_id = case_id
+        # A reject core did not finish (RETRYABLE): the next ``x`` replays
+        # this exact body, which core accepts as an identical override.
+        self._pending_reject: tuple[RejectTarget, dict | None] | None = None
+        self.last_reject_outcome: RejectOutcome | None = None
+        # True from x until the read worker ends or hands off to the writes.
+        self._reading = False
+
+    @property
+    def has_pending_reject(self) -> bool:
+        """True while a reject core did not finish waits for a retry."""
+        return self._pending_reject is not None
 
     @property
     def case_id(self) -> str:
@@ -78,6 +121,105 @@ class CaseDetailScreen(Screen):
         to compare the topmost screen's case against an incoming
         selection without reaching into private attrs."""
         return self._case_id
+
+    def action_reject_proposal(self) -> None:
+        """Offer to reject respond's pending remediation proposal.
+
+        The work runs in workers, never in the key handler: Textual awaits
+        an async action in the message loop, so a slow core (each call may
+        retry for minutes) would otherwise hold every key, escape included.
+        The read runs on this screen and dies with it; the writes run on the
+        app, so leaving the screen cannot cut a reject off halfway.
+        """
+        if not self._claim_reject():
+            self.app.notify("A reject of this case is still in flight.",
+                            severity="warning", markup=False)
+            return
+        self._reading = True
+        self.run_worker(self._reject_flow(), group="reject-proposal")
+
+    def on_unmount(self) -> None:
+        # Textual cancels this screen's workers on unmount; a read worker
+        # cancelled before it started never reaches its finally, and the
+        # app-level claim would block this case for the rest of the session.
+        if self._reading:
+            self._reading = False
+            self._release_reject(self.app)
+
+    def _claim_reject(self) -> bool:
+        """Mark this case's reject in flight; False if one already is."""
+        in_flight = _rejects_in_flight(self.app)
+        if self._case_id in in_flight:
+            return False
+        in_flight.add(self._case_id)
+        return True
+
+    def _release_reject(self, app: object) -> None:
+        _rejects_in_flight(app).discard(self._case_id)
+
+    async def _reject_flow(self) -> None:
+        app = self.app
+        handed_off = False
+        try:
+            try:
+                target = await load_reject_target(self._client, self._case_id)
+            except BriefError as exc:
+                self.app.notify(f"Could not read the case: {exc}", severity="error", markup=False)
+                return
+            if isinstance(target, Ineligible):
+                # Closed or overridden elsewhere since: a stored retry is stale.
+                self._pending_reject = None
+                self.app.notify(INELIGIBLE_MESSAGES[target], severity="warning", markup=False)
+                return
+            if target.override_recorded:
+                # The reject was confirmed before and its override landed;
+                # only the resolve is left, so no second dialog.
+                self._pending_reject = None
+                handed_off = self._start_write(target, None)
+                return
+            pending = self._pending_reject
+            if pending is not None and pending[0].remediation_id == target.remediation_id:
+                # Core never confirmed the override: replay the same body,
+                # which core accepts as an identical override.
+                handed_off = self._start_write(*pending)
+                return
+            self._pending_reject = None
+            self.app.push_screen(
+                RejectProposalScreen(target),
+                callback=partial(self._on_reject_confirmed, target),
+            )
+        finally:
+            # Also on cancellation (the screen popped mid-read).
+            self._reading = False
+            if not handed_off:
+                self._release_reject(app)
+
+    def _on_reject_confirmed(self, target: RejectTarget, reason: str | None) -> None:
+        if reason is None:
+            return
+        if not self._claim_reject():
+            self.app.notify("Another reject of this case is in flight; nothing was sent.",
+                            severity="warning", markup=False)
+            return
+        # Built once: a retry must replay this body exactly.
+        body = build_reject_override(target, reason, now=datetime.now(timezone.utc))
+        self._start_write(target, body)
+
+    def _start_write(self, target: RejectTarget, body: dict | None) -> bool:
+        """Hand the writes to an app worker; it releases the case's claim."""
+        self.app.run_worker(self._write(target, body), group="reject-proposal-write")
+        return True
+
+    async def _write(self, target: RejectTarget, body: dict | None) -> None:
+        app = self.app
+        try:
+            outcome = await reject_and_close(self._client, target, body)
+            self.last_reject_outcome = outcome
+            self._pending_reject = (target, body) if outcome in RETRYABLE else None
+            severity, message = OUTCOME_MESSAGES[outcome]
+            self.app.notify(message, severity=severity, markup=False)
+        finally:
+            self._release_reject(app)
 
     def compose(self) -> ComposeResult:
         yield Header()
