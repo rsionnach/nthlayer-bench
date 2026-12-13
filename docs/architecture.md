@@ -521,9 +521,13 @@ not approve. Rulings: Rob, 2026-12-12, on opensrm-5rjv.
   else overrode it. Every other outcome clears it; a resolve 404 is
   `CASE_NOT_FOUND`, not retried. A resolve 409 naming our own
   `override-<id>` counts as closed.
-- The load and the writes run in a Textual worker (`run_worker`), never
-  in the key handler: Textual awaits async actions in the message loop,
-  and each core call may retry for minutes, which would hold every key.
+- The load and the writes run in Textual workers, never in the key
+  handler: Textual awaits async actions in the message loop, and each
+  core call may retry for minutes, which would hold every key. The read
+  runs on the screen (it dies with it); the writes run on the app
+  (`app.run_worker`), so leaving the screen cannot cut a reject off
+  between override and resolve. A `_reject_busy` flag spans the hand-off
+  and drops a second `x` while one is in flight.
 - Reviewer is sent plain: the Bench's identity is the role label
   `operator`. Hashing once a real identity exists is opensrm-mww9.
 - A reject that failed after its override landed (the screen holding the

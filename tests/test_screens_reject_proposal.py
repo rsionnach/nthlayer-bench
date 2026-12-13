@@ -270,3 +270,30 @@ async def test_stored_retry_is_dropped_once_the_case_is_closed():
     await _run(client, steps)
     assert client.apply_override.await_count == 1
     client.resolve_case.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_leaving_the_screen_does_not_cut_a_reject_off():
+    """Confirm, core slow on the override, escape: the writes still finish."""
+    rows = _proposal_rows()
+    rem = rows[-1]
+    client = _client(rows)
+    release = asyncio.Event()
+
+    async def slow_override(verdict_id, body):
+        await release.wait()
+        return OK_OVERRIDE
+
+    async def steps(app, screen, pilot):
+        client.apply_override.side_effect = slow_override
+        await _confirm(pilot, "no")
+        await pilot.press("escape")
+        await pilot.pause()
+        assert app.screen is not screen
+        release.set()
+        for _ in range(5):
+            await pilot.pause()
+        client.resolve_case.assert_awaited_once_with(CASE_ID, f"override-{rem['id']}")
+
+    screen = await _run(client, steps)
+    assert screen.last_reject_outcome is RejectOutcome.CLOSED

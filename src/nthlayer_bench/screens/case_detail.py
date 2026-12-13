@@ -15,7 +15,6 @@ previous screen.
 """
 from __future__ import annotations
 
-import asyncio
 from datetime import datetime, timezone
 from functools import partial
 
@@ -92,8 +91,11 @@ class CaseDetailScreen(Screen):
         self._client = client
         self._case_id = case_id
         # One reject at a time; a second ``x`` while one is in flight is
-        # dropped, as the pollers skip when locked (CLAUDE.md rule 4).
-        self._reject_lock = asyncio.Lock()
+        # dropped, as the pollers skip when locked (CLAUDE.md rule 4). A flag,
+        # not an asyncio.Lock: it is held across the hand-off from the
+        # screen's read worker to the app's write worker, and the event
+        # loop is single-threaded, so check-and-set cannot interleave.
+        self._reject_busy = False
         # A reject core did not finish (RETRYABLE): the next ``x`` replays
         # this exact body, which core accepts as an identical override.
         self._pending_reject: tuple[RejectTarget, dict | None] | None = None
@@ -114,65 +116,78 @@ class CaseDetailScreen(Screen):
     def action_reject_proposal(self) -> None:
         """Offer to reject respond's pending remediation proposal.
 
-        The work runs in a worker, never in the key handler: Textual awaits
+        The work runs in workers, never in the key handler: Textual awaits
         an async action in the message loop, so a slow core (each call may
         retry for minutes) would otherwise hold every key, escape included.
+        The read runs on this screen and dies with it; the writes run on the
+        app, so leaving the screen cannot cut a reject off halfway.
         """
+        if self._reject_busy:
+            return
+        self._reject_busy = True
         self.run_worker(self._reject_flow(), group="reject-proposal")
 
     async def _reject_flow(self) -> None:
-        if self._reject_lock.locked():
-            return
-        async with self._reject_lock:
+        handed_off = False
+        try:
             try:
                 target = await load_reject_target(self._client, self._case_id)
             except BriefError as exc:
-                self.notify(f"Could not read the case: {exc}", severity="error", markup=False)
+                self.app.notify(f"Could not read the case: {exc}", severity="error", markup=False)
                 return
             if isinstance(target, Ineligible):
                 # Closed or overridden elsewhere since: a stored retry is stale.
                 self._pending_reject = None
-                self.notify(INELIGIBLE_MESSAGES[target], severity="warning", markup=False)
+                self.app.notify(INELIGIBLE_MESSAGES[target], severity="warning", markup=False)
                 return
             if target.override_recorded:
                 # The reject was confirmed before and its override landed;
                 # only the resolve is left, so no second dialog.
                 self._pending_reject = None
-                await self._submit_reject(target, None)
+                handed_off = self._start_write(target, None)
                 return
             pending = self._pending_reject
             if pending is not None and pending[0].remediation_id == target.remediation_id:
                 # Core never confirmed the override: replay the same body,
                 # which core accepts as an identical override.
-                await self._submit_reject(*pending)
+                handed_off = self._start_write(*pending)
                 return
             self._pending_reject = None
             self.app.push_screen(
                 RejectProposalScreen(target),
                 callback=partial(self._on_reject_confirmed, target),
             )
+        finally:
+            # Also on cancellation (the screen popped mid-read).
+            if not handed_off:
+                self._reject_busy = False
 
     def _on_reject_confirmed(self, target: RejectTarget, reason: str | None) -> None:
         if reason is None:
             return
+        if self._reject_busy:
+            self.app.notify("Another reject is in flight; nothing was sent. Press x again.",
+                            severity="warning", markup=False)
+            return
+        self._reject_busy = True
         # Built once: a retry must replay this body exactly.
         body = build_reject_override(target, reason, now=datetime.now(timezone.utc))
-        self.run_worker(self._submit_confirmed(target, body), group="reject-proposal")
+        self._start_write(target, body)
 
-    async def _submit_confirmed(self, target: RejectTarget, body: dict) -> None:
-        if self._reject_lock.locked():
-            self.notify("Another reject is in flight; nothing was sent. Press x again.",
-                        severity="warning", markup=False)
-            return
-        async with self._reject_lock:
-            await self._submit_reject(target, body)
+    def _start_write(self, target: RejectTarget, body: dict | None) -> bool:
+        """Hand the writes to an app worker; it clears ``_reject_busy``."""
+        self.app.run_worker(self._write(target, body), group="reject-proposal-write")
+        return True
 
-    async def _submit_reject(self, target: RejectTarget, body: dict | None) -> None:
-        outcome = await reject_and_close(self._client, target, body)
-        self.last_reject_outcome = outcome
-        self._pending_reject = (target, body) if outcome in RETRYABLE else None
-        severity, message = OUTCOME_MESSAGES[outcome]
-        self.notify(message, severity=severity, markup=False)
+    async def _write(self, target: RejectTarget, body: dict | None) -> None:
+        try:
+            outcome = await reject_and_close(self._client, target, body)
+            self.last_reject_outcome = outcome
+            self._pending_reject = (target, body) if outcome in RETRYABLE else None
+            severity, message = OUTCOME_MESSAGES[outcome]
+            self.app.notify(message, severity=severity, markup=False)
+        finally:
+            self._reject_busy = False
 
     def compose(self) -> ComposeResult:
         yield Header()
