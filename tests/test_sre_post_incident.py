@@ -16,6 +16,7 @@ from core_read import core_read, outcome_child, read_all
 from nthlayer_common.verdicts.models import VALID_VERDICT_TYPES, Override
 
 from nthlayer_bench.sre.post_incident import (
+    CORE_LACKS_DERIVED_NOTE,
     AnchorVerdictMissingError,
     CaseNotFoundError,
     CoreUnreachableError,
@@ -110,13 +111,17 @@ def _make_client(
     anchor_status: int = 200,
     descendants: list[dict] | None = None,
     descendants_status: int = 200,
+    derived_read: bool = True,
 ) -> AsyncMock:
     """Core answering for ``case``, ``anchor`` and ``descendants``, each
-    verdict read as core reads it (``core_read``) over those rows."""
+    verdict read as core reads it (``core_read``) over those rows. With
+    ``derived_read=False``, as a core before 4.2.0 answered: every row as
+    stored, with no ``derived`` block (nthlayer-core before opensrm-5lo1,
+    whose store.py and server.py have no ``derived`` at all)."""
     rows = [v for v in [anchor, *(descendants or [])] if isinstance(v, dict)]
-    if isinstance(anchor, dict):
+    if derived_read and isinstance(anchor, dict):
         anchor = core_read(anchor, rows)
-    if descendants is not None:
+    if derived_read and descendants is not None:
         descendants = [core_read(v, rows) if isinstance(v, dict) else v for v in descendants]
     client = AsyncMock(spec=CoreAPIClient)
     client.get_case.return_value = APIResult(
@@ -649,6 +654,25 @@ async def test_a_core_before_4_2_0_resolves_nothing():
     assert [(r.verdict_id, r.outcome_status) for r in accuracy] == [("vrd-triage-001", None)]
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("derived_read", "lacks"), [(True, False), (False, True)])
+async def test_review_flags_a_core_without_derived_reads(derived_read, lacks):
+    """opensrm-j5fy: against a core before 4.2.0 every decision reads
+    unresolved; the review says why instead of looking like an incident
+    with no outcomes yet."""
+    triage = _verdict(verdict_id="vrd-triage-001", subject_type="triage",
+                      created_at="2026-04-28T10:00:00Z")
+    child = outcome_child("vrd-triage-001", "confirmed", created_at="2026-04-28T11:00:00Z")
+    client = _make_client(case=_case(), anchor=_anchor(), descendants=[triage, child],
+                          derived_read=derived_read)
+
+    review = await build_post_incident_review(client, "case-123")
+
+    assert review.core_lacks_derived is lacks
+    triage_status = {r.verdict_id: r.outcome_status for r in review.accuracy}["vrd-triage-001"]
+    assert triage_status == (None if lacks else "confirmed")
+
+
 # ------------------------------------------------------------------ #
 # Renderer                                                             #
 # ------------------------------------------------------------------ #
@@ -681,6 +705,11 @@ class TestRenderPostIncidentReview:
         text = render_post_incident_review(self._make_review(state="in_progress"))
         assert "DRAFT" in text
         assert "still in progress" in text
+
+    @pytest.mark.parametrize("lacks", [True, False])
+    def test_core_lacks_derived_note(self, lacks):
+        text = render_post_incident_review(self._make_review(core_lacks_derived=lacks))
+        assert (CORE_LACKS_DERIVED_NOTE in text) is lacks
 
     def test_resolved_state_no_draft_banner(self):
         text = render_post_incident_review(self._make_review(state="resolved"))

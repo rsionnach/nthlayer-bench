@@ -14,6 +14,7 @@ from textual.app import App, ComposeResult
 from textual.widgets import Static
 
 from nthlayer_bench.sre.post_incident import (
+    CORE_LACKS_DERIVED_NOTE,
     AnchorVerdictMissingError,
     CaseNotFoundError,
     CoreUnreachableError,
@@ -90,6 +91,14 @@ async def test_widget_renders_in_progress_state_with_draft_banner():
     review.state = "in_progress"
     text = await _run_panel(return_value=review)
     assert "DRAFT" in text["body"]
+
+
+@pytest.mark.asyncio
+async def test_widget_shows_core_lacks_derived_note():
+    review = _review()
+    review.core_lacks_derived = True
+    text = await _run_panel(return_value=review)
+    assert CORE_LACKS_DERIVED_NOTE in text["body"]
 
 
 # ------------------------------------------------------------------ #
