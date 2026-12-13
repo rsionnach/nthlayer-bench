@@ -376,6 +376,14 @@ class TestCoreReason:
         result = await self._refused(error="validation_error", detail="bad timestamp")
         assert result.core_reason == "validation_error: bad timestamp"
 
+    # Common's api_client passes body["detail"] on as any JSON type
+    # (nthlayer-common api_client.py, detail = body.get("detail")); only a
+    # non-empty mapping or string is shown, so these give the error alone.
+    @pytest.mark.parametrize("detail", [["x"], 1, True, 1.5])
+    async def test_other_json_detail_is_not_shown(self, detail):
+        result = await self._refused(error="validation_error", detail=detail)
+        assert result.core_reason == "validation_error"
+
     async def test_no_reason(self):
         assert (await self._refused()).core_reason is None
 
@@ -411,6 +419,9 @@ class TestCoreReason:
         # An empty detail is no detail: _core_reason would show nothing of it.
         ("validation_error", "", RejectOutcome.PROPOSAL_NOT_PENDING, None),
         ("validation_error", {}, RejectOutcome.PROPOSAL_NOT_PENDING, None),
+        # Nor is a detail of another JSON type (common passes any through).
+        ("validation_error", ["x"], RejectOutcome.PROPOSAL_NOT_PENDING, None),
+        ("validation_error", True, RejectOutcome.PROPOSAL_NOT_PENDING, None),
     ])
     async def test_422_is_split_by_detail(self, error, detail, outcome, reason):
         target = proposed_target(produced("remediation_proposed", 2))
