@@ -361,3 +361,29 @@ async def test_leaving_mid_read_frees_the_case():
         answer.set()
 
     await _run(client, steps)
+
+
+@pytest.mark.asyncio
+async def test_screen_gone_before_the_read_starts_frees_the_case():
+    """x, then the screen is removed before its read worker ever runs: the
+    worker never reaches its finally, so on_unmount must release the case.
+    The never-started worker is simulated by a run_worker that drops it."""
+    client = _client(_proposal_rows())
+
+    async def steps(app, screen, pilot):
+        dropped = []
+        screen.run_worker = lambda work, **kwargs: dropped.append(work.close())
+        await pilot.press("x")
+        await pilot.pause()
+        assert len(dropped) == 1
+        await pilot.press("escape")
+        await pilot.pause()
+        reopened = CaseDetailScreen(client, CASE_ID)
+        app.push_screen(reopened)
+        await pilot.pause()
+        await pilot.press("x")
+        await pilot.pause()
+        await pilot.pause()
+        assert isinstance(app.screen, RejectProposalScreen)
+
+    await _run(client, steps)

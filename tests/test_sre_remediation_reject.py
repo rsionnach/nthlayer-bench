@@ -132,6 +132,26 @@ class TestRejectTarget:
         child = outcome_child(rem["id"], status, created_at=at(3), service="payment-api")
         assert reject_target(CASE_ID, a_case(), chain(rem, child)) is Ineligible.NOT_PENDING
 
+    def test_reversed_with_a_later_pending_outcome(self):
+        # Core's /outcome takes outcome_status unvalidated (server.py
+        # _outcome_child), so a pending outcome can follow an override: the
+        # outcome in effect reads pending while derived.reversed stays true.
+        rem = produced("remediation_proposed", 2)
+        override = Override(by="someone", at=T0 + timedelta(minutes=3), action="reject")
+        reversal = outcome_child(rem["id"], "overridden", created_at=at(3),
+                                 service="payment-api", override=override)
+        later = outcome_child(rem["id"], "pending", created_at=at(4), service="payment-api")
+        rows = chain(rem, reversal, later)
+        read = next(v for v in rows if v["id"] == rem["id"])
+        assert (read["derived"]["reversed"], read["outcome"]["status"]) == (True, "pending")
+        assert reject_target(CASE_ID, a_case(), rows) is Ineligible.NOT_PENDING
+
+    def test_outcome_without_a_status_reads_pending(self):
+        # nthlayer-common serialise.py from_dict: outcome_data.get("status", "pending").
+        rem = produced("remediation_proposed", 2)
+        rem["outcome"] = {}
+        assert reject_target(CASE_ID, a_case(), chain(rem)) == proposed_target(rem)
+
     def test_verdict_with_no_outcome_reads_pending(self):
         rem = produced("remediation_proposed", 2)
         del rem["outcome"]
