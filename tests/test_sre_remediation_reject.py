@@ -391,13 +391,33 @@ class TestCoreReason:
         assert result.core_reason == "e" * 196 + "…"
 
     @pytest.mark.parametrize(("code", "error"), [
-        (409, "conflict"), (422, "validation_error"), (404, "verdict_not_found"),
+        (409, "conflict"), (404, "verdict_not_found"),
         (0, "connection_failed"), (500, "internal_error"),
     ])
     async def test_only_a_refusal_carries_a_reason(self, code, error):
         target = proposed_target(produced("remediation_proposed", 2))
         client = _client(APIResult(ok=False, status_code=code, error=error, detail={"k": "v"}))
         assert (await reject_and_close(client, target, {})).core_reason is None
+
+    # Core's three 422 shapes (nthlayer-core server.py post_verdict_override
+    # and _parse_json_body; the str detail is common OverrideEvent.__post_init__):
+    # only OVERRIDE_NOT_OPEN's has no detail.
+    @pytest.mark.parametrize(("error", "detail", "outcome", "reason"), [
+        ("validation_error", None, RejectOutcome.PROPOSAL_NOT_PENDING, None),
+        ("validation_error", "OverrideEvent.reviewer is required (spec § 4)", RejectOutcome.REFUSED,
+         "validation_error: OverrideEvent.reviewer is required (spec § 4)"),
+        ("invalid_json", {"message": "Request body must be a JSON object"}, RejectOutcome.REFUSED,
+         "invalid_json: message=Request body must be a JSON object"),
+        # An empty detail is no detail: _core_reason would show nothing of it.
+        ("validation_error", "", RejectOutcome.PROPOSAL_NOT_PENDING, None),
+        ("validation_error", {}, RejectOutcome.PROPOSAL_NOT_PENDING, None),
+    ])
+    async def test_422_is_split_by_detail(self, error, detail, outcome, reason):
+        target = proposed_target(produced("remediation_proposed", 2))
+        client = _client(APIResult(ok=False, status_code=422, error=error, detail=detail))
+        result = await reject_and_close(client, target, {})
+        assert (result.outcome, result.core_reason) == (outcome, reason)
+        client.resolve_case.assert_not_awaited()
 
     def test_message_names_core_reason(self):
         severity, message = outcome_message(RejectResult(RejectOutcome.REFUSED, "decision_id_mismatch"))
@@ -421,14 +441,15 @@ class TestLogging:
         target = proposed_target(produced("remediation_proposed", 2))
         result, record = await self._logged(caplog, _client(OVERRIDDEN), target, {})
         assert record.levelno == logging.INFO
-        assert record.args == (CASE_ID, target.remediation_id, "closed", False, None)
+        assert record.args == (CASE_ID, target.remediation_id, "closed", False, None, None)
 
     async def test_refused_logs_warning_with_reason(self, caplog):
         target = proposed_target(produced("remediation_proposed", 2))
         client = _client(APIResult(ok=False, status_code=400, error="decision_id_mismatch"))
         result, record = await self._logged(caplog, client, target, {})
         assert record.levelno == logging.WARNING
-        assert record.args == (CASE_ID, target.remediation_id, "refused", False, "decision_id_mismatch")
+        assert record.args == (
+            CASE_ID, target.remediation_id, "refused", False, "decision_id_mismatch", None)
 
     @pytest.mark.parametrize("resolve", [
         APIResult(ok=False, status_code=503, error="x"),
@@ -450,7 +471,8 @@ class TestLogging:
             await reject_and_close(client, target, {})
         (record,) = [r for r in caplog.records if r.name == "nthlayer_bench.sre.remediation_reject"]
         assert record.levelno == logging.WARNING
-        assert record.args == (CASE_ID, target.remediation_id, "exception", False, "ReadError")
+        # core_reason stays None: the exception is the client's, not core's words.
+        assert record.args == (CASE_ID, target.remediation_id, "exception", False, None, "ReadError")
 
     async def test_exception_log_escapes_ids(self, caplog):
         target = RejectTarget(**{**proposed_target(produced("remediation_proposed", 2)).__dict__,

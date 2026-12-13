@@ -543,9 +543,17 @@ not approve. Rulings: Rob, 2026-12-12, on opensrm-5rjv.
 - A refused override (`REFUSED`, another 4xx such as 400
   `decision_id_mismatch`) carries core's reason, `error` plus `detail`,
   escaped onto one line and capped at 200 characters; `outcome_message`
-  appends it to the toast (opensrm-58bj). Every outcome is also logged on
-  the module's stdlib logger, INFO for `CLOSED` and WARNING otherwise,
-  with case id, remediation id, outcome, resolve-only flag and reason. The
+  appends it to the toast (opensrm-58bj). A 422 is split by its `detail`
+  (opensrm-gdnv): core sends a bare `validation_error` when the outcome
+  is no longer open (`PROPOSAL_NOT_PENDING`, no reason), and a `detail`
+  when it refused the body itself (`validation_error`, `invalid_json`),
+  which reads `REFUSED` with core's reason. Only `REFUSED` carries one.
+  Every outcome is also logged on the module's stdlib logger, INFO for
+  `CLOSED` and WARNING otherwise, in one format: case id, remediation id,
+  outcome, resolve-only flag, `core_reason` (core's words only) and `exc`
+  (the exception type when the attempt raised, which logs outcome
+  `exception` and re-raises). A missing override body raises ValueError
+  unlogged: nothing reached core. The
   Bench configures no log handler, so where that lands is the embedder's
   choice, as for `write_queue` and `escalation`.
 - Known limit: a proposal older than learn's 7-day expiry reads expired
