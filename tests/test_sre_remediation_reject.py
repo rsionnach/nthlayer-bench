@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock
 
 import logging
 
+import httpx
 import pytest
 from core_read import outcome_child
 from nthlayer_common.api_client import APIResult, CoreAPIClient
@@ -381,6 +382,10 @@ class TestCoreReason:
         assert result.core_reason.startswith("<html>\\n")
         assert len(result.core_reason) == 200 and result.core_reason.endswith("…")
 
+    async def test_cap_never_splits_an_escape(self):
+        result = await self._refused(error="e" * 196 + "\x1b[2J")
+        assert result.core_reason == "e" * 196 + "…"
+
     @pytest.mark.parametrize(("code", "error"), [
         (409, "conflict"), (422, "validation_error"), (404, "verdict_not_found"),
         (0, "connection_failed"), (500, "internal_error"),
@@ -432,6 +437,16 @@ class TestLogging:
         result, record = await self._logged(caplog, _client(OVERRIDDEN, resolve), target, None)
         assert record.levelno == logging.WARNING
         assert record.args[2:4] == (result.outcome.value, True)
+
+    async def test_transport_exception_is_logged_and_raised(self, caplog):
+        target = proposed_target(produced("remediation_proposed", 2))
+        client = _client(OVERRIDDEN)
+        client.apply_override.side_effect = httpx.ReadError("reset")
+        with caplog.at_level(logging.INFO), pytest.raises(httpx.ReadError):
+            await reject_and_close(client, target, {})
+        (record,) = [r for r in caplog.records if r.name == "nthlayer_bench.sre.remediation_reject"]
+        assert record.levelno == logging.WARNING
+        assert record.args == (CASE_ID, target.remediation_id, "exception", False, "ReadError")
 
     async def test_missing_body_logs_nothing(self, caplog):
         target = proposed_target(produced("remediation_proposed", 2))

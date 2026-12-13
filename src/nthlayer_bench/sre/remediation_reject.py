@@ -309,10 +309,25 @@ def _core_reason(result: APIResult) -> str | None:
         parts.append(detail)
     if not parts:
         return None
-    reason = one_line(": ".join(parts))
-    if len(reason) > _REASON_LIMIT:
-        reason = reason[: _REASON_LIMIT - 1] + "…"
-    return reason
+    return _capped_one_line(": ".join(parts), _REASON_LIMIT)
+
+
+def _capped_one_line(text: str, limit: int) -> str:
+    """``one_line(text)`` in at most ``limit`` characters, cut between
+    escaped characters (never inside an escape like ``\\x1b``) and ended
+    with an ellipsis when cut."""
+    escaped = one_line(text)
+    if len(escaped) <= limit:
+        return escaped
+    kept: list[str] = []
+    used = 0
+    for ch in text:
+        unit = one_line(ch)
+        if used + len(unit) > limit - 1:
+            break
+        kept.append(unit)
+        used += len(unit)
+    return "".join(kept) + "…"
 
 
 async def _reject_and_close(
@@ -359,7 +374,19 @@ async def reject_and_close(
     keeps of a write to core: INFO when the case closed cleanly, WARNING
     for anything else.
     """
-    result = await _reject_and_close(client, target, override)
+    try:
+        result = await _reject_and_close(client, target, override)
+    except Exception as exc:
+        # Common's client turns transport errors it knows into results,
+        # but not all (httpx.ReadError, RemoteProtocolError). The override
+        # may have landed; say so before the worker reports the crash.
+        if not isinstance(exc, ValueError):
+            logger.warning(
+                "remediation_reject case_id=%s remediation_id=%s outcome=%s resolve_only=%s core_reason=%s",
+                one_line(target.case_id), one_line(target.remediation_id), "exception",
+                target.override_recorded, type(exc).__name__,
+            )
+        raise
     level = logging.INFO if result.outcome is RejectOutcome.CLOSED else logging.WARNING
     logger.log(
         level,
