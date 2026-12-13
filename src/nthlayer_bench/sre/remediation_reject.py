@@ -278,7 +278,9 @@ def build_reject_override(
 
 
 def _has_detail(result: APIResult) -> bool:
-    """True when core's answer carries a ``detail`` :func:`_core_reason` shows."""
+    """True when core's answer carries a ``detail`` worth showing: a
+    non-empty mapping or string. :func:`_override_outcome` and
+    :func:`_core_reason` both decide by it, so they cannot disagree."""
     detail: object = result.detail
     return isinstance(detail, (dict, str)) and bool(detail)
 
@@ -293,7 +295,8 @@ def _override_outcome(result: APIResult) -> RejectOutcome | None:
     if code == 422 and not _has_detail(result):
         # Core answers a bare 422 validation_error when the outcome is no
         # longer open; a 422 with a detail refused the body itself
-        # (validation_error, invalid_json: nthlayer-core post_verdict_override).
+        # (validation_error, invalid_json: nthlayer-core post_verdict_override)
+        # and falls through to REFUSED below, carrying core's reason.
         return RejectOutcome.PROPOSAL_NOT_PENDING
     if code == 404:
         return RejectOutcome.VERDICT_NOT_FOUND
@@ -318,10 +321,11 @@ def _core_reason(result: APIResult) -> str | None:
     ``error`` is the raw body text when core's answer was not JSON."""
     parts = [result.error] if isinstance(result.error, str) and result.error else []
     detail: object = result.detail
-    if isinstance(detail, dict) and detail:
-        parts.append(", ".join(f"{one_line(k)}={one_line(v)}" for k, v in detail.items()))
-    elif isinstance(detail, str) and detail:
-        parts.append(detail)
+    if _has_detail(result):
+        if isinstance(detail, dict):
+            parts.append(", ".join(f"{one_line(k)}={one_line(v)}" for k, v in detail.items()))
+        else:
+            parts.append(detail)
     if not parts:
         return None
     return _capped_one_line(": ".join(parts), _REASON_LIMIT)
@@ -401,7 +405,9 @@ async def reject_and_close(
             logger.warning(
                 _LOG_FORMAT,
                 one_line(target.case_id), one_line(target.remediation_id), "exception",
-                target.override_recorded, None, type(exc).__name__,
+                target.override_recorded,
+                None,  # core_reason: the exception is the client's, not core's words
+                type(exc).__name__,  # exc
             )
         raise
     level = logging.INFO if result.outcome is RejectOutcome.CLOSED else logging.WARNING
@@ -409,7 +415,8 @@ async def reject_and_close(
         level,
         _LOG_FORMAT,
         one_line(target.case_id), one_line(target.remediation_id), result.outcome.value,
-        target.override_recorded, result.core_reason, None,
+        target.override_recorded, result.core_reason,
+        None,  # exc
     )
     return result
 
