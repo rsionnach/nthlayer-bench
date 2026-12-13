@@ -370,6 +370,9 @@ class TestCoreReason:
             RejectOutcome.REFUSED, "decision_id_mismatch: path=vrd-1, body=vrd-2")
 
     async def test_detail_string(self):
+        # Defensive: common's api_client passes body["detail"] on as it
+        # came, of any JSON type, though core's only REFUSED answer today
+        # (400 decision_id_mismatch) sends a mapping.
         result = await self._refused(error="validation_error", detail="bad timestamp")
         assert result.core_reason == "validation_error: bad timestamp"
 
@@ -377,7 +380,8 @@ class TestCoreReason:
         assert (await self._refused()).core_reason is None
 
     async def test_non_json_body_is_escaped_and_capped(self):
-        result = await self._refused(error="<html>\n" + "x" * 600)
+        # Common keeps at most 500 characters of a non-JSON body (api_client).
+        result = await self._refused(error="<html>\n" + "x" * 493)
         assert "\n" not in result.core_reason
         assert result.core_reason.startswith("<html>\\n")
         assert len(result.core_reason) == 200 and result.core_reason.endswith("…")
@@ -447,6 +451,22 @@ class TestLogging:
         (record,) = [r for r in caplog.records if r.name == "nthlayer_bench.sre.remediation_reject"]
         assert record.levelno == logging.WARNING
         assert record.args == (CASE_ID, target.remediation_id, "exception", False, "ReadError")
+
+    async def test_exception_log_escapes_ids(self, caplog):
+        target = RejectTarget(**{**proposed_target(produced("remediation_proposed", 2)).__dict__,
+                                 "case_id": "case-1\nforged", "remediation_id": "vrd\x1b[2J"})
+        client = _client(OVERRIDDEN)
+        client.apply_override.side_effect = httpx.ReadError("reset")
+        with caplog.at_level(logging.INFO), pytest.raises(httpx.ReadError):
+            await reject_and_close(client, target, {})
+        (record,) = [r for r in caplog.records if r.name == "nthlayer_bench.sre.remediation_reject"]
+        assert record.args[:2] == ("case-1\\nforged", "vrd\\x1b[2J")
+
+    async def test_ids_are_escaped_in_the_log(self, caplog):
+        target = RejectTarget(**{**proposed_target(produced("remediation_proposed", 2)).__dict__,
+                                 "case_id": "case-1\nforged", "remediation_id": "vrd\x1b[2J"})
+        result, record = await self._logged(caplog, _client(OVERRIDDEN), target, {})
+        assert record.args[:2] == ("case-1\\nforged", "vrd\\x1b[2J")
 
     async def test_missing_body_logs_nothing(self, caplog):
         target = proposed_target(produced("remediation_proposed", 2))
