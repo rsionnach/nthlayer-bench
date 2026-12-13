@@ -131,9 +131,10 @@ src/nthlayer_bench/
   DEFAULT_AUTHOR. ReasoningCaptureError(BriefError). Spec:
   opensrm-81rn.4.
 - `remediation_reject.py` — `load_reject_target(client, case_id) ->
-  RejectTarget | Ineligible`; pure `reject_target(case, chain)`;
+  RejectTarget | Ineligible`; pure `reject_target(case_id, case, chain)`;
   `build_reject_override(target, reason, *, now, reviewer)` (OverrideEvent
-  body); `reject_and_close(client, target, body) -> RejectOutcome`;
+  body); `reject_and_close(client, target, body) -> RejectResult`
+  (`outcome`, `core_reason`); `outcome_message(result)`;
   `INELIGIBLE_MESSAGES`, `OUTCOME_MESSAGES`, `RETRYABLE`,
   `describe_proposal`. Design under "Per-feature design".
 - `situation_board.py` — `fetch_situation_board(client,
@@ -539,6 +540,14 @@ not approve. Rulings: Rob, 2026-12-12, on opensrm-5rjv.
   `source_system` nthlayer-bench), `x` is resolve-only
   (`override_recorded`), with no dialog and no new override (Rob,
   2026-12-13). Anyone else's override still reads `NOT_PENDING`.
+- A refused override (`REFUSED`, another 4xx such as 400
+  `decision_id_mismatch`) carries core's reason, `error` plus `detail`,
+  escaped onto one line and capped at 200 characters; `outcome_message`
+  appends it to the toast (opensrm-58bj). Every outcome is also logged on
+  the module's stdlib logger, INFO for `CLOSED` and WARNING otherwise,
+  with case id, remediation id, outcome, resolve-only flag and reason. The
+  Bench configures no log handler, so where that lands is the embedder's
+  choice, as for `write_queue` and `escalation`.
 - Known limit: a proposal older than learn's 7-day expiry reads expired
   (not pending) and cannot be rejected.
 - Fixtures: `tests/fixtures/remediation_producer_outputs.json`, written

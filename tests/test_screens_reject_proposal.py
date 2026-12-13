@@ -203,6 +203,27 @@ async def test_refused_reject_is_not_retried():
 
 
 @pytest.mark.asyncio
+async def test_refusal_toast_names_core_reason():
+    """Core's 400 decision_id_mismatch (nthlayer-core server.py
+    post_verdict_override) reaches the operator's toast, unrendered."""
+    client = _client(_proposal_rows(), override=[APIResult(
+        ok=False, status_code=400, error="decision_id_mismatch",
+        detail={"path": "vrd-1", "body": "vrd-2"})])
+    toasts: list[tuple[str, dict]] = []
+
+    async def steps(app, screen, pilot):
+        app.notify = lambda message, **kwargs: toasts.append((message, kwargs))
+        await _confirm(pilot, "")
+        assert screen.last_reject_outcome is RejectOutcome.REFUSED
+
+    await _run(client, steps)
+    ((message, kwargs),) = toasts
+    assert message.endswith("Core said: decision_id_mismatch: path=vrd-1, body=vrd-2")
+    assert kwargs == {"severity": "error", "markup": False}
+    client.resolve_case.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_half_done_reject_is_finished_without_a_dialog():
     """The Bench's override landed but the case was not resolved, and the
     screen that held the retry is gone: a fresh screen resolves it."""
