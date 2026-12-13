@@ -297,3 +297,67 @@ async def test_leaving_the_screen_does_not_cut_a_reject_off():
 
     screen = await _run(client, steps)
     assert screen.last_reject_outcome is RejectOutcome.CLOSED
+
+
+@pytest.mark.asyncio
+async def test_reopened_case_cannot_start_a_second_reject():
+    """Escape mid-write, reopen the case, x: no second dialog, one override."""
+    client = _client(_proposal_rows())
+    release = asyncio.Event()
+
+    async def slow_override(verdict_id, body):
+        await release.wait()
+        return OK_OVERRIDE
+
+    async def steps(app, screen, pilot):
+        client.apply_override.side_effect = slow_override
+        await _confirm(pilot, "no")
+        await pilot.press("escape")
+        await pilot.pause()
+        reopened = CaseDetailScreen(client, CASE_ID)
+        app.push_screen(reopened)
+        await pilot.pause()
+        await pilot.press("x")
+        await pilot.pause()
+        await pilot.pause()
+        assert app.screen is reopened
+        release.set()
+        for _ in range(5):
+            await pilot.pause()
+        # Once the first reject has finished, the case is free again.
+        await pilot.press("x")
+        await pilot.pause()
+        await pilot.pause()
+        assert isinstance(app.screen, RejectProposalScreen)
+
+    await _run(client, steps)
+    assert client.apply_override.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_leaving_mid_read_frees_the_case():
+    """Escape while the read is slow: the case can be rejected again."""
+    client = _client(_proposal_rows())
+    answer = asyncio.Event()
+    original = client.get_case.return_value
+
+    async def slow_get_case(case_id):
+        await answer.wait()
+        return original
+
+    async def steps(app, screen, pilot):
+        client.get_case.side_effect = slow_get_case
+        await pilot.press("x")
+        await pilot.press("escape")
+        await pilot.pause()
+        client.get_case.side_effect = None
+        reopened = CaseDetailScreen(client, CASE_ID)
+        app.push_screen(reopened)
+        await pilot.pause()
+        await pilot.press("x")
+        await pilot.pause()
+        await pilot.pause()
+        assert isinstance(app.screen, RejectProposalScreen)
+        answer.set()
+
+    await _run(client, steps)

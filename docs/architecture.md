@@ -526,8 +526,11 @@ not approve. Rulings: Rob, 2026-12-12, on opensrm-5rjv.
   core call may retry for minutes, which would hold every key. The read
   runs on the screen (it dies with it); the writes run on the app
   (`app.run_worker`), so leaving the screen cannot cut a reject off
-  between override and resolve. A `_reject_busy` flag spans the hand-off
-  and drops a second `x` while one is in flight.
+  between override and resolve. One reject per case at a time: the claim
+  is app-level, keyed by case id (`_REJECTS_IN_FLIGHT`), because a
+  reopened case is a new screen while the first reject may still be
+  writing. It is released when the read ends without handing off, when
+  the write ends, or on unmount if the read never started.
 - Reviewer is sent plain: the Bench's identity is the role label
   `operator`. Hashing once a real identity exists is opensrm-mww9.
 - A reject that failed after its override landed (the screen holding the
