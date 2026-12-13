@@ -51,6 +51,7 @@ from nthlayer_bench.sre.reasoning_capture import (
 from nthlayer_bench.sre.remediation_reject import (
     Ineligible,
     RejectOutcome,
+    RejectResult,
     RejectTarget,
     build_reject_override,
     load_reject_target,
@@ -125,6 +126,7 @@ __all__ = [
     # remediation reject
     "Ineligible",
     "RejectOutcome",
+    "RejectResult",
     "RejectTarget",
     "build_reject_override",
     "load_reject_target",

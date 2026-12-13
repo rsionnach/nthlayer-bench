@@ -31,13 +31,13 @@ from nthlayer_bench.screens.reject_proposal import RejectProposalScreen
 from nthlayer_bench.sre.brief import BriefError
 from nthlayer_bench.sre.remediation_reject import (
     INELIGIBLE_MESSAGES,
-    OUTCOME_MESSAGES,
     RETRYABLE,
     Ineligible,
     RejectOutcome,
     RejectTarget,
     build_reject_override,
     load_reject_target,
+    outcome_message,
     reject_and_close,
 )
 from nthlayer_bench.widgets.case_brief import CaseBriefPanel
@@ -175,13 +175,15 @@ class CaseDetailScreen(Screen):
                 # The reject was confirmed before and its override landed;
                 # only the resolve is left, so no second dialog.
                 self._pending_reject = None
-                handed_off = self._start_write(target, None)
+                self._start_write(target, None)
+                handed_off = True
                 return
             pending = self._pending_reject
             if pending is not None and pending[0].remediation_id == target.remediation_id:
                 # Core never confirmed the override: replay the same body,
                 # which core accepts as an identical override.
-                handed_off = self._start_write(*pending)
+                self._start_write(*pending)
+                handed_off = True
                 return
             self._pending_reject = None
             self.app.push_screen(
@@ -205,18 +207,17 @@ class CaseDetailScreen(Screen):
         body = build_reject_override(target, reason, now=datetime.now(timezone.utc))
         self._start_write(target, body)
 
-    def _start_write(self, target: RejectTarget, body: dict | None) -> bool:
+    def _start_write(self, target: RejectTarget, body: dict | None) -> None:
         """Hand the writes to an app worker; it releases the case's claim."""
         self.app.run_worker(self._write(target, body), group="reject-proposal-write")
-        return True
 
     async def _write(self, target: RejectTarget, body: dict | None) -> None:
         app = self.app
         try:
-            outcome = await reject_and_close(self._client, target, body)
-            self.last_reject_outcome = outcome
-            self._pending_reject = (target, body) if outcome in RETRYABLE else None
-            severity, message = OUTCOME_MESSAGES[outcome]
+            result = await reject_and_close(self._client, target, body)
+            self.last_reject_outcome = result.outcome
+            self._pending_reject = (target, body) if result.outcome in RETRYABLE else None
+            severity, message = outcome_message(result)
             self.app.notify(message, severity=severity, markup=False)
         finally:
             self._release_reject(app)

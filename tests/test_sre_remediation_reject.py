@@ -9,6 +9,8 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from unittest.mock import AsyncMock
 
+import logging
+
 import pytest
 from core_read import outcome_child
 from nthlayer_common.api_client import APIResult, CoreAPIClient
@@ -34,10 +36,12 @@ from nthlayer_bench.sre.remediation_reject import (
     RETRYABLE,
     Ineligible,
     RejectOutcome,
+    RejectResult,
     RejectTarget,
     build_reject_override,
     describe_proposal,
     load_reject_target,
+    outcome_message,
     reject_and_close,
     reject_target,
 )
@@ -289,14 +293,14 @@ class TestRejectAndClose:
         target = proposed_target(produced("remediation_proposed", 2))
         body = build_reject_override(target, "no", now=T0)
         client = _client(OVERRIDDEN)
-        assert await reject_and_close(client, target, body) is RejectOutcome.CLOSED
+        assert (await reject_and_close(client, target, body)).outcome is RejectOutcome.CLOSED
         client.apply_override.assert_awaited_once_with(target.remediation_id, body)
         client.resolve_case.assert_awaited_once_with(CASE_ID, target.resolution_id)
 
     @pytest.mark.parametrize(("code", "error", "outcome"), [
         (409, "conflict", RejectOutcome.OVERRIDE_CONFLICT),
-        (422, "validation_error", RejectOutcome.NOT_OPEN),
-        (404, "verdict_not_found", RejectOutcome.NOT_FOUND),
+        (422, "validation_error", RejectOutcome.PROPOSAL_NOT_PENDING),
+        (404, "verdict_not_found", RejectOutcome.VERDICT_NOT_FOUND),
         (400, "decision_id_mismatch", RejectOutcome.REFUSED),
         (0, "connection_failed", RejectOutcome.UNREACHABLE),
         (500, "internal_error", RejectOutcome.UNREACHABLE),
@@ -304,7 +308,7 @@ class TestRejectAndClose:
     async def test_override_refused_leaves_the_case(self, code, error, outcome):
         target = proposed_target(produced("remediation_proposed", 2))
         client = _client(APIResult(ok=False, status_code=code, error=error))
-        assert await reject_and_close(client, target, {}) is outcome
+        assert (await reject_and_close(client, target, {})).outcome is outcome
         client.resolve_case.assert_not_awaited()
 
     async def test_case_already_resolved_with_our_override(self):
@@ -312,20 +316,20 @@ class TestRejectAndClose:
         client = _client(OVERRIDDEN, APIResult(
             ok=False, status_code=409, error="already_resolved",
             detail={"id": CASE_ID, "resolution_id": target.resolution_id}))
-        assert await reject_and_close(client, target, {}) is RejectOutcome.CLOSED
+        assert (await reject_and_close(client, target, {})).outcome is RejectOutcome.CLOSED
 
     async def test_case_already_resolved_by_someone_else(self):
         target = proposed_target(produced("remediation_proposed", 2))
         client = _client(OVERRIDDEN, APIResult(
             ok=False, status_code=409, error="already_resolved",
             detail={"id": CASE_ID, "resolution_id": "vrd-other"}))
-        assert await reject_and_close(client, target, {}) is RejectOutcome.ALREADY_CLOSED
+        assert (await reject_and_close(client, target, {})).outcome is RejectOutcome.ALREADY_CLOSED
 
     async def test_recorded_override_only_resolves(self):
         target = RejectTarget(**{**proposed_target(produced("remediation_proposed", 2)).__dict__,
                                  "override_recorded": True})
         client = _client(OVERRIDDEN)
-        assert await reject_and_close(client, target, None) is RejectOutcome.CLOSED
+        assert (await reject_and_close(client, target, None)).outcome is RejectOutcome.CLOSED
         client.apply_override.assert_not_awaited()
         client.resolve_case.assert_awaited_once_with(CASE_ID, target.resolution_id)
 
@@ -337,14 +341,103 @@ class TestRejectAndClose:
     async def test_case_gone_is_not_retryable(self):
         target = proposed_target(produced("remediation_proposed", 2))
         client = _client(OVERRIDDEN, APIResult(ok=False, status_code=404, error="not_found"))
-        assert await reject_and_close(client, target, {}) is RejectOutcome.CASE_NOT_FOUND
+        assert (await reject_and_close(client, target, {})).outcome is RejectOutcome.CASE_NOT_FOUND
         assert RejectOutcome.CASE_NOT_FOUND not in RETRYABLE
 
     @pytest.mark.parametrize("code", [0, 500, 503])
     async def test_resolve_failed(self, code):
         target = proposed_target(produced("remediation_proposed", 2))
         client = _client(OVERRIDDEN, APIResult(ok=False, status_code=code, error="x"))
-        assert await reject_and_close(client, target, {}) is RejectOutcome.CASE_NOT_RESOLVED
+        assert (await reject_and_close(client, target, {})).outcome is RejectOutcome.CASE_NOT_RESOLVED
+
+
+class TestCoreReason:
+    """Core's refusal reason reaches the operator and the log. Shapes from
+    nthlayer-core server.py post_verdict_override and common api_client
+    (error = body["error"], or the raw text when the body is not JSON)."""
+
+    async def _refused(self, **answer):
+        target = proposed_target(produced("remediation_proposed", 2))
+        client = _client(APIResult(ok=False, status_code=400, **answer))
+        return await reject_and_close(client, target, {})
+
+    async def test_decision_id_mismatch(self):
+        result = await self._refused(
+            error="decision_id_mismatch",
+            detail={"path": "vrd-1", "body": "vrd-2"})
+        assert result == RejectResult(
+            RejectOutcome.REFUSED, "decision_id_mismatch: path=vrd-1, body=vrd-2")
+
+    async def test_detail_string(self):
+        result = await self._refused(error="validation_error", detail="bad timestamp")
+        assert result.core_reason == "validation_error: bad timestamp"
+
+    async def test_no_reason(self):
+        assert (await self._refused()).core_reason is None
+
+    async def test_non_json_body_is_escaped_and_capped(self):
+        result = await self._refused(error="<html>\n" + "x" * 600)
+        assert "\n" not in result.core_reason
+        assert result.core_reason.startswith("<html>\\n")
+        assert len(result.core_reason) == 200 and result.core_reason.endswith("…")
+
+    @pytest.mark.parametrize(("code", "error"), [
+        (409, "conflict"), (422, "validation_error"), (404, "verdict_not_found"),
+        (0, "connection_failed"), (500, "internal_error"),
+    ])
+    async def test_only_a_refusal_carries_a_reason(self, code, error):
+        target = proposed_target(produced("remediation_proposed", 2))
+        client = _client(APIResult(ok=False, status_code=code, error=error, detail={"k": "v"}))
+        assert (await reject_and_close(client, target, {})).core_reason is None
+
+    def test_message_names_core_reason(self):
+        severity, message = outcome_message(RejectResult(RejectOutcome.REFUSED, "decision_id_mismatch"))
+        assert severity == OUTCOME_MESSAGES[RejectOutcome.REFUSED][0]
+        assert message.startswith(OUTCOME_MESSAGES[RejectOutcome.REFUSED][1])
+        assert message.endswith("decision_id_mismatch")
+
+    def test_message_without_reason_is_the_table_entry(self):
+        for outcome in RejectOutcome:
+            assert outcome_message(RejectResult(outcome)) == OUTCOME_MESSAGES[outcome]
+
+
+class TestLogging:
+    async def _logged(self, caplog, client, target, body):
+        with caplog.at_level(logging.INFO, logger="nthlayer_bench.sre.remediation_reject"):
+            result = await reject_and_close(client, target, body)
+        (record,) = [r for r in caplog.records if r.name == "nthlayer_bench.sre.remediation_reject"]
+        return result, record
+
+    async def test_closed_logs_info(self, caplog):
+        target = proposed_target(produced("remediation_proposed", 2))
+        result, record = await self._logged(caplog, _client(OVERRIDDEN), target, {})
+        assert record.levelno == logging.INFO
+        assert record.args == (CASE_ID, target.remediation_id, "closed", False, None)
+
+    async def test_refused_logs_warning_with_reason(self, caplog):
+        target = proposed_target(produced("remediation_proposed", 2))
+        client = _client(APIResult(ok=False, status_code=400, error="decision_id_mismatch"))
+        result, record = await self._logged(caplog, client, target, {})
+        assert record.levelno == logging.WARNING
+        assert record.args == (CASE_ID, target.remediation_id, "refused", False, "decision_id_mismatch")
+
+    @pytest.mark.parametrize("resolve", [
+        APIResult(ok=False, status_code=503, error="x"),
+        APIResult(ok=False, status_code=409, error="already_resolved",
+                  detail={"resolution_id": "vrd-other"}),
+    ])
+    async def test_resolve_only_failures_log_warning(self, caplog, resolve):
+        target = RejectTarget(**{**proposed_target(produced("remediation_proposed", 2)).__dict__,
+                                 "override_recorded": True})
+        result, record = await self._logged(caplog, _client(OVERRIDDEN, resolve), target, None)
+        assert record.levelno == logging.WARNING
+        assert record.args[2:4] == (result.outcome.value, True)
+
+    async def test_missing_body_logs_nothing(self, caplog):
+        target = proposed_target(produced("remediation_proposed", 2))
+        with caplog.at_level(logging.INFO), pytest.raises(ValueError):
+            await reject_and_close(_client(OVERRIDDEN), target, None)
+        assert not [r for r in caplog.records if r.name == "nthlayer_bench.sre.remediation_reject"]
 
 
 # ------------------------------------------------------------------ #

@@ -29,6 +29,7 @@ override landed, and the target is resolve-only (``override_recorded``).
 from __future__ import annotations
 
 import enum
+import logging
 import math
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -53,6 +54,16 @@ SOURCE_SYSTEM = "nthlayer-bench"
 OPEN_CASE_STATES = frozenset({"pending", "leased"})
 # Core and common's OPEN_FOR_OVERRIDE: the only outcome an override may reverse.
 PENDING = "pending"
+# How much of core's refusal reason the operator is shown.
+_REASON_LIMIT = 200
+
+logger = logging.getLogger(__name__)
+
+
+def _override_child_id(verdict_id: str) -> str:
+    """The child core writes for an override of ``verdict_id``
+    (nthlayer-core ``_override_child``)."""
+    return f"override-{verdict_id}"
 
 
 class Ineligible(enum.Enum):
@@ -84,7 +95,7 @@ class RejectTarget:
     @property
     def resolution_id(self) -> str:
         """The override child core writes (``_override_child``)."""
-        return f"override-{self.remediation_id}"
+        return _override_child_id(self.remediation_id)
 
 
 class RejectOutcome(enum.Enum):
@@ -93,8 +104,8 @@ class RejectOutcome(enum.Enum):
     CLOSED = "closed"                          # override recorded, case resolved
     ALREADY_CLOSED = "already_closed"          # override recorded, case already resolved with another id
     OVERRIDE_CONFLICT = "override_conflict"    # 409: a different override already reversed it
-    NOT_OPEN = "not_open"                      # 422: outcome no longer pending, or refused
-    NOT_FOUND = "not_found"                    # 404: verdict gone
+    PROPOSAL_NOT_PENDING = "proposal_not_pending"  # 422: outcome no longer pending, or body refused
+    VERDICT_NOT_FOUND = "verdict_not_found"    # 404: verdict gone
     REFUSED = "refused"                        # another 4xx (e.g. 400 decision_id_mismatch)
     UNREACHABLE = "unreachable"                # override not confirmed: transport or 5xx
     CASE_NOT_RESOLVED = "case_not_resolved"    # override recorded, resolve failed: retry
@@ -150,7 +161,7 @@ def _rejected_by_bench(verdict: dict) -> bool:
     core's ``override-<id>`` child, ``action`` reject, ``source_system``
     nthlayer-bench. Core overlays that child's outcome on the verdict."""
     derived = verdict.get("derived")
-    if not isinstance(derived, dict) or derived.get("outcome_in_effect_id") != f"override-{verdict['id']}":
+    if not isinstance(derived, dict) or derived.get("outcome_in_effect_id") != _override_child_id(verdict["id"]):
         return False
     outcome = verdict.get("outcome")
     override = outcome.get("override") if isinstance(outcome, dict) else None
@@ -268,46 +279,95 @@ def _override_outcome(result: APIResult) -> RejectOutcome | None:
     if code == 409:
         return RejectOutcome.OVERRIDE_CONFLICT
     if code == 422:
-        return RejectOutcome.NOT_OPEN
+        return RejectOutcome.PROPOSAL_NOT_PENDING
     if code == 404:
-        return RejectOutcome.NOT_FOUND
+        return RejectOutcome.VERDICT_NOT_FOUND
     if 400 <= code < 500:
         return RejectOutcome.REFUSED
     return RejectOutcome.UNREACHABLE
+
+
+@dataclass(frozen=True)
+class RejectResult:
+    """How a reject-and-close attempt ended, and core's word on it."""
+
+    outcome: RejectOutcome
+    # Core's ``error`` code and ``detail`` for a refused override, as one
+    # escaped line; None for every other outcome.
+    core_reason: str | None = None
+
+
+def _core_reason(result: APIResult) -> str | None:
+    """Core's refusal as one escaped, capped line: the ``error`` code, then
+    a ``detail`` mapping as ``key=value`` pairs or a ``detail`` string.
+    ``error`` is the raw body text when core's answer was not JSON."""
+    parts = [result.error] if isinstance(result.error, str) and result.error else []
+    detail: object = result.detail
+    if isinstance(detail, dict) and detail:
+        parts.append(", ".join(f"{one_line(k)}={one_line(v)}" for k, v in detail.items()))
+    elif isinstance(detail, str) and detail:
+        parts.append(detail)
+    if not parts:
+        return None
+    reason = one_line(": ".join(parts))
+    if len(reason) > _REASON_LIMIT:
+        reason = reason[: _REASON_LIMIT - 1] + "…"
+    return reason
+
+
+async def _reject_and_close(
+    client: CoreAPIClient,
+    target: RejectTarget,
+    override: dict[str, Any] | None,
+) -> RejectResult:
+    if not target.override_recorded:
+        if override is None:
+            raise ValueError("an override body is needed unless the override is recorded")
+        answer = await client.apply_override(target.remediation_id, override)
+        refused = _override_outcome(answer)
+        if refused is RejectOutcome.REFUSED:
+            return RejectResult(refused, _core_reason(answer))
+        if refused is not None:
+            return RejectResult(refused)
+    resolved = await client.resolve_case(target.case_id, target.resolution_id)
+    if resolved.ok:
+        return RejectResult(RejectOutcome.CLOSED)
+    if resolved.status_code == 409:
+        # Core names the resolution the case already has. Ours means an
+        # earlier attempt resolved it and only the answer was lost.
+        prior = (resolved.detail or {}).get("resolution_id")
+        if prior == target.resolution_id:
+            return RejectResult(RejectOutcome.CLOSED)
+        return RejectResult(RejectOutcome.ALREADY_CLOSED)
+    if resolved.status_code == 404:
+        # Retrying cannot bring the case back.
+        return RejectResult(RejectOutcome.CASE_NOT_FOUND)
+    return RejectResult(RejectOutcome.CASE_NOT_RESOLVED)
 
 
 async def reject_and_close(
     client: CoreAPIClient,
     target: RejectTarget,
     override: dict[str, Any] | None,
-) -> RejectOutcome:
+) -> RejectResult:
     """Override ``target``'s remediation verdict, then resolve its case.
 
     With ``target.override_recorded`` the override is already in core and
     only the resolve is sent; ``override`` is ignored and may be None.
+
+    Every outcome is logged, since a toast is all the operator otherwise
+    keeps of a write to core: INFO when the case closed cleanly, WARNING
+    for anything else.
     """
-    if not target.override_recorded:
-        if override is None:
-            raise ValueError("an override body is needed unless the override is recorded")
-        refused = _override_outcome(
-            await client.apply_override(target.remediation_id, override)
-        )
-        if refused is not None:
-            return refused
-    resolved = await client.resolve_case(target.case_id, target.resolution_id)
-    if resolved.ok:
-        return RejectOutcome.CLOSED
-    if resolved.status_code == 409:
-        # Core names the resolution the case already has. Ours means an
-        # earlier attempt resolved it and only the answer was lost.
-        prior = (resolved.detail or {}).get("resolution_id")
-        if prior == target.resolution_id:
-            return RejectOutcome.CLOSED
-        return RejectOutcome.ALREADY_CLOSED
-    if resolved.status_code == 404:
-        # Retrying cannot bring the case back.
-        return RejectOutcome.CASE_NOT_FOUND
-    return RejectOutcome.CASE_NOT_RESOLVED
+    result = await _reject_and_close(client, target, override)
+    level = logging.INFO if result.outcome is RejectOutcome.CLOSED else logging.WARNING
+    logger.log(
+        level,
+        "remediation_reject case_id=%s remediation_id=%s outcome=%s resolve_only=%s core_reason=%s",
+        one_line(target.case_id), one_line(target.remediation_id), result.outcome.value,
+        target.override_recorded, result.core_reason,
+    )
+    return result
 
 
 async def load_reject_target(
@@ -347,9 +407,9 @@ OUTCOME_MESSAGES: dict[RejectOutcome, tuple[str, str]] = {
         "warning", "Proposal rejected; the case had already been resolved by someone else."),
     RejectOutcome.OVERRIDE_CONFLICT: (
         "warning", "Someone else already overrode this proposal; the case was left open."),
-    RejectOutcome.NOT_OPEN: (
+    RejectOutcome.PROPOSAL_NOT_PENDING: (
         "warning", "Core refused: the proposal is no longer open. The case was left open."),
-    RejectOutcome.NOT_FOUND: ("error", "Core no longer has the remediation verdict."),
+    RejectOutcome.VERDICT_NOT_FOUND: ("error", "Core no longer has the remediation verdict."),
     RejectOutcome.REFUSED: ("error", "Core refused the override. The case was left open."),
     RejectOutcome.UNREACHABLE: (
         "error", "Core did not confirm the override. Press x to retry the same reject."),
@@ -362,6 +422,15 @@ OUTCOME_MESSAGES: dict[RejectOutcome, tuple[str, str]] = {
 # Outcomes a retry may finish: the same override body is replayed (core
 # answers an identical replay 200), then the case is resolved.
 RETRYABLE = frozenset({RejectOutcome.UNREACHABLE, RejectOutcome.CASE_NOT_RESOLVED})
+
+
+def outcome_message(result: RejectResult) -> tuple[str, str]:
+    """The (severity, text) to show for ``result``: the outcome's message,
+    with core's reason added when core gave one."""
+    severity, message = OUTCOME_MESSAGES[result.outcome]
+    if result.core_reason:
+        message = f"{message} Core said: {result.core_reason}"
+    return severity, message
 
 
 def describe_proposal(target: RejectTarget) -> str:
