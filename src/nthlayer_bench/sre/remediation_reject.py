@@ -277,12 +277,16 @@ def build_reject_override(
     return body
 
 
-def _has_detail(result: APIResult) -> bool:
-    """True when core's answer carries a ``detail`` worth showing: a
-    non-empty mapping or string. :func:`_override_outcome` and
+def _detail_text(detail: object) -> str | None:
+    """Core's ``detail`` as text: a non-empty mapping as ``key=value``
+    pairs, a non-empty string as is, anything else None (common's client
+    passes any JSON type on). :func:`_override_outcome` and
     :func:`_core_reason` both decide by it, so they cannot disagree."""
-    detail: object = result.detail
-    return isinstance(detail, (dict, str)) and bool(detail)
+    if isinstance(detail, dict) and detail:
+        return ", ".join(f"{one_line(k)}={one_line(v)}" for k, v in detail.items())
+    if isinstance(detail, str) and detail:
+        return detail
+    return None
 
 
 def _override_outcome(result: APIResult) -> RejectOutcome | None:
@@ -292,15 +296,15 @@ def _override_outcome(result: APIResult) -> RejectOutcome | None:
     code = result.status_code
     if code == 409:
         return RejectOutcome.OVERRIDE_CONFLICT
-    if code == 422 and not _has_detail(result):
+    if code == 422 and _detail_text(result.detail) is None:
         # Core answers a bare 422 validation_error when the outcome is no
-        # longer open; a 422 with a detail refused the body itself
-        # (validation_error, invalid_json: nthlayer-core post_verdict_override)
-        # and falls through to REFUSED below, carrying core's reason.
+        # longer open (nthlayer-core post_verdict_override).
         return RejectOutcome.PROPOSAL_NOT_PENDING
     if code == 404:
         return RejectOutcome.VERDICT_NOT_FOUND
     if 400 <= code < 500:
+        # Includes a 422 with a detail: core refused the body itself
+        # (validation_error, invalid_json), and _core_reason shows why.
         return RejectOutcome.REFUSED
     return RejectOutcome.UNREACHABLE
 
@@ -320,12 +324,9 @@ def _core_reason(result: APIResult) -> str | None:
     a ``detail`` mapping as ``key=value`` pairs or a ``detail`` string.
     ``error`` is the raw body text when core's answer was not JSON."""
     parts = [result.error] if isinstance(result.error, str) and result.error else []
-    detail: object = result.detail
-    if _has_detail(result):
-        if isinstance(detail, dict):
-            parts.append(", ".join(f"{one_line(k)}={one_line(v)}" for k, v in detail.items()))
-        else:
-            parts.append(detail)
+    detail = _detail_text(result.detail)
+    if detail is not None:
+        parts.append(detail)
     if not parts:
         return None
     return _capped_one_line(": ".join(parts), _REASON_LIMIT)
