@@ -56,6 +56,12 @@ OPEN_CASE_STATES = frozenset({"pending", "leased"})
 PENDING = "pending"
 # How much of core's refusal reason the operator is shown.
 _REASON_LIMIT = 200
+# One line per reject: core_reason is core's words (None unless core
+# refused), exc the exception type when the attempt raised (else None).
+_LOG_FORMAT = (
+    "remediation_reject case_id=%s remediation_id=%s outcome=%s"
+    " resolve_only=%s core_reason=%s exc=%s"
+)
 
 logger = logging.getLogger(__name__)
 
@@ -104,9 +110,9 @@ class RejectOutcome(enum.Enum):
     CLOSED = "closed"                          # override recorded, case resolved
     ALREADY_CLOSED = "already_closed"          # override recorded, case already resolved with another id
     OVERRIDE_CONFLICT = "override_conflict"    # 409: a different override already reversed it
-    PROPOSAL_NOT_PENDING = "proposal_not_pending"  # 422: outcome no longer pending, or body refused
+    PROPOSAL_NOT_PENDING = "proposal_not_pending"  # bare 422: outcome no longer pending
     VERDICT_NOT_FOUND = "verdict_not_found"    # 404: verdict gone
-    REFUSED = "refused"                        # another 4xx (e.g. 400 decision_id_mismatch)
+    REFUSED = "refused"                        # another 4xx, or a 422 with a detail (body refused)
     UNREACHABLE = "unreachable"                # override not confirmed: transport or 5xx
     CASE_NOT_RESOLVED = "case_not_resolved"    # override recorded, resolve failed: retry
     CASE_NOT_FOUND = "case_not_found"          # override recorded, core has no such case
@@ -271,6 +277,12 @@ def build_reject_override(
     return body
 
 
+def _has_detail(result: APIResult) -> bool:
+    """True when core's answer carries a ``detail`` :func:`_core_reason` shows."""
+    detail: object = result.detail
+    return isinstance(detail, (dict, str)) and bool(detail)
+
+
 def _override_outcome(result: APIResult) -> RejectOutcome | None:
     """None when the override is recorded; else why it is not."""
     if result.ok:
@@ -278,7 +290,10 @@ def _override_outcome(result: APIResult) -> RejectOutcome | None:
     code = result.status_code
     if code == 409:
         return RejectOutcome.OVERRIDE_CONFLICT
-    if code == 422:
+    if code == 422 and not _has_detail(result):
+        # Core answers a bare 422 validation_error when the outcome is no
+        # longer open; a 422 with a detail refused the body itself
+        # (validation_error, invalid_json: nthlayer-core post_verdict_override).
         return RejectOutcome.PROPOSAL_NOT_PENDING
     if code == 404:
         return RejectOutcome.VERDICT_NOT_FOUND
@@ -292,7 +307,7 @@ class RejectResult:
     """How a reject-and-close attempt ended, and core's word on it."""
 
     outcome: RejectOutcome
-    # Core's ``error`` code and ``detail`` for a refused override, as one
+    # Core's ``error`` code and ``detail`` for a REFUSED override, as one
     # escaped line; None for every other outcome.
     core_reason: str | None = None
 
@@ -339,11 +354,11 @@ async def _reject_and_close(
         if override is None:
             raise ValueError("an override body is needed unless the override is recorded")
         answer = await client.apply_override(target.remediation_id, override)
-        refused = _override_outcome(answer)
-        if refused is RejectOutcome.REFUSED:
-            return RejectResult(refused, _core_reason(answer))
-        if refused is not None:
-            return RejectResult(refused)
+        override_outcome = _override_outcome(answer)
+        if override_outcome is RejectOutcome.REFUSED:
+            return RejectResult(override_outcome, _core_reason(answer))
+        if override_outcome is not None:
+            return RejectResult(override_outcome)
     resolved = await client.resolve_case(target.case_id, target.resolution_id)
     if resolved.ok:
         return RejectResult(RejectOutcome.CLOSED)
@@ -380,19 +395,21 @@ async def reject_and_close(
         # Common's client turns transport errors it knows into results,
         # but not all (httpx.ReadError, RemoteProtocolError). The override
         # may have landed; say so before the worker reports the crash.
+        # A ValueError is the caller's missing override body: nothing was
+        # sent to core, so there is no write to record.
         if not isinstance(exc, ValueError):
             logger.warning(
-                "remediation_reject case_id=%s remediation_id=%s outcome=%s resolve_only=%s core_reason=%s",
+                _LOG_FORMAT,
                 one_line(target.case_id), one_line(target.remediation_id), "exception",
-                target.override_recorded, type(exc).__name__,
+                target.override_recorded, None, type(exc).__name__,
             )
         raise
     level = logging.INFO if result.outcome is RejectOutcome.CLOSED else logging.WARNING
     logger.log(
         level,
-        "remediation_reject case_id=%s remediation_id=%s outcome=%s resolve_only=%s core_reason=%s",
+        _LOG_FORMAT,
         one_line(target.case_id), one_line(target.remediation_id), result.outcome.value,
-        target.override_recorded, result.core_reason,
+        target.override_recorded, result.core_reason, None,
     )
     return result
 
