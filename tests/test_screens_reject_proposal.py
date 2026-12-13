@@ -6,6 +6,7 @@ structured state (the screen stack, client calls and their arguments,
 """
 from __future__ import annotations
 
+import asyncio
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -220,3 +221,52 @@ async def test_half_done_reject_is_finished_without_a_dialog():
     assert screen.last_reject_outcome is RejectOutcome.CLOSED
     client.apply_override.assert_not_awaited()
     client.resolve_case.assert_awaited_once_with(CASE_ID, f"override-{rem['id']}")
+
+
+@pytest.mark.asyncio
+async def test_slow_core_does_not_hold_the_keys():
+    """x on a core that answers only after 2s: escape is handled first.
+
+    A handler that awaited core inline would hold the x press, and so the
+    escape behind it, until core answered.
+    """
+    client = _client(_proposal_rows())
+    answered = []
+
+    async def slow_get_case(case_id):
+        await asyncio.sleep(2)
+        answered.append(case_id)
+        return APIResult(ok=True, status_code=200, data=a_case())
+
+    async def steps(app, screen, pilot):
+        client.get_case.side_effect = slow_get_case
+        await pilot.press("x")
+        await pilot.press("escape")
+        await pilot.pause()
+        assert answered == []
+        assert app.screen is not screen
+
+    await _run(client, steps)
+    client.apply_override.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_stored_retry_is_dropped_once_the_case_is_closed():
+    client = _client(_proposal_rows(),
+                     override=[APIResult(ok=False, status_code=0, error="connection_failed")])
+
+    async def steps(app, screen, pilot):
+        await _confirm(pilot, "no")
+        assert screen.last_reject_outcome is RejectOutcome.UNREACHABLE
+        assert screen.has_pending_reject
+        # Someone resolved the case meanwhile.
+        client.get_case.return_value = APIResult(ok=True, status_code=200, data=a_case("resolved"))
+        await pilot.press("x")
+        await pilot.pause()
+        await pilot.pause()
+        assert app.screen is screen
+        assert not screen.has_pending_reject
+
+    await _run(client, steps)
+    assert client.apply_override.await_count == 1
+    client.resolve_case.assert_not_awaited()

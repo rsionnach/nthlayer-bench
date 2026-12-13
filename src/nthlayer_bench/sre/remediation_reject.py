@@ -98,6 +98,7 @@ class RejectOutcome(enum.Enum):
     REFUSED = "refused"                        # another 4xx (e.g. 400 decision_id_mismatch)
     UNREACHABLE = "unreachable"                # override not confirmed: transport or 5xx
     CASE_NOT_RESOLVED = "case_not_resolved"    # override recorded, resolve failed: retry
+    CASE_NOT_FOUND = "case_not_found"          # override recorded, core has no such case
 
 
 def _str(value: Any) -> str | None:
@@ -303,6 +304,9 @@ async def reject_and_close(
         if prior == target.resolution_id:
             return RejectOutcome.CLOSED
         return RejectOutcome.ALREADY_CLOSED
+    if resolved.status_code == 404:
+        # Retrying cannot bring the case back.
+        return RejectOutcome.CASE_NOT_FOUND
     return RejectOutcome.CASE_NOT_RESOLVED
 
 
@@ -351,6 +355,8 @@ OUTCOME_MESSAGES: dict[RejectOutcome, tuple[str, str]] = {
         "error", "Core did not confirm the override. Press x to retry the same reject."),
     RejectOutcome.CASE_NOT_RESOLVED: (
         "error", "Proposal rejected, but the case was not resolved. Press x to retry."),
+    RejectOutcome.CASE_NOT_FOUND: (
+        "error", "Proposal rejected, but core no longer has the case to resolve."),
 }
 
 # Outcomes a retry may finish: the same override body is replayed (core

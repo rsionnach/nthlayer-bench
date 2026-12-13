@@ -314,7 +314,13 @@ class TestRejectAndClose:
         with pytest.raises(ValueError):
             await reject_and_close(_client(OVERRIDDEN), target, None)
 
-    @pytest.mark.parametrize("code", [0, 404, 500])
+    async def test_case_gone_is_not_retryable(self):
+        target = proposed_target(produced("remediation_proposed", 2))
+        client = _client(OVERRIDDEN, APIResult(ok=False, status_code=404, error="not_found"))
+        assert await reject_and_close(client, target, {}) is RejectOutcome.CASE_NOT_FOUND
+        assert RejectOutcome.CASE_NOT_FOUND not in RETRYABLE
+
+    @pytest.mark.parametrize("code", [0, 500, 503])
     async def test_resolve_failed(self, code):
         target = proposed_target(produced("remediation_proposed", 2))
         client = _client(OVERRIDDEN, APIResult(ok=False, status_code=code, error="x"))

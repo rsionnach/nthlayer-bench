@@ -100,48 +100,71 @@ class CaseDetailScreen(Screen):
         self.last_reject_outcome: RejectOutcome | None = None
 
     @property
+    def has_pending_reject(self) -> bool:
+        """True while a reject core did not finish waits for a retry."""
+        return self._pending_reject is not None
+
+    @property
     def case_id(self) -> str:
         """Public accessor — used by the case bench's double-push guard
         to compare the topmost screen's case against an incoming
         selection without reaching into private attrs."""
         return self._case_id
 
-    async def action_reject_proposal(self) -> None:
-        """Offer to reject respond's pending remediation proposal."""
+    def action_reject_proposal(self) -> None:
+        """Offer to reject respond's pending remediation proposal.
+
+        The work runs in a worker, never in the key handler: Textual awaits
+        an async action in the message loop, so a slow core (each call may
+        retry for minutes) would otherwise hold every key, escape included.
+        """
+        self.run_worker(self._reject_flow(), group="reject-proposal")
+
+    async def _reject_flow(self) -> None:
         if self._reject_lock.locked():
             return
         async with self._reject_lock:
-            if self._pending_reject is not None:
-                await self._submit_reject(*self._pending_reject)
-                return
             try:
                 target = await load_reject_target(self._client, self._case_id)
             except BriefError as exc:
                 self.notify(f"Could not read the case: {exc}", severity="error", markup=False)
                 return
             if isinstance(target, Ineligible):
+                # Closed or overridden elsewhere since: a stored retry is stale.
+                self._pending_reject = None
                 self.notify(INELIGIBLE_MESSAGES[target], severity="warning", markup=False)
                 return
             if target.override_recorded:
                 # The reject was confirmed before and its override landed;
                 # only the resolve is left, so no second dialog.
+                self._pending_reject = None
                 await self._submit_reject(target, None)
                 return
+            pending = self._pending_reject
+            if pending is not None and pending[0].remediation_id == target.remediation_id:
+                # Core never confirmed the override: replay the same body,
+                # which core accepts as an identical override.
+                await self._submit_reject(*pending)
+                return
+            self._pending_reject = None
             self.app.push_screen(
                 RejectProposalScreen(target),
                 callback=partial(self._on_reject_confirmed, target),
             )
 
-    async def _on_reject_confirmed(self, target: RejectTarget, reason: str | None) -> None:
+    def _on_reject_confirmed(self, target: RejectTarget, reason: str | None) -> None:
         if reason is None:
             return
+        # Built once: a retry must replay this body exactly.
+        body = build_reject_override(target, reason, now=datetime.now(timezone.utc))
+        self.run_worker(self._submit_confirmed(target, body), group="reject-proposal")
+
+    async def _submit_confirmed(self, target: RejectTarget, body: dict) -> None:
         if self._reject_lock.locked():
             self.notify("Another reject is in flight; nothing was sent. Press x again.",
                         severity="warning", markup=False)
             return
         async with self._reject_lock:
-            # Built once: a retry must replay this body exactly.
-            body = build_reject_override(target, reason, now=datetime.now(timezone.utc))
             await self._submit_reject(target, body)
 
     async def _submit_reject(self, target: RejectTarget, body: dict | None) -> None:

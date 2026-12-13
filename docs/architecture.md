@@ -515,9 +515,15 @@ not approve. Rulings: Rob, 2026-12-12, on opensrm-5rjv.
   refusal is an `Ineligible` member with its own message.
 - The override body is built once per confirm and kept for retry:
   core answers an identical replay 200. `UNREACHABLE` and
-  `CASE_NOT_RESOLVED` keep it on the screen and the next `x` replays it
-  with no second dialog; every other outcome clears it. A resolve 409
-  naming our own `override-<id>` counts as closed.
+  `CASE_NOT_RESOLVED` keep it on the screen; the next `x` re-reads the
+  case first, replays the body with no second dialog if the same
+  proposal is still pending, and drops it if the case closed or someone
+  else overrode it. Every other outcome clears it; a resolve 404 is
+  `CASE_NOT_FOUND`, not retried. A resolve 409 naming our own
+  `override-<id>` counts as closed.
+- The load and the writes run in a Textual worker (`run_worker`), never
+  in the key handler: Textual awaits async actions in the message loop,
+  and each core call may retry for minutes, which would hold every key.
 - Reviewer is sent plain: the Bench's identity is the role label
   `operator`. Hashing once a real identity exists is opensrm-mww9.
 - A reject that failed after its override landed (the screen holding the
