@@ -16,6 +16,10 @@ Fixture provenance:
   (200 ``{"resolved", "resolution_id"}``, 409 ``already_resolved`` with the
   bound ``resolution_id`` in ``detail``), as CoreAPIClient wraps them.
 - the operator note: bench's own producer, ``build_operator_note_verdict``.
+- the child core stores for a Bench override: :func:`override_child_for`,
+  core's ``post_verdict_override`` steps (ISO timestamp parsed,
+  ``OverrideEvent(**body)``, ``build_override`` under core's
+  ``OVERRIDE_PRIVACY``) feeding ``core_read.outcome_child``.
 """
 from __future__ import annotations
 
@@ -24,7 +28,8 @@ import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from core_read import read_all
+from core_read import outcome_child, read_all
+from nthlayer_common.overrides import OverrideEvent, OverridePrivacyConfig, build_override
 
 from nthlayer_bench.sre.remediation_reject import RejectTarget
 
@@ -85,3 +90,14 @@ def proposed_target(remediation: dict) -> RejectTarget:
         target="payment-api",
         confidence=0.82,
     )
+
+# nthlayer-core server.py OVERRIDE_PRIVACY: core trusts the wire.
+CORE_OVERRIDE_PRIVACY = OverridePrivacyConfig(pre_redacted=True, exclude_reason=False)
+
+
+def override_child_for(remediation_id: str, body: dict) -> dict:
+    """The ``override-<id>`` child core writes when it accepts ``body``."""
+    parsed = dict(body, timestamp=datetime.fromisoformat(body["timestamp"]))
+    override = build_override(OverrideEvent(**parsed), CORE_OVERRIDE_PRIVACY)
+    return outcome_child(remediation_id, "overridden", created_at=body["timestamp"],
+                         service=body["service"], override=override)

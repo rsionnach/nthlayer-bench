@@ -10,14 +10,20 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 from nthlayer_common.api_client import APIResult, CoreAPIClient
-from remediation_fixtures import CASE_ID, a_case, chain, produced
+from datetime import timedelta
+
+from remediation_fixtures import T0, CASE_ID, a_case, chain, override_child_for, produced
 from textual.app import App, ComposeResult
 from textual.widgets import Static
 
 from nthlayer_bench.screens.case_detail import CaseDetailScreen
 from nthlayer_bench.screens.reject_proposal import RejectProposalScreen
 from nthlayer_bench.sre.brief import PagingBrief
-from nthlayer_bench.sre.remediation_reject import RejectOutcome
+from nthlayer_bench.sre.remediation_reject import (
+    RejectOutcome,
+    build_reject_override,
+    reject_target,
+)
 
 OK_OVERRIDE = APIResult(ok=True, status_code=200, data={"status": "overridden"})
 OK_RESOLVE = APIResult(ok=True, status_code=200, data={"resolved": True})
@@ -193,3 +199,24 @@ async def test_refused_reject_is_not_retried():
     await _run(client, steps)
     client.resolve_case.assert_not_awaited()
     assert client.apply_override.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_half_done_reject_is_finished_without_a_dialog():
+    """The Bench's override landed but the case was not resolved, and the
+    screen that held the retry is gone: a fresh screen resolves it."""
+    rem = produced("remediation_proposed", 2)
+    target = reject_target(CASE_ID, a_case(), chain(rem))
+    body = build_reject_override(target, "no", now=T0 + timedelta(minutes=3))
+    client = _client(chain(rem, override_child_for(rem["id"], body)))
+
+    async def steps(app, screen, pilot):
+        await pilot.press("x")
+        await pilot.pause()
+        await pilot.pause()
+        assert app.screen is screen
+
+    screen = await _run(client, steps)
+    assert screen.last_reject_outcome is RejectOutcome.CLOSED
+    client.apply_override.assert_not_awaited()
+    client.resolve_case.assert_awaited_once_with(CASE_ID, f"override-{rem['id']}")

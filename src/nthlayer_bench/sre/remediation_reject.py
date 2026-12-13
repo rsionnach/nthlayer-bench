@@ -22,7 +22,9 @@ Which cases qualify (:func:`reject_target`): the case is open, and the
 newest verdict nthlayer-respond produced on its chain is a remediation
 verdict that proposes an action and whose outcome in effect is still
 pending. Only respond's verdicts are compared, so an operator note (which
-hangs off the same anchor) does not hide the action.
+hangs off the same anchor) does not hide the action. One exception: when
+that outcome is the Bench's own reject override, a reject failed after the
+override landed, and the target is resolve-only (``override_recorded``).
 """
 from __future__ import annotations
 
@@ -75,6 +77,9 @@ class RejectTarget:
     proposed_action: str
     target: str | None
     confidence: float | None
+    # The Bench's own reject override is already recorded and only the case
+    # resolve is left: a reject that failed halfway (Rob, 2026-12-13).
+    override_recorded: bool = False
 
     @property
     def resolution_id(self) -> str:
@@ -139,6 +144,23 @@ def _is_pending(verdict: dict) -> bool:
     return status is None or status == PENDING
 
 
+def _rejected_by_bench(verdict: dict) -> bool:
+    """True when the verdict's outcome in effect is the Bench's own reject:
+    core's ``override-<id>`` child, ``action`` reject, ``source_system``
+    nthlayer-bench. Core overlays that child's outcome on the verdict."""
+    derived = verdict.get("derived")
+    if not isinstance(derived, dict) or derived.get("outcome_in_effect_id") != f"override-{verdict['id']}":
+        return False
+    outcome = verdict.get("outcome")
+    override = outcome.get("override") if isinstance(outcome, dict) else None
+    return (
+        isinstance(override, dict)
+        and outcome.get("status") == "overridden"
+        and override.get("action") == CORRECTED_ACTION
+        and override.get("source_system") == SOURCE_SYSTEM
+    )
+
+
 def _confidence(verdict: dict) -> float | None:
     judgment = verdict.get("judgment")
     value = judgment.get("confidence") if isinstance(judgment, dict) else None
@@ -179,7 +201,11 @@ def reject_target(
     proposed_action = _str(custom.get("proposed_action"))
     if proposed_action is None:
         return Ineligible.NO_PROPOSED_ACTION
-    if not _is_pending(newest):
+    if _is_pending(newest):
+        override_recorded = False
+    elif _rejected_by_bench(newest):
+        override_recorded = True
+    else:
         return Ineligible.NOT_PENDING
 
     service = _str(newest.get("service")) or _str(case.get("service"))
@@ -197,6 +223,7 @@ def reject_target(
         proposed_action=proposed_action,
         target=_str(custom.get("target")),
         confidence=_confidence(newest),
+        override_recorded=override_recorded,
     )
 
 
@@ -251,14 +278,21 @@ def _override_outcome(result: APIResult) -> RejectOutcome | None:
 async def reject_and_close(
     client: CoreAPIClient,
     target: RejectTarget,
-    override: dict[str, Any],
+    override: dict[str, Any] | None,
 ) -> RejectOutcome:
-    """Override ``target``'s remediation verdict, then resolve its case."""
-    refused = _override_outcome(
-        await client.apply_override(target.remediation_id, override)
-    )
-    if refused is not None:
-        return refused
+    """Override ``target``'s remediation verdict, then resolve its case.
+
+    With ``target.override_recorded`` the override is already in core and
+    only the resolve is sent; ``override`` is ignored and may be None.
+    """
+    if not target.override_recorded:
+        if override is None:
+            raise ValueError("an override body is needed unless the override is recorded")
+        refused = _override_outcome(
+            await client.apply_override(target.remediation_id, override)
+        )
+        if refused is not None:
+            return refused
     resolved = await client.resolve_case(target.case_id, target.resolution_id)
     if resolved.ok:
         return RejectOutcome.CLOSED
@@ -299,7 +333,7 @@ INELIGIBLE_MESSAGES: dict[Ineligible, str] = {
     Ineligible.NO_RESPOND_VERDICT: "Respond has not acted on this case yet.",
     Ineligible.NOT_REMEDIATION: "Respond's latest step on this case is not a remediation proposal.",
     Ineligible.NO_PROPOSED_ACTION: "The remediation proposes no action to reject.",
-    Ineligible.NOT_PENDING: "The remediation proposal is no longer open (already overridden or resolved).",
+    Ineligible.NOT_PENDING: "The remediation proposal is no longer open (resolved, or overridden by someone other than the Bench).",
     Ineligible.NO_SERVICE: "Neither the proposal nor the case names a service; core needs one.",
 }
 

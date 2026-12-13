@@ -96,7 +96,7 @@ class CaseDetailScreen(Screen):
         self._reject_lock = asyncio.Lock()
         # A reject core did not finish (RETRYABLE): the next ``x`` replays
         # this exact body, which core accepts as an identical override.
-        self._pending_reject: tuple[RejectTarget, dict] | None = None
+        self._pending_reject: tuple[RejectTarget, dict | None] | None = None
         self.last_reject_outcome: RejectOutcome | None = None
 
     @property
@@ -122,6 +122,11 @@ class CaseDetailScreen(Screen):
             if isinstance(target, Ineligible):
                 self.notify(INELIGIBLE_MESSAGES[target], severity="warning", markup=False)
                 return
+            if target.override_recorded:
+                # The reject was confirmed before and its override landed;
+                # only the resolve is left, so no second dialog.
+                await self._submit_reject(target, None)
+                return
             self.app.push_screen(
                 RejectProposalScreen(target),
                 callback=partial(self._on_reject_confirmed, target),
@@ -139,7 +144,7 @@ class CaseDetailScreen(Screen):
             body = build_reject_override(target, reason, now=datetime.now(timezone.utc))
             await self._submit_reject(target, body)
 
-    async def _submit_reject(self, target: RejectTarget, body: dict) -> None:
+    async def _submit_reject(self, target: RejectTarget, body: dict | None) -> None:
         outcome = await reject_and_close(self._client, target, body)
         self.last_reject_outcome = outcome
         self._pending_reject = (target, body) if outcome in RETRYABLE else None

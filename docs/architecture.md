@@ -520,10 +520,14 @@ not approve. Rulings: Rob, 2026-12-12, on opensrm-5rjv.
   naming our own `override-<id>` counts as closed.
 - Reviewer is sent plain: the Bench's identity is the role label
   `operator`. Hashing once a real identity exists is opensrm-mww9.
-- Known limits: a reject whose override landed but whose resolve did
-  not, followed by a Bench restart, loses the body; the proposal then
-  reads overridden and the action is not offered. A proposal older than
-  learn's 7-day expiry reads expired (not pending).
+- A reject that failed after its override landed (the screen holding the
+  retry gone, or Bench restarted) is finished: when the remediation's
+  outcome in effect is the Bench's own `override-<id>` (action `reject`,
+  `source_system` nthlayer-bench), `x` is resolve-only
+  (`override_recorded`), with no dialog and no new override (Rob,
+  2026-12-13). Anyone else's override still reads `NOT_PENDING`.
+- Known limit: a proposal older than learn's 7-day expiry reads expired
+  (not pending) and cannot be rejected.
 - Fixtures: `tests/fixtures/remediation_producer_outputs.json`, written
   by `generate_remediation_fixtures.py` running respond's agents in
   worker mode from the workers checkout; core's read via

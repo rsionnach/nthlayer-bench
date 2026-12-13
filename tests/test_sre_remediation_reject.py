@@ -21,6 +21,7 @@ from remediation_fixtures import (
     a_case,
     at,
     chain,
+    override_child_for,
     produced,
     proposed_target,
 )
@@ -94,6 +95,36 @@ class TestRejectTarget:
         child = outcome_child(rem["id"], "overridden", created_at=at(3),
                               service="payment-api", override=override)
         assert reject_target(CASE_ID, a_case(), chain(rem, child)) is Ineligible.NOT_PENDING
+
+    def test_benchs_own_reject_is_resolve_only(self):
+        rem = produced("remediation_proposed", 2)
+        body = build_reject_override(proposed_target(rem), "no", now=T0 + timedelta(minutes=3))
+        rows = chain(rem, override_child_for(rem["id"], body))
+        expected = RejectTarget(**{**proposed_target(rem).__dict__, "override_recorded": True})
+        assert reject_target(CASE_ID, a_case(), rows) == expected
+
+    def test_benchs_reject_superseded_by_a_later_outcome(self):
+        rem = produced("remediation_proposed", 2)
+        body = build_reject_override(proposed_target(rem), "no", now=T0 + timedelta(minutes=3))
+        later = outcome_child(rem["id"], "confirmed", created_at=at(4), service="payment-api")
+        rows = chain(rem, override_child_for(rem["id"], body), later)
+        assert reject_target(CASE_ID, a_case(), rows) is Ineligible.NOT_PENDING
+
+    @pytest.mark.parametrize(("field", "value"), [
+        ("source_system", "slack"), ("source_system", None), ("corrected_action", "approve"),
+    ])
+    def test_someone_elses_override_is_not_finished(self, field, value):
+        rem = produced("remediation_proposed", 2)
+        body = build_reject_override(proposed_target(rem), "no", now=T0 + timedelta(minutes=3))
+        body[field] = value
+        rows = chain(rem, override_child_for(rem["id"], body))
+        assert reject_target(CASE_ID, a_case(), rows) is Ineligible.NOT_PENDING
+
+    def test_benchs_reject_on_a_resolved_case(self):
+        rem = produced("remediation_proposed", 2)
+        body = build_reject_override(proposed_target(rem), "no", now=T0 + timedelta(minutes=3))
+        rows = chain(rem, override_child_for(rem["id"], body))
+        assert reject_target(CASE_ID, a_case("resolved"), rows) is Ineligible.CASE_NOT_OPEN
 
     @pytest.mark.parametrize("status", ["confirmed", "expired"])
     def test_outcome_resolved(self, status):
@@ -269,6 +300,19 @@ class TestRejectAndClose:
             ok=False, status_code=409, error="already_resolved",
             detail={"id": CASE_ID, "resolution_id": "vrd-other"}))
         assert await reject_and_close(client, target, {}) is RejectOutcome.ALREADY_CLOSED
+
+    async def test_recorded_override_only_resolves(self):
+        target = RejectTarget(**{**proposed_target(produced("remediation_proposed", 2)).__dict__,
+                                 "override_recorded": True})
+        client = _client(OVERRIDDEN)
+        assert await reject_and_close(client, target, None) is RejectOutcome.CLOSED
+        client.apply_override.assert_not_awaited()
+        client.resolve_case.assert_awaited_once_with(CASE_ID, target.resolution_id)
+
+    async def test_missing_body_refused(self):
+        target = proposed_target(produced("remediation_proposed", 2))
+        with pytest.raises(ValueError):
+            await reject_and_close(_client(OVERRIDDEN), target, None)
 
     @pytest.mark.parametrize("code", [0, 404, 500])
     async def test_resolve_failed(self, code):
