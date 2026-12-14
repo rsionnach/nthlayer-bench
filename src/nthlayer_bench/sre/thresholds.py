@@ -126,7 +126,8 @@ def latest_evaluations(
     A row that is not a dict, or has no string ``service`` or
     ``data.threshold_key``, cannot be attributed to a threshold and is
     skipped. Each is marked stale against ``now`` (timezone-aware) by
-    :func:`stale_reason_for`; ``stale_after`` must be at least 0.
+    :func:`stale_reason_for`; ``stale_after`` must be at least 0 and not
+    NaN, or ValueError is raised.
 
     Newest is by the parsed ``created_at`` instant, then ``id``, so stamps
     written with different UTC offsets compare as times, not text. A row
@@ -262,6 +263,8 @@ _TIER = {
 def _recency(row: dict, now: datetime, stale_after: float) -> tuple[int, datetime, str]:
     stamp = parse_stamp(row.get("created_at"))
     tier = _TIER[_reason_for(stamp, now, stale_after)]
+    # UNDATED here is stamps' sort sentinel (the earliest instant), not
+    # StaleReason.UNDATED: it orders unreadable stamps within their tier.
     return (tier, stamp or UNDATED, _str(row.get("id")))
 
 

@@ -384,6 +384,16 @@ def test_staleness_names_are_exported():
     assert not {"is_stale", "stale_reason"} & set(thresholds.__all__)
 
 
+def test_the_sre_package_exports_the_stale_reason_type():
+    # ThresholdEvaluation is exported from the package, so the type of its
+    # stale_reason field is too [opensrm-ucbm].
+    import nthlayer_bench.sre as sre
+    import nthlayer_bench.sre.thresholds as thresholds
+
+    assert "StaleReason" in sre.__all__
+    assert sre.StaleReason is thresholds.StaleReason
+
+
 def test_all_is_sorted_within_its_groups():
     # Constants, then classes, then functions, each sorted [opensrm-5bha].
     import nthlayer_bench.sre.thresholds as thresholds
@@ -422,7 +432,7 @@ def test_an_unreadable_stamp_is_undated(stamp):
 # A cutoff below 0 would let one stamp be both too old and too far ahead;
 # NaN would make every stamp current [opensrm-5bha].
 @pytest.mark.parametrize("stale_after", [-1, -STALE_AFTER_SECONDS, float("nan")])
-def test_a_cutoff_below_zero_is_refused(stale_after):
+def test_a_negative_or_nan_cutoff_is_refused(stale_after):
     stamp = NOW.isoformat()
     with pytest.raises(ValueError, match="stale_after"):
         stale_reason_for(stamp, now=NOW, stale_after=stale_after)
