@@ -101,8 +101,10 @@ src/nthlayer_bench/
   -> str`. CaseBenchError(BriefError).
 - `operator_identity.py` — `resolve_operator(flag, environ) -> str`
   (opensrm-4ohq): the `--operator` flag, else `OPERATOR_ENV`
-  (`NTHLAYER_OPERATOR`), else `DEFAULT_AUTHOR`; blank sources fall
-  through; a non-printable name raises ValueError naming its source.
+  (`NTHLAYER_OPERATOR`), else `DEFAULT_OPERATOR` ("operator", which
+  `reasoning_capture.DEFAULT_AUTHOR` aliases); blank sources fall
+  through; a non-printable name (unusual spaces included) raises
+  ValueError naming its source.
   Not hashed here (opensrm-mww9).
 - `post_incident.py` — `build_post_incident_review(client, case_id) ->
   PostIncidentReview`; `render_post_incident_review(review) -> str`.

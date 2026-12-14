@@ -7,12 +7,15 @@ from __future__ import annotations
 
 import pytest
 
-from nthlayer_bench.sre import OPERATOR_ENV, resolve_operator
-from nthlayer_bench.sre.reasoning_capture import DEFAULT_AUTHOR
+from nthlayer_bench.sre import DEFAULT_AUTHOR, DEFAULT_OPERATOR, OPERATOR_ENV, resolve_operator
 
 
 def test_the_env_var_is_named_for_the_ecosystem():
     assert OPERATOR_ENV == "NTHLAYER_OPERATOR"
+
+
+def test_the_note_author_default_is_the_operator_role_label():
+    assert DEFAULT_OPERATOR == DEFAULT_AUTHOR == "operator"
 
 
 @pytest.mark.parametrize(
@@ -23,15 +26,16 @@ def test_the_env_var_is_named_for_the_ecosystem():
         (None, {OPERATOR_ENV: "bob"}, "bob"),
         ("", {OPERATOR_ENV: "bob"}, "bob"),
         ("   ", {OPERATOR_ENV: "bob"}, "bob"),
-        (None, {}, DEFAULT_AUTHOR),
-        (None, {OPERATOR_ENV: ""}, DEFAULT_AUTHOR),
-        ("  ", {OPERATOR_ENV: " \t "}, DEFAULT_AUTHOR),
+        (None, {}, DEFAULT_OPERATOR),
+        (None, {OPERATOR_ENV: ""}, DEFAULT_OPERATOR),
+        ("  ", {OPERATOR_ENV: " \t "}, DEFAULT_OPERATOR),
         ("  alice  ", {}, "alice"),
         (None, {OPERATOR_ENV: "  bob  "}, "bob"),
         ("Alice Smith", {}, "Alice Smith"),
         ("alice@example.com", {}, "alice@example.com"),
         ("[red]alice[/red]", {}, "[red]alice[/red]"),
-        ("Zoë", {}, "Zoë"),
+        ("Zo\u00eb", {}, "Zo\u00eb"),
+        ("Zoe\u0308", {}, "Zoe\u0308"),  # a combining mark is printable
     ],
 )
 def test_the_first_non_blank_source_wins(flag, env, expected):
@@ -39,10 +43,14 @@ def test_the_first_non_blank_source_wins(flag, env, expected):
 
 
 # Inside the name: str.strip() already trims whitespace-class controls
-# (\n, \x85,  ) from the ends, so only interior ones reach the check.
+# (\n, \x85, \u2028) from the ends, so only interior ones reach the check.
 @pytest.mark.parametrize(
     "bad",
-    ["alice\nsmith", "alice\tsmith", "alice\x1b[31m", "ali\x7fce", "ali\x85ce", "ali ce"],
+    ["alice\nsmith", "alice\tsmith", "alice\x1b[31m", "ali\x7fce", "ali\x85ce", "ali\u2028ce",
+        "alice\u00a0smith",  # no-break space, as pasted from a document
+        "ali\u200bce",  # zero-width space
+        "\u202ealice",  # right-to-left override
+    ],
 )
 @pytest.mark.parametrize("source", ["flag", "env"])
 def test_a_non_printable_name_is_refused_naming_its_source(bad, source):

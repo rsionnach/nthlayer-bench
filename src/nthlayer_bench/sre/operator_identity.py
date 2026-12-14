@@ -2,7 +2,9 @@
 
 The Bench records its operator in two places: the author of an operator
 note and the reviewer of a reject override. Both used the role label
-``DEFAULT_AUTHOR`` ("operator") until the operator could name themselves.
+``DEFAULT_OPERATOR`` ("operator") until the operator could name themselves;
+it is still the name when none is given (``reasoning_capture.DEFAULT_AUTHOR``
+is the same label, under the name the note code has always used).
 
 The name comes from, in order: the ``--operator`` flag, the
 ``NTHLAYER_OPERATOR`` environment variable, then the role label. A blank
@@ -16,17 +18,17 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
-from nthlayer_bench.sre.reasoning_capture import DEFAULT_AUTHOR
-
+DEFAULT_OPERATOR = "operator"
 OPERATOR_ENV = "NTHLAYER_OPERATOR"
 
 
 def resolve_operator(flag: str | None, environ: Mapping[str, str]) -> str:
     """The operator's name: ``flag``, else ``environ[OPERATOR_ENV]``, else
-    ``DEFAULT_AUTHOR``, each stripped of surrounding whitespace.
+    ``DEFAULT_OPERATOR``, each stripped of surrounding whitespace.
 
     Raises ``ValueError`` naming the source when the chosen name holds a
-    character that is not printable (a newline, a tab, an escape code):
+    character that is not printable (a newline, a tab, an escape code, or
+    a space other than the plain one, such as a no-break space):
     the name is stored in core verbatim and shown on one line in the note
     history, so it is refused rather than quietly rewritten.
     """
@@ -36,8 +38,9 @@ def resolve_operator(flag: str | None, environ: Mapping[str, str]) -> str:
             continue
         if not name.isprintable():
             raise ValueError(
-                f"{source} {raw!r} contains a non-printable character; "
+                f"{source} {raw!r} contains a non-printable character "
+                "(unusual spaces, such as a no-break space, count); "
                 "use a plain name, such as a username"
             )
         return name
-    return DEFAULT_AUTHOR
+    return DEFAULT_OPERATOR

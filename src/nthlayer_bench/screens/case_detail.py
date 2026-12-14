@@ -29,7 +29,7 @@ from nthlayer_common.api_client import CoreAPIClient
 
 from nthlayer_bench.screens.reject_proposal import RejectProposalScreen
 from nthlayer_bench.sre.brief import BriefError
-from nthlayer_bench.sre.reasoning_capture import DEFAULT_AUTHOR
+from nthlayer_bench.sre.operator_identity import DEFAULT_OPERATOR
 from nthlayer_bench.sre.remediation_reject import (
     INELIGIBLE_MESSAGES,
     RETRYABLE,
@@ -127,7 +127,7 @@ class CaseDetailScreen(Screen):
         """Who is operating (opensrm-4ohq): the app's operator, or the role
         label on an app that has none (tests mount screens on bare apps)."""
         operator = getattr(self.app, "operator", None)
-        return operator if isinstance(operator, str) and operator else DEFAULT_AUTHOR
+        return operator if isinstance(operator, str) and operator else DEFAULT_OPERATOR
 
     def action_reject_proposal(self) -> None:
         """Offer to reject respond's pending remediation proposal.

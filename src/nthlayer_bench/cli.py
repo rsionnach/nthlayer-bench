@@ -5,8 +5,11 @@ import os
 import sys
 
 from nthlayer_bench import __version__
-from nthlayer_bench.sre.operator_identity import OPERATOR_ENV, resolve_operator
-from nthlayer_bench.sre.reasoning_capture import DEFAULT_AUTHOR
+from nthlayer_bench.sre.operator_identity import (
+    DEFAULT_OPERATOR,
+    OPERATOR_ENV,
+    resolve_operator,
+)
 
 # Characters that change a URL's path/query/fragment if interpolated as
 # a path segment — reject at the CLI boundary so we don't reshape the
@@ -48,7 +51,7 @@ def main():
     parser.add_argument("--operator", default=None,
                         help=f"Your name, recorded as the author of your notes and the "
                              f"reviewer of your rejects (default: ${OPERATOR_ENV}, else "
-                             f"{DEFAULT_AUTHOR!r}). Core stores it as given.")
+                             f"{DEFAULT_OPERATOR!r}). Core stores it as given.")
 
     args = parser.parse_args()
 

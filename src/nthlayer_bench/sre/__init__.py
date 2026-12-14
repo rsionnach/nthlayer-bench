@@ -38,6 +38,11 @@ from nthlayer_bench.sre.case_bench import (
     fetch_case_bench,
     render_case_bench,
 )
+from nthlayer_bench.sre.operator_identity import (
+    DEFAULT_OPERATOR,
+    OPERATOR_ENV,
+    resolve_operator,
+)
 from nthlayer_bench.sre.reasoning_capture import (
     DEFAULT_AUTHOR,
     OperatorNote,
@@ -48,10 +53,6 @@ from nthlayer_bench.sre.reasoning_capture import (
     operator_note_from_verdict,
     submit_operator_note,
     submit_operator_note_verdict,
-)
-from nthlayer_bench.sre.operator_identity import (
-    OPERATOR_ENV,
-    resolve_operator,
 )
 from nthlayer_bench.sre.remediation_reject import (
     Ineligible,
@@ -129,6 +130,7 @@ __all__ = [
     "submit_operator_note",
     "submit_operator_note_verdict",
     # operator identity
+    "DEFAULT_OPERATOR",
     "OPERATOR_ENV",
     "resolve_operator",
     # remediation reject

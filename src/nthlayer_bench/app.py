@@ -22,7 +22,7 @@ from nthlayer_bench.sre.escalation import (
     EscalationMonitor,
     escalation_message,
 )
-from nthlayer_bench.sre.reasoning_capture import DEFAULT_AUTHOR
+from nthlayer_bench.sre.operator_identity import DEFAULT_OPERATOR
 from nthlayer_bench.sre.write_queue import WriteQueue
 
 # Notification poller cadence — the operator gets a toast within ~5s of
@@ -152,7 +152,7 @@ class BenchApp(App):
         core_url: str = "http://localhost:8000",
         *,
         initial_case_id: str | None = None,
-        operator: str = DEFAULT_AUTHOR,
+        operator: str = DEFAULT_OPERATOR,
     ) -> None:
         super().__init__()
         self.core_url = core_url
