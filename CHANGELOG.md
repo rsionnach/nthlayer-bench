@@ -6,6 +6,24 @@ across the ecosystem under the v1.5 epic plan; we did not reconstruct phase-by-p
 git history because that history did not exist as commits at the time the work
 was being done. This narrative is the honest substitute.
 
+## [1.11.0](https://github.com/rsionnach/nthlayer-bench/compare/v1.10.0...v1.11.0) (2026-12-14)
+
+
+### Features
+
+* show the operator's own notes by name (opensrm-ss3b) ([219076c](https://github.com/rsionnach/nthlayer-bench/commit/219076cf0f549e3ce0dbc82fced9dddc3f5f2a44))
+
+
+### Code Refactoring
+
+* never mark authorless notes as yours (opensrm-ss3b) ([3b1fc55](https://github.com/rsionnach/nthlayer-bench/commit/3b1fc557c89f1bd8b9fcd8875681b74e9ed73989))
+
+
+### Documentation
+
+* cite rulings by bead, not by name (opensrm-01sf) ([9e95426](https://github.com/rsionnach/nthlayer-bench/commit/9e9542608c5a9def509fb079604df004bd708eda))
+* one citation form for the 5rjv rulings (opensrm-01sf) ([2835689](https://github.com/rsionnach/nthlayer-bench/commit/283568972d9a98572e78b7a875c0d8d4512fd2fd))
+
 ## [1.10.0](https://github.com/rsionnach/nthlayer-bench/compare/v1.9.0...v1.10.0) (2026-12-14)
 
 
