@@ -1,9 +1,12 @@
 """Tests for ``nthlayer_bench.cli`` argument validation."""
 from __future__ import annotations
 
+import hashlib
+
 import pytest
 
 from nthlayer_bench.cli import _validate_case_id
+from nthlayer_bench.sre import OperatorIdentity
 
 
 class TestValidateCaseId:
@@ -67,21 +70,31 @@ class TestOperatorFlag:
 
     def test_flag_is_passed_to_the_app(self, monkeypatch):
         bench_app = self._main(monkeypatch, ["--operator", " alice "])
-        assert bench_app.call_args.kwargs["operator"] == "alice"
+        assert bench_app.call_args.kwargs["operator"].name == "alice"
         bench_app.return_value.run.assert_called_once_with()
 
     def test_env_var_is_used_without_the_flag(self, monkeypatch):
         bench_app = self._main(monkeypatch, [], env={"NTHLAYER_OPERATOR": "bob"})
-        assert bench_app.call_args.kwargs["operator"] == "bob"
+        assert bench_app.call_args.kwargs["operator"].name == "bob"
 
     def test_flag_beats_the_env_var(self, monkeypatch):
         bench_app = self._main(monkeypatch, ["--operator", "alice"],
                                env={"NTHLAYER_OPERATOR": "bob"})
-        assert bench_app.call_args.kwargs["operator"] == "alice"
+        assert bench_app.call_args.kwargs["operator"].name == "alice"
 
     def test_neither_gives_the_role_label(self, monkeypatch):
         bench_app = self._main(monkeypatch, [])
-        assert bench_app.call_args.kwargs["operator"] == "operator"
+        assert bench_app.call_args.kwargs["operator"] == OperatorIdentity("operator", "operator")
+
+    def test_a_name_is_recorded_hashed_by_default(self, monkeypatch):
+        """opensrm-mww9: override spec section 4 privacy default."""
+        bench_app = self._main(monkeypatch, ["--operator", "alice"])
+        assert bench_app.call_args.kwargs["operator"] == OperatorIdentity(
+            "alice", hashlib.sha256(b"alice").hexdigest())
+
+    def test_plaintext_operator_records_the_name(self, monkeypatch):
+        bench_app = self._main(monkeypatch, ["--operator", "alice", "--plaintext-operator"])
+        assert bench_app.call_args.kwargs["operator"] == OperatorIdentity("alice", "alice")
 
     @pytest.mark.parametrize(("argv", "env"), [
         (["--operator", "alice\nsmith"], {}),

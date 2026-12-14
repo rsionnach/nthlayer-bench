@@ -41,6 +41,8 @@ from nthlayer_bench.sre.case_bench import (
 from nthlayer_bench.sre.operator_identity import (
     DEFAULT_OPERATOR,
     OPERATOR_ENV,
+    OperatorIdentity,
+    operator_identity,
     resolve_operator,
 )
 from nthlayer_bench.sre.reasoning_capture import (
@@ -132,6 +134,8 @@ __all__ = [
     # operator identity
     "DEFAULT_OPERATOR",
     "OPERATOR_ENV",
+    "OperatorIdentity",
+    "operator_identity",
     "resolve_operator",
     # remediation reject
     "Ineligible",

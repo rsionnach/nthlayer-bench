@@ -10,13 +10,18 @@ The name comes from, in order: the ``--operator`` flag, the
 ``NTHLAYER_OPERATOR`` environment variable, then the role label. A blank
 source (unset, empty or whitespace) falls through to the next one.
 
-Core stores whatever the Bench sends, as is; it does not hash a name the
-Bench sends (the Bench's override wire is ``pre_redacted``). Hashing by
-default is opensrm-mww9, which ships together with this.
+Core stores whatever the Bench sends, as is (the Bench's override wire is
+``pre_redacted``), so the Bench applies the override spec's section 4
+privacy default itself [opensrm-mww9]: a real name is recorded as
+``hash_reviewer(name)`` unless the operator opts in to plain text. The
+role label is not a person and is recorded as is.
 """
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import dataclass
+
+from nthlayer_common.overrides import hash_reviewer
 
 DEFAULT_OPERATOR = "operator"
 OPERATOR_ENV = "NTHLAYER_OPERATOR"
@@ -44,3 +49,30 @@ def resolve_operator(flag: str | None, environ: Mapping[str, str]) -> str:
             )
         return name
     return DEFAULT_OPERATOR
+
+
+@dataclass(frozen=True)
+class OperatorIdentity:
+    """The operator as given (``name``, shown only on this machine) and as
+    recorded in core (``recorded``, the author of notes and the reviewer of
+    overrides)."""
+
+    name: str
+    recorded: str
+
+    @property
+    def hashed(self) -> bool:
+        return self.recorded != self.name
+
+
+def operator_identity(name: str, *, plaintext: bool = False) -> OperatorIdentity:
+    """``name`` as core will record it [opensrm-mww9].
+
+    Hashed with nthlayer-common's ``hash_reviewer`` (SHA-256 hex) unless
+    ``plaintext`` is set or ``name`` is the role label ``DEFAULT_OPERATOR``,
+    which names no one. Notes and overrides use the same value, so one
+    operator's notes and rejects still match each other.
+    """
+    if plaintext or name == DEFAULT_OPERATOR:
+        return OperatorIdentity(name=name, recorded=name)
+    return OperatorIdentity(name=name, recorded=hash_reviewer(name))
