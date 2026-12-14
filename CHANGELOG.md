@@ -6,6 +6,24 @@ across the ecosystem under the v1.5 epic plan; we did not reconstruct phase-by-p
 git history because that history did not exist as commits at the time the work
 was being done. This narrative is the honest substitute.
 
+## [1.9.0](https://github.com/rsionnach/nthlayer-bench/compare/v1.8.0...v1.9.0) (2026-12-14)
+
+
+### Features
+
+* reject a remediation proposal and close its case (opensrm-5rjv) ([b418620](https://github.com/rsionnach/nthlayer-bench/commit/b418620c95f6bbd8cfae34f18e2be44970b047ae))
+* show core's refusal reason, log rejects · opensrm-58bj ([10c7e63](https://github.com/rsionnach/nthlayer-bench/commit/10c7e633ae3f5873e92e38e113b99b74b6994997))
+
+
+### Bug Fixes
+
+* reject reads core's override_not_open code (opensrm-c5ik) ([b1e2c61](https://github.com/rsionnach/nthlayer-bench/commit/b1e2c618c4e8076c8b6700cc3e79704d919ac72e))
+
+
+### Documentation
+
+* advisory fold-ins for the not-open 422 (opensrm-c5ik) ([9286ee9](https://github.com/rsionnach/nthlayer-bench/commit/9286ee92387979be26863c3e087539cfbc3fbefd))
+
 ## [1.8.0](https://github.com/rsionnach/nthlayer-bench/compare/v1.7.20...v1.8.0) (2026-12-12)
 
 
