@@ -250,8 +250,8 @@ def build_reject_override(
 
     Build it once per reject and keep it for retries: core answers an
     identical replay (timestamp included) 200 and a different one 409.
-    ``reviewer`` is the operator's name (opensrm-4ohq), sent as is;
-    hashing it by default is opensrm-mww9.
+    ``reviewer`` is sent as is: it is the operator as core records them,
+    already hashed unless they opted in to plain text (opensrm-mww9).
     """
     if now.tzinfo is None:
         raise ValueError("now must be timezone-aware")

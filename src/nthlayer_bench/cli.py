@@ -8,6 +8,7 @@ from nthlayer_bench import __version__
 from nthlayer_bench.sre.operator_identity import (
     DEFAULT_OPERATOR,
     OPERATOR_ENV,
+    operator_identity,
     resolve_operator,
 )
 
@@ -51,20 +52,25 @@ def main():
     parser.add_argument("--operator", default=None,
                         help=f"Your name, recorded as the author of your notes and the "
                              f"reviewer of your rejects (default: ${OPERATOR_ENV}, else "
-                             f"{DEFAULT_OPERATOR!r}). Core stores it as given.")
+                             f"{DEFAULT_OPERATOR!r}). Core records a SHA-256 hash of your "
+                             f"name, not the name (the role label is not hashed).")
+    parser.add_argument("--plaintext-operator", action="store_true",
+                        help="Record your name (from --operator or $NTHLAYER_OPERATOR) "
+                             "in core as plain text instead of a hash.")
 
     args = parser.parse_args()
 
     initial_case_id = _validate_case_id(args.case_id)
     try:
-        operator = resolve_operator(args.operator, os.environ)
+        operator = operator_identity(resolve_operator(args.operator, os.environ),
+                                     plaintext=args.plaintext_operator)
     except ValueError as exc:
         sys.exit(str(exc))
 
     from nthlayer_bench.app import BenchApp
 
     app = BenchApp(core_url=args.core_url, initial_case_id=initial_case_id,
-                   operator=operator)
+                   identity=operator)
     app.run()
 
 

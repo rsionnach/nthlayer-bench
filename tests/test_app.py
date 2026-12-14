@@ -1,6 +1,7 @@
 """Tests for the Bench Textual application."""
 
 import contextlib
+import hashlib
 
 import pytest
 from unittest.mock import AsyncMock, patch
@@ -12,6 +13,7 @@ from nthlayer_bench.app import (
     RECONNECT_MAX_INTERVAL,
     _compute_next_interval,
 )
+from nthlayer_bench.sre import OperatorIdentity
 from nthlayer_bench.sre.case_bench import CaseBenchView
 
 
@@ -223,8 +225,16 @@ class TestBenchApp:
         app = BenchApp(core_url="http://test:8000")
         assert (app.operator, app.sub_title) == ("operator", "operator: operator")
 
-    def test_operator_is_held_and_shown_in_the_subtitle(self):
-        app = BenchApp(core_url="http://test:8000", operator="alice")
+    def test_a_hashed_operator_is_recorded_as_the_hash_and_shown_by_name(self):
+        """opensrm-mww9: core gets the hash; the header, local only, shows
+        the name and says it is hashed."""
+        identity = OperatorIdentity("alice", hashlib.sha256(b"alice").hexdigest())
+        app = BenchApp(core_url="http://test:8000", identity=identity)
+        assert (app.operator, app.identity, app.sub_title) == (
+            identity.recorded, identity, "operator: alice (hashed)")
+
+    def test_a_plaintext_operator_is_recorded_and_shown_as_given(self):
+        app = BenchApp(core_url="http://test:8000", identity=OperatorIdentity("alice", "alice"))
         assert (app.operator, app.sub_title) == ("alice", "operator: alice")
 
     def test_app_stores_initial_case_id(self):

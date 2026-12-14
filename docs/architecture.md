@@ -12,11 +12,13 @@ src/nthlayer_bench/
   __init__.py
   cli.py        # Entry point: nthlayer-bench [-V/--version]
                 #              [--core-url URL] [--case-id ID]
-                #              [--operator NAME]
+                #              [--operator NAME] [--plaintext-operator]
                 # _validate_case_id() rejects path-altering chars
                 #   (/, ?, #) and leading ..; deferred import of BenchApp.
                 # --operator, else $NTHLAYER_OPERATOR, else "operator"
                 #   (resolve_operator); a non-printable name exits.
+                #   Recorded hashed unless --plaintext-operator
+                #   (operator_identity, opensrm-mww9).
   app.py        # BenchApp (Textual App):
                 # - ConnectionStatus widget polls core /health with
                 #   exponential backoff (base=5s, doubles per failure,
@@ -29,8 +31,10 @@ src/nthlayer_bench/
                 #   write-queue drainer (WRITE_QUEUE_DRAIN_SECONDS=5.0),
                 #   then pushes CaseDetailScreen on top if
                 #   initial_case_id set (deferred imports).
-                # - operator (opensrm-4ohq): author of notes, reviewer of
-                #   rejects; shown as the header subtitle on every screen.
+                # - operator (opensrm-4ohq): what core records as author of
+                #   notes and reviewer of rejects (the hash unless plain
+                #   text, opensrm-mww9); identity holds the name.
+                #   Header subtitle: the name, "(hashed)" when hashed.
                 # - Lazy CoreAPIClient property (shared pool, single
                 #   instance per app run).
                 # - _on_exit_app closes client in try/finally so Textual
@@ -105,7 +109,10 @@ src/nthlayer_bench/
   `reasoning_capture.DEFAULT_AUTHOR` aliases); blank sources fall
   through; a non-printable name (unusual spaces included) raises
   ValueError naming its source.
-  Not hashed here (opensrm-mww9).
+  `operator_identity(name, *, plaintext=False) -> OperatorIdentity(name,
+  recorded)` (opensrm-mww9): `recorded` is nthlayer-common's
+  `hash_reviewer(name)` (SHA-256 hex, override spec section 4 default)
+  unless `plaintext` or `name` is the role label; `hashed` property.
 - `post_incident.py` — `build_post_incident_review(client, case_id) ->
   PostIncidentReview`; `render_post_incident_review(review) -> str`.
   Chronological timeline (asc by `created_at`, ties by `verdict_id`).
@@ -305,11 +312,12 @@ src/nthlayer_bench/
   exit, chains super on close error, exit without client, pushes
   CaseBenchScreen when no initial_case_id, pushes CaseDetailScreen on
   mount when initial_case_id set, deep-link pop returns to case bench,
-  write queue + escalation integration, operator and its subtitle).
+  write queue + escalation integration, recorded operator and its
+  subtitle).
 - `test_cli.py` — `_validate_case_id`: unset/empty/whitespace → None,
   strips whitespace, passes normal IDs, rejects /, ?, #, leading `..`;
-  `--operator` / `NTHLAYER_OPERATOR` reach BenchApp, a non-printable
-  name exits.
+  `--operator` / `NTHLAYER_OPERATOR` reach BenchApp hashed unless
+  `--plaintext-operator`, a non-printable name exits.
 - `test_screens_*.py` — one file per screen (`test_screens_reject_proposal.py`
   drives the reject flow through CaseDetailScreen).
 - `core_read.py`, `threshold_fixtures.py`, `remediation_fixtures.py` —
@@ -578,9 +586,14 @@ not approve. Rulings: Rob, 2026-12-12, on opensrm-5rjv.
   reopened case is a new screen while the first reject may still be
   writing. It is released when the read ends without handing off, when
   the write ends, or on unmount if the read never started.
-- Reviewer is the app's operator (opensrm-4ohq: `--operator`, else
-  `NTHLAYER_OPERATOR`, else the role label `operator`), sent plain;
-  hashing it by default is opensrm-mww9.
+- Reviewer is the app's operator as core records it (opensrm-4ohq:
+  `--operator`, else `NTHLAYER_OPERATOR`, else the role label
+  `operator`): a SHA-256 hex of the name unless `--plaintext-operator`
+  (opensrm-mww9; the role label is never hashed). Note authors use the
+  same value. Core trusts this wire (`pre_redacted`), so the Bench is
+  where the privacy default is applied. The hash is a pseudonym, not
+  anonymity (unsalted: a guessed name can be hashed and matched), and the
+  name is hashed exactly as given, as the override-adapter does.
 - A reject that failed after its override landed (the screen holding the
   retry gone, or Bench restarted) is finished: when the remediation's
   outcome in effect is the Bench's own `override-<id>` (action `reject`,

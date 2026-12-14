@@ -5,9 +5,18 @@ then the role label.
 """
 from __future__ import annotations
 
+import hashlib
+
 import pytest
 
-from nthlayer_bench.sre import DEFAULT_AUTHOR, DEFAULT_OPERATOR, OPERATOR_ENV, resolve_operator
+from nthlayer_bench.sre import (
+    DEFAULT_AUTHOR,
+    DEFAULT_OPERATOR,
+    OPERATOR_ENV,
+    OperatorIdentity,
+    operator_identity,
+    resolve_operator,
+)
 
 
 def test_the_env_var_is_named_for_the_ecosystem():
@@ -72,3 +81,57 @@ def test_a_flag_shadows_a_bad_env_var():
 def test_a_blank_flag_falls_through_to_a_bad_env_var():
     with pytest.raises(ValueError):
         resolve_operator("  ", {OPERATOR_ENV: "bad\nname"})
+
+
+# --- recorded identity (opensrm-mww9) ------------------------------------
+# The expected digests are computed here with hashlib, not with common's
+# hash_reviewer. SHA-256 is the override spec's section 4 default
+# (nthlayer/docs/roadmap/NTHLAYER_MISSING_CAPABILITIES_SPEC.md, "hashed by
+# default (SHA-256)"); the hex digest of the UTF-8 bytes is nthlayer-common's
+# hash_reviewer, the wire contract the override-adapter shares. Asserting
+# against an independent computation catches the Bench calling the wrong
+# thing.
+
+
+def _sha256(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+@pytest.mark.parametrize("name", ["alice", "Alice Smith", "alice@example.com", "Zo\u00eb"])
+def test_a_name_is_recorded_as_its_sha256_hex(name):
+    identity = operator_identity(name)
+    assert identity == OperatorIdentity(name=name, recorded=_sha256(name))
+    assert identity.hashed is True
+
+
+def test_the_role_label_is_recorded_as_is():
+    """The role label names no one; hashing it would hide nothing. A
+    deliberate exception, set by opensrm-mww9, to the spec's scenario that
+    a reviewer is hashed with no configuration: that scenario is about
+    people."""
+    identity = operator_identity(DEFAULT_OPERATOR)
+    assert identity == OperatorIdentity(DEFAULT_OPERATOR, DEFAULT_OPERATOR)
+    assert identity.hashed is False
+
+
+@pytest.mark.parametrize(("given", "recorded"), [
+    (" operator ", DEFAULT_OPERATOR),        # stripped to the label itself
+    ("Operator", _sha256("Operator")),       # not the label: a name, hashed
+    ("OPERATOR", _sha256("OPERATOR")),
+    ("operators", _sha256("operators")),
+])
+def test_only_the_exact_role_label_is_exempt(given, recorded):
+    assert operator_identity(resolve_operator(given, {})).recorded == recorded
+
+
+@pytest.mark.parametrize("name", ["alice", DEFAULT_OPERATOR])
+def test_plaintext_records_the_name_as_given(name):
+    identity = operator_identity(name, plaintext=True)
+    assert identity == OperatorIdentity(name, name)
+    assert identity.hashed is False
+
+
+def test_the_same_name_always_records_the_same_value():
+    """Notes and overrides from one operator must still match each other."""
+    assert operator_identity("alice").recorded == operator_identity("alice").recorded
+    assert operator_identity("alice").recorded != operator_identity("bob").recorded
