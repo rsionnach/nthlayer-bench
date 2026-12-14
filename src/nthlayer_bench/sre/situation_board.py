@@ -23,9 +23,8 @@ rendering. Spec: opensrm-81rn.2 (Phase 4 — situation board).
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import datetime, timezone
 
 from nthlayer_common.api_client import CoreAPIClient
 
@@ -105,15 +104,11 @@ class SituationBoardError(BriefError):
 # Public API                                                           #
 # ------------------------------------------------------------------ #
 
-def _utc_now() -> datetime:
-    return datetime.now(UTC)
-
-
 async def fetch_situation_board(
     client: CoreAPIClient,
     *,
     breach_limit: int = 10,
-    clock: Callable[[], datetime] = _utc_now,
+    now: datetime | None = None,
     stale_after: float = STALE_AFTER_SECONDS,
 ) -> SituationBoardView:
     """Compose the situation-board view from four live core reads.
@@ -131,16 +126,19 @@ async def fetch_situation_board(
     Sibling tasks continue to completion and their results are
     discarded, which is fine at v1.5 demo scale.
 
-    ``clock`` gives the time threshold evaluations are aged against (a
-    timezone-aware datetime; tests pass a frozen one), and ``stale_after``
-    the age past which one is marked stale (opensrm-gu9p).
+    ``now`` (timezone-aware; default the current UTC time) is the one
+    time the refresh reads: queue ages and threshold staleness are both
+    taken against it, so tests can pin it, as ``fetch_case_bench``
+    does. ``stale_after`` is the age past which a threshold evaluation
+    is marked stale (opensrm-gu9p).
     """
+    reference = now or datetime.now(timezone.utc)
     portfolio, breaches, queue, (thresholds, truncated) = await asyncio.gather(
         _fetch_portfolio(client),
         _fetch_recent_breaches(client, limit=breach_limit),
-        fetch_case_bench(client),
+        fetch_case_bench(client, now=reference),
         _fetch_threshold_evaluations(
-            client, limit=THRESHOLD_SCAN_LIMIT, now=clock(), stale_after=stale_after),
+            client, limit=THRESHOLD_SCAN_LIMIT, now=reference, stale_after=stale_after),
     )
     return SituationBoardView(
         portfolio=portfolio,

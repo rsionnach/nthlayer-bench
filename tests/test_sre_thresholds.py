@@ -297,8 +297,9 @@ def test_the_cutoff_is_twice_the_workers_default_heartbeat():
     (0, False),
     (STALE_AFTER_SECONDS, False),       # at the cutoff: still current
     (STALE_AFTER_SECONDS + 1, True),
-    (-60, False),                       # stamped in the future: not stale
-    (-(STALE_AFTER_SECONDS + 1), False),  # however far ahead
+    (-60, False),                       # small clock skew: still current
+    (-STALE_AFTER_SECONDS, False),      # skew up to the cutoff: current
+    (-(STALE_AFTER_SECONDS + 1), True),  # further ahead: stale [opensrm-gvtr]
 ])
 def test_stale_past_the_cutoff(age, stale):
     stamp = (NOW - timedelta(seconds=age)).isoformat()
@@ -369,3 +370,11 @@ def test_a_stale_row_ranks_with_not_evaluable_and_keeps_its_status():
         ("d-stale", "within", True),
         ("e-fresh", "within", False),
     ]
+
+
+def test_staleness_names_are_exported():
+    import nthlayer_bench.sre.thresholds as thresholds
+
+    assert {"STALE_AFTER_SECONDS", "WORKERS_DEFAULT_HEARTBEAT_SECONDS", "is_stale"} <= set(
+        thresholds.__all__
+    )
