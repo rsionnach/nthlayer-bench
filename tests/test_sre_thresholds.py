@@ -5,6 +5,7 @@ statuses and reasons they carry are those of OPENSRM-CORE-v2 §5.5.6.
 """
 from __future__ import annotations
 
+import time
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -297,11 +298,32 @@ def test_the_cutoff_is_twice_the_workers_default_heartbeat():
     (STALE_AFTER_SECONDS, False),       # at the cutoff: still current
     (STALE_AFTER_SECONDS + 1, True),
     (-60, False),                       # stamped in the future: not stale
+    (-(STALE_AFTER_SECONDS + 1), False),  # however far ahead
 ])
 def test_stale_past_the_cutoff(age, stale):
     stamp = (NOW - timedelta(seconds=age)).isoformat()
     evaluation = _aged("stability_within", stamp)
     assert (evaluation.stale, evaluation.status) == (stale, "within")
+
+
+@pytest.fixture
+def non_utc_local_zone(monkeypatch):
+    """Runs a test with the host's local zone set away from UTC, so reading
+    a naive stamp as local time instead of UTC would show."""
+    monkeypatch.setenv("TZ", "America/New_York")
+    time.tzset()
+    yield
+    monkeypatch.undo()
+    time.tzset()
+
+
+@pytest.mark.parametrize(("age", "stale"), [
+    (STALE_AFTER_SECONDS, False),
+    (STALE_AFTER_SECONDS + 1, True),
+])
+def test_a_naive_stamp_is_read_as_utc(non_utc_local_zone, age, stale):
+    naive = (NOW - timedelta(seconds=age)).replace(tzinfo=None).isoformat()
+    assert _aged("stability_within", naive).stale is stale
 
 
 def test_stale_after_overrides_the_cutoff():
