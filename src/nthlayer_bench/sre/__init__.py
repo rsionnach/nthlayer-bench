@@ -49,6 +49,10 @@ from nthlayer_bench.sre.reasoning_capture import (
     submit_operator_note,
     submit_operator_note_verdict,
 )
+from nthlayer_bench.sre.operator_identity import (
+    OPERATOR_ENV,
+    resolve_operator,
+)
 from nthlayer_bench.sre.remediation_reject import (
     Ineligible,
     RejectOutcome,
@@ -124,6 +128,9 @@ __all__ = [
     "operator_note_from_verdict",
     "submit_operator_note",
     "submit_operator_note_verdict",
+    # operator identity
+    "OPERATOR_ENV",
+    "resolve_operator",
     # remediation reject
     "Ineligible",
     "RejectOutcome",

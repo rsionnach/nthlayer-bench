@@ -63,9 +63,11 @@ def _proposal_rows() -> list[dict]:
     return chain(produced("triage", 1), produced("remediation_proposed", 2))
 
 
-async def _run(client, steps):
+async def _run(client, steps, *, operator: str | None = None):
     screen = CaseDetailScreen(client, CASE_ID)
     app = _Harness(screen)
+    if operator is not None:
+        app.operator = operator  # as BenchApp holds it (opensrm-4ohq)
     with patch("nthlayer_bench.widgets.case_brief.build_paging_brief",
                new=AsyncMock(return_value=_brief())):
         async with app.run_test() as pilot:
@@ -408,3 +410,22 @@ async def test_screen_gone_before_the_read_starts_frees_the_case():
         assert isinstance(app.screen, RejectProposalScreen)
 
     await _run(client, steps)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("operator", "reviewer"), [
+    (None, "operator"),   # an app with no operator: the role label
+    ("alice", "alice"),
+    ("", "operator"),
+])
+async def test_the_override_names_the_operator_as_reviewer(operator, reviewer):
+    """opensrm-4ohq: the reject override's reviewer is the app's operator."""
+    client = _client(_proposal_rows())
+
+    async def steps(app, screen, pilot):
+        await _confirm(pilot, "no")
+
+    screen = await _run(client, steps, operator=operator)
+    assert screen.last_reject_outcome is RejectOutcome.CLOSED
+    (_, body), _ = client.apply_override.await_args
+    assert body["reviewer"] == reviewer

@@ -218,6 +218,15 @@ class TestBenchApp:
         app = BenchApp(core_url="http://test:8000")
         assert app._initial_case_id is None
 
+    def test_operator_defaults_to_the_role_label(self):
+        """opensrm-4ohq: with no --operator the app records the role label."""
+        app = BenchApp(core_url="http://test:8000")
+        assert (app.operator, app.sub_title) == ("operator", "operator: operator")
+
+    def test_operator_is_held_and_shown_in_the_subtitle(self):
+        app = BenchApp(core_url="http://test:8000", operator="alice")
+        assert (app.operator, app.sub_title) == ("alice", "operator: alice")
+
     def test_app_stores_initial_case_id(self):
         """--case-id passes through to the app constructor and is held
         for on_mount to push the case-detail screen."""

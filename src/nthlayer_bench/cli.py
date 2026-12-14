@@ -1,9 +1,12 @@
 """NthLayer Bench CLI — start the operator TUI."""
 
 import argparse
+import os
 import sys
 
 from nthlayer_bench import __version__
+from nthlayer_bench.sre.operator_identity import OPERATOR_ENV, resolve_operator
+from nthlayer_bench.sre.reasoning_capture import DEFAULT_AUTHOR
 
 # Characters that change a URL's path/query/fragment if interpolated as
 # a path segment — reject at the CLI boundary so we don't reshape the
@@ -42,14 +45,23 @@ def main():
                         help="Core API URL (default: http://localhost:8000)")
     parser.add_argument("--case-id", default=None,
                         help="Open the case-detail screen for this case on launch.")
+    parser.add_argument("--operator", default=None,
+                        help=f"Your name, recorded as the author of your notes and the "
+                             f"reviewer of your rejects (default: ${OPERATOR_ENV}, else "
+                             f"{DEFAULT_AUTHOR!r}). Core stores it as given.")
 
     args = parser.parse_args()
 
     initial_case_id = _validate_case_id(args.case_id)
+    try:
+        operator = resolve_operator(args.operator, os.environ)
+    except ValueError as exc:
+        sys.exit(str(exc))
 
     from nthlayer_bench.app import BenchApp
 
-    app = BenchApp(core_url=args.core_url, initial_case_id=initial_case_id)
+    app = BenchApp(core_url=args.core_url, initial_case_id=initial_case_id,
+                   operator=operator)
     app.run()
 
 

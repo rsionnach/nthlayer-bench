@@ -12,8 +12,11 @@ src/nthlayer_bench/
   __init__.py
   cli.py        # Entry point: nthlayer-bench [-V/--version]
                 #              [--core-url URL] [--case-id ID]
+                #              [--operator NAME]
                 # _validate_case_id() rejects path-altering chars
                 #   (/, ?, #) and leading ..; deferred import of BenchApp.
+                # --operator, else $NTHLAYER_OPERATOR, else "operator"
+                #   (resolve_operator); a non-printable name exits.
   app.py        # BenchApp (Textual App):
                 # - ConnectionStatus widget polls core /health with
                 #   exponential backoff (base=5s, doubles per failure,
@@ -26,6 +29,8 @@ src/nthlayer_bench/
                 #   write-queue drainer (WRITE_QUEUE_DRAIN_SECONDS=5.0),
                 #   then pushes CaseDetailScreen on top if
                 #   initial_case_id set (deferred imports).
+                # - operator (opensrm-4ohq): author of notes, reviewer of
+                #   rejects; shown as the header subtitle on every screen.
                 # - Lazy CoreAPIClient property (shared pool, single
                 #   instance per app run).
                 # - _on_exit_app closes client in try/finally so Textual
@@ -94,6 +99,11 @@ src/nthlayer_bench/
   None on malformed ISO/mixed tz. `_group_and_sort`: known priorities in
   canonical order then extras alphabetically. `render_case_bench(view)
   -> str`. CaseBenchError(BriefError).
+- `operator_identity.py` — `resolve_operator(flag, environ) -> str`
+  (opensrm-4ohq): the `--operator` flag, else `OPERATOR_ENV`
+  (`NTHLAYER_OPERATOR`), else `DEFAULT_AUTHOR`; blank sources fall
+  through; a non-printable name raises ValueError naming its source.
+  Not hashed here (opensrm-mww9).
 - `post_incident.py` — `build_post_incident_review(client, case_id) ->
   PostIncidentReview`; `render_post_incident_review(review) -> str`.
   Chronological timeline (asc by `created_at`, ties by `verdict_id`).
@@ -293,9 +303,11 @@ src/nthlayer_bench/
   exit, chains super on close error, exit without client, pushes
   CaseBenchScreen when no initial_case_id, pushes CaseDetailScreen on
   mount when initial_case_id set, deep-link pop returns to case bench,
-  write queue + escalation integration).
+  write queue + escalation integration, operator and its subtitle).
 - `test_cli.py` — `_validate_case_id`: unset/empty/whitespace → None,
-  strips whitespace, passes normal IDs, rejects /, ?, #, leading `..`.
+  strips whitespace, passes normal IDs, rejects /, ?, #, leading `..`;
+  `--operator` / `NTHLAYER_OPERATOR` reach BenchApp, a non-printable
+  name exits.
 - `test_screens_*.py` — one file per screen (`test_screens_reject_proposal.py`
   drives the reject flow through CaseDetailScreen).
 - `core_read.py`, `threshold_fixtures.py`, `remediation_fixtures.py` —
@@ -564,8 +576,9 @@ not approve. Rulings: Rob, 2026-12-12, on opensrm-5rjv.
   reopened case is a new screen while the first reject may still be
   writing. It is released when the read ends without handing off, when
   the write ends, or on unmount if the read never started.
-- Reviewer is sent plain: the Bench's identity is the role label
-  `operator`. Hashing once a real identity exists is opensrm-mww9.
+- Reviewer is the app's operator (opensrm-4ohq: `--operator`, else
+  `NTHLAYER_OPERATOR`, else the role label `operator`), sent plain;
+  hashing it by default is opensrm-mww9.
 - A reject that failed after its override landed (the screen holding the
   retry gone, or Bench restarted) is finished: when the remediation's
   outcome in effect is the Bench's own `override-<id>` (action `reject`,

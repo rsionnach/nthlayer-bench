@@ -22,6 +22,7 @@ from nthlayer_bench.sre.escalation import (
     EscalationMonitor,
     escalation_message,
 )
+from nthlayer_bench.sre.reasoning_capture import DEFAULT_AUTHOR
 from nthlayer_bench.sre.write_queue import WriteQueue
 
 # Notification poller cadence — the operator gets a toast within ~5s of
@@ -151,10 +152,17 @@ class BenchApp(App):
         core_url: str = "http://localhost:8000",
         *,
         initial_case_id: str | None = None,
+        operator: str = DEFAULT_AUTHOR,
     ) -> None:
         super().__init__()
         self.core_url = core_url
         self._initial_case_id = initial_case_id
+        # Who is operating: the author of their notes and the reviewer of
+        # their rejects (opensrm-4ohq). Shown in every screen's header, so
+        # the operator sees what will be recorded; Textual renders the
+        # subtitle as plain text, never markup.
+        self.operator = operator
+        self.sub_title = f"operator: {operator}"
         # CoreAPIClient is async-managed; instantiated lazily so screens
         # share a single client instance per app run.
         self._client: CoreAPIClient | None = None
