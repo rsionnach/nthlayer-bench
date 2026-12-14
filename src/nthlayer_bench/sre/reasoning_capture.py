@@ -47,7 +47,7 @@ from nthlayer_bench.sre.brief import (
     CaseNotFoundError,
     CoreUnreachableError,
 )
-from nthlayer_bench.sre.operator_identity import DEFAULT_OPERATOR
+from nthlayer_bench.sre.operator_identity import DEFAULT_OPERATOR, UNKNOWN_AUTHOR
 
 
 @dataclass
@@ -139,7 +139,7 @@ def _to_operator_note(verdict: dict, case_id: str) -> OperatorNote:
     return OperatorNote(
         verdict_id=verdict.get("id", ""),
         case_id=case_id,
-        author=author if isinstance(author, str) and author else "unknown",
+        author=author if isinstance(author, str) and author else UNKNOWN_AUTHOR,
         text=judgment.get("reasoning", ""),
         created_at=verdict.get("created_at", ""),
     )

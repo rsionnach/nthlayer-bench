@@ -18,6 +18,7 @@ from textual.widgets import Input, Label, Static
 
 from nthlayer_common.api_client import CoreAPIClient
 
+from nthlayer_bench.sre.operator_identity import OperatorIdentity, note_author_label
 from nthlayer_bench.sre.reasoning_capture import (
     AnchorVerdictMissingError,
     CaseNotFoundError,
@@ -67,6 +68,7 @@ class ReasoningCapturePanel(Vertical):
         case_id: str,
         *,
         author: str = DEFAULT_AUTHOR,
+        own: OperatorIdentity | None = None,
         refresh_seconds: float = REFRESH_SECONDS,
         write_queue: WriteQueue | None = None,
     ) -> None:
@@ -74,6 +76,11 @@ class ReasoningCapturePanel(Vertical):
         self._client = client
         self._case_id = case_id
         self._author = author
+        # Whose notes read as "<name> (you)" in the feed (opensrm-ss3b);
+        # display only, ``author`` is what is sent. When both are given,
+        # ``author`` is ``own.recorded``: the screen passes the app's
+        # recorded operator and its identity.
+        self._own = own
         self._refresh_seconds = refresh_seconds
         self._timer: Timer | None = None
         self._refresh_lock = asyncio.Lock()
@@ -152,7 +159,7 @@ class ReasoningCapturePanel(Vertical):
             return
         for note in notes:
             await notes_list.mount(
-                Label(_format_note_line(note), classes="note-line", markup=False)
+                Label(_format_note_line(note, self._own), classes="note-line", markup=False)
             )
 
     def _render_error(self, message: str) -> None:
@@ -288,5 +295,5 @@ class ReasoningCapturePanel(Vertical):
             status.update(f"Pending submission{plural}: {pending}")
 
 
-def _format_note_line(note: OperatorNote) -> str:
-    return f"[{note.created_at}] {note.author}: {note.text}"
+def _format_note_line(note: OperatorNote, own: OperatorIdentity | None = None) -> str:
+    return f"[{note.created_at}] {note_author_label(note.author, own)}: {note.text}"

@@ -479,3 +479,26 @@ async def test_widget_unmount_stops_refresh_timer():
             await panel.remove()
             await pilot.pause()
             assert panel._timer is None
+
+
+@pytest.mark.asyncio
+async def test_widget_names_notes_through_the_operator_identity():
+    """opensrm-ss3b: every rendered note's author goes through
+    note_author_label with the panel's own identity."""
+    from unittest.mock import MagicMock
+
+    from nthlayer_bench.sre.operator_identity import OperatorIdentity, note_author_label
+
+    own = OperatorIdentity("alice", "a" * 64)
+    panel = ReasoningCapturePanel(AsyncMock(), "case-123", author="a" * 64, own=own)
+    app = _Harness(panel)
+    notes = [_note("vrd-1", author="a" * 64), _note("vrd-2", author="bob")]
+    spy = MagicMock(side_effect=note_author_label)
+    with patch(
+        "nthlayer_bench.widgets.reasoning_capture.fetch_operator_notes",
+        new=AsyncMock(return_value=notes),
+    ), patch("nthlayer_bench.widgets.reasoning_capture.note_author_label", new=spy):
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            await pilot.pause()
+    assert [c.args for c in spy.call_args_list][:2] == [("a" * 64, own), ("bob", own)]

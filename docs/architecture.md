@@ -69,9 +69,11 @@ src/nthlayer_bench/
 - `case_detail.py` — CaseDetailScreen: two-pane layout (36-col context
   pane + CaseBriefPanel right pane). Left pane: Static "Case Context",
   Static `case_id`, live `ReasoningCapturePanel(client, case_id,
-  write_queue=app.write_queue)`. Passes `write_queue` via
+  author=app.operator, own=app.identity, write_queue=app.write_queue)`.
+  Passes `write_queue` via
   `getattr(self.app, "write_queue", None)` — falls back to None for
-  legacy inline-error behaviour if app doesn't expose one. escape/q →
+  legacy inline-error behaviour if app doesn't expose one. `own` is
+  None unless the app holds an OperatorIdentity (opensrm-ss3b). escape/q →
   `pop_screen`; r → push CaseReviewScreen (deferred import); x →
   `action_reject_proposal` (see `remediation_reject` below). `case_id`
   property used by double-push guard. Never constructs its own
@@ -113,6 +115,11 @@ src/nthlayer_bench/
   recorded)` (opensrm-mww9): `recorded` is nthlayer-common's
   `hash_reviewer(name)` (SHA-256 hex, override spec section 4 default)
   unless `plaintext` or `name` is the role label; `hashed` property.
+  `note_author_label(author, own) -> str` (opensrm-ss3b): a note whose
+  author is `own.recorded` reads `"<own.name> (you)"`, display only;
+  every other author, the role label, `UNKNOWN_AUTHOR` (a note with no
+  author) and a missing identity show as stored (the label is shared by
+  every unnamed operator).
 - `post_incident.py` — `build_post_incident_review(client, case_id) ->
   PostIncidentReview`; `render_post_incident_review(review) -> str`.
   Chronological timeline (asc by `created_at`, ties by `verdict_id`).
@@ -268,7 +275,9 @@ src/nthlayer_bench/
   stops timer.
 - `reasoning_capture.py` — ReasoningCapturePanel (Vertical): mounts in
   case-detail left context pane; REFRESH_SECONDS=5.0; params: client,
-  case_id, author, refresh_seconds, write_queue (WriteQueue|None).
+  case_id, author, own (OperatorIdentity|None: names the operator's
+  own notes via `note_author_label`, opensrm-ss3b), refresh_seconds,
+  write_queue (WriteQueue|None).
   compose: Static #notes-title, VerticalScroll #notes-list, Input
   #note-input, Static #status, Static #error. `call_later(_refresh)`
   on mount for immediate first render; each refresh calls
@@ -488,6 +497,11 @@ persisted to core as `operator_note` verdicts.
 - `build_operator_note_verdict()` pure factory: called once at
   submit-time or at enqueue-time, never at drain-time — stable ID is
   the contract that makes 409-idempotent replay correct.
+- The operator's own notes read `<name> (you)` (opensrm-ss3b): since
+  opensrm-mww9 core stores a hash as their author, which the operator
+  could not recognise. Matched on the recorded value, so notes written
+  under another identity (an earlier plain-text name, say) show as
+  stored.
 
 ### `escalation` — P4 toast notifications (opensrm-81rn.5)
 
