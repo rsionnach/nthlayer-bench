@@ -47,3 +47,9 @@ def test_unreadable_stamps_are_none(raw):
 def test_undated_sorts_before_every_real_stamp():
     assert UNDATED.tzinfo is timezone.utc
     assert UNDATED < parse_stamp("0001-01-01T00:00:01+00:00")
+
+
+def test_stamps_names_are_exported():
+    import nthlayer_bench.sre.stamps as stamps
+
+    assert {"UNDATED", "parse_stamp"} <= set(stamps.__all__)

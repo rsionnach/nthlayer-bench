@@ -480,6 +480,16 @@ def test_an_old_stale_row_is_not_stamped_ahead():
     assert (evaluation.stale, evaluation.stamped_ahead) == (True, False)
 
 
+def test_an_old_row_beats_a_skewed_one():
+    # The tiers test skew, not age: a row far in the past still beats one
+    # stamped too far ahead, and shows stale as old [opensrm-1cg0].
+    old = _row(_ahead(-3 * STALE_AFTER_SECONDS), "jte-z-old")
+    skewed = _row("2099-01-01T00:00:00+00:00", "jte-a-skewed")
+    for rows in ([old, skewed], [skewed, old]):
+        evaluation = _newest(rows)
+        assert (evaluation.assessment_id, evaluation.stale_reason) == ("jte-z-old", STALE_OLD)
+
+
 def test_an_unreadable_stamp_does_not_hide_a_readable_one():
     old = _row(_ahead(-(STALE_AFTER_SECONDS + 1)), "jte-old")
     for unreadable in ("not a date", "", None, 1765535400):
