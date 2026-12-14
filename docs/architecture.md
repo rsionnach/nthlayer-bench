@@ -179,7 +179,10 @@ src/nthlayer_bench/
   modules above (opensrm-56ks). `latest_evaluations(rows, *, now,
   stale_after=STALE_AFTER_SECONDS)`: newest
   `judgment_threshold_evaluation` per (service, data.threshold_key) by
-  `(created_at, id)`, outcome parsed with nthlayer-common's
+  parsed `created_at` instant, then `id` (offsets compare as times, not
+  text); a stamp more than the cutoff ahead of now wins only when no
+  believable one exists, and an unreadable stamp only when neither does,
+  so neither hides a fresh row [opensrm-69zv]. Outcome parsed with nthlayer-common's
   `ThresholdOutcome.from_dict` (never re-implemented); an unparseable
   newest outcome is shown as `unreadable`, not replaced by an older row.
   Display order breach > not_evaluable/unreadable/stale > within (CORE
@@ -193,7 +196,9 @@ src/nthlayer_bench/
   most about 4,620s old at the defaults. Bench cannot see a deployment's
   `MEASURE_THRESHOLD_HEARTBEAT`; a longer one needs a matching
   `stale_after`. A stale row keeps its status, ranks with not_evaluable,
-  and the board shows it as `[stale, last <status>]`, never dropped.
+  and the board shows it as `[stale, last <status>]`, or `[stale, stamped
+  ahead of now, <status>]` when `stamped_ahead` (skew, not age); never
+  dropped.
   `parse_breaching_bounds(custom)` reads a threshold
   breach verdict's `metadata.custom.breaching_bounds` (rows `{bound,
   measured, limit[, segment]}`, workers `breach_readout`).

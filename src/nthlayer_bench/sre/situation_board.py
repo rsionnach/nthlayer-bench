@@ -331,9 +331,12 @@ def _render_thresholds(view: SituationBoardView) -> str:
             else ""
         )
         # A stale row keeps what measure last said, but not as present health.
-        status = (
-            f"stale, last {evaluation.status}" if evaluation.stale else evaluation.status
-        )
+        if evaluation.stamped_ahead:
+            status = f"stale, stamped ahead of now, {evaluation.status}"
+        elif evaluation.stale:
+            status = f"stale, last {evaluation.status}"
+        else:
+            status = evaluation.status
         lines.append(
             f"- [{status}] {one_line(evaluation.service)} "
             f"{one_line(evaluation.threshold_key)}{kind} "
