@@ -440,10 +440,21 @@ def test_an_unreadable_stamp_does_not_hide_a_readable_one():
         assert evaluation.assessment_id == "jte-old"
 
 
-def test_a_skewed_stamp_beats_an_unreadable_one():
-    rows = [_row("not a date", "jte-unreadable"), _row(_ahead(STALE_AFTER_SECONDS + 1), "jte-skewed")]
-    evaluation = _newest(rows)
-    assert (evaluation.assessment_id, evaluation.stamped_ahead) == ("jte-skewed", True)
+@pytest.mark.parametrize("unreadable", ["not a date", "", None, 1765535400])
+def test_a_skewed_stamp_beats_an_unreadable_one(unreadable):
+    skewed = _row(_ahead(STALE_AFTER_SECONDS + 1), "jte-a-skewed")
+    for rows in ([_row(unreadable, "jte-z-unreadable"), skewed],
+                 [skewed, _row(unreadable, "jte-z-unreadable")]):
+        evaluation = _newest(rows)
+        assert (evaluation.assessment_id, evaluation.stamped_ahead) == ("jte-a-skewed", True)
+
+
+def test_one_instant_in_two_spellings_tiebreaks_on_id():
+    # Z and +00:00 name the same instant: the id decides, not the spelling.
+    z = _row("2026-12-12T10:15:00Z", "jte-a")
+    utc = _row("2026-12-12T10:15:00+00:00", "jte-b")
+    assert _newest([z, utc]).assessment_id == "jte-b"
+    assert _newest([utc, z]).assessment_id == "jte-b"
 
 
 def test_newest_compares_instants_not_text():

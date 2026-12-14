@@ -224,18 +224,15 @@ _UNREADABLE_STAMP, _SKEWED_STAMP, _BELIEVABLE_STAMP = 0, 1, 2
 _NO_INSTANT = datetime.min.replace(tzinfo=timezone.utc)
 
 
-def _recency(
-    row: dict, now: datetime, stale_after: float
-) -> tuple[int, datetime, str, str]:
-    created_at = row.get("created_at")
-    stamp = _parse_stamp(created_at)
+def _recency(row: dict, now: datetime, stale_after: float) -> tuple[int, datetime, str]:
+    stamp = _parse_stamp(row.get("created_at"))
     if stamp is None:
         tier = _UNREADABLE_STAMP
     elif _stamped_ahead(stamp, now, stale_after):
         tier = _SKEWED_STAMP
     else:
         tier = _BELIEVABLE_STAMP
-    return (tier, stamp or _NO_INSTANT, _str(created_at), _str(row.get("id")))
+    return (tier, stamp or _NO_INSTANT, _str(row.get("id")))
 
 
 def _str(value: object) -> str:
