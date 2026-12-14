@@ -192,10 +192,11 @@ src/nthlayer_bench/
   newest outcome is shown as `unreadable`, not replaced by an older row.
   Display order breach > not_evaluable/unreadable/stale > within (CORE
   §5.5.6 E4). Stale (opensrm-gu9p): `ThresholdEvaluation.stale_reason`
-  from `stale_reason(created_at, now=, stale_after=)`: `STALE_OLD` (more
-  than `STALE_AFTER_SECONDS` before `now`), `STALE_STAMPED_AHEAD` (more
-  than that after it: clock skew, not health [opensrm-gvtr]),
-  `STALE_UNDATED` (not a readable ISO 8601 string), or None. `stale`
+  from `stale_reason_for(created_at, now=, stale_after=)`, a
+  `StaleReason`: `OLD` (more than `STALE_AFTER_SECONDS` before `now`),
+  `STAMPED_AHEAD` (more than that after it: clock skew, not health
+  [opensrm-gvtr]), `UNDATED` (not a readable ISO 8601 string), or None;
+  a negative or NaN `stale_after` raises ValueError [opensrm-5bha]. `stale`
   and `stamped_ahead` are properties read from it, so they cannot
   disagree [opensrm-1cg0]. The cutoff is twice workers'
   default measure heartbeat (2 x 3600s): measure re-emits each threshold
