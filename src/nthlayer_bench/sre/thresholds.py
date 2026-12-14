@@ -14,11 +14,17 @@ Two shapes come from nthlayer-workers' measure module (opensrm-g32d):
 Pure: no I/O and no Textual. Spec: OPENSRM-CORE-v2 §5.5.6 (E3: a bound
 that cannot be measured MUST be reported as not evaluable, never shown as
 within bounds; E4: breach > not evaluable > within). Bead: opensrm-56ks.
+
+An evaluation older than ``STALE_AFTER_SECONDS`` is marked stale and ranked
+with not_evaluable: measure has stopped re-emitting it (measure down, the
+threshold removed, the service retired), so its status is not present
+health [opensrm-gu9p].
 """
 from __future__ import annotations
 
 import numbers
 from dataclasses import dataclass
+from datetime import datetime, timezone
 
 from nthlayer_common.manifest import BoundResult, SegmentResult, ThresholdOutcome
 
@@ -29,6 +35,18 @@ ASSESSMENT_KIND = "judgment_threshold_evaluation"
 # threshold is within bounds.
 UNREADABLE = "unreadable"
 _STATUS_RANK = {"breach": 0, "not_evaluable": 1, UNREADABLE: 1, "within": 2}
+_NOT_EVALUABLE_RANK = _STATUS_RANK["not_evaluable"]
+
+# measure re-emits every threshold's evaluation at least once per heartbeat
+# (workers measure/thresholds/phase.py: DEFAULT_THRESHOLD_HEARTBEAT_SECONDS
+# 3600, checked each run of DEFAULT_THRESHOLD_INTERVAL_SECONDS 900, each run
+# bounded by THRESHOLD_PHASE_TIMEOUT_SECONDS 120), so at the workers
+# defaults a live threshold's newest evaluation is at most about 4,620s
+# old. Twice the heartbeat leaves room for that. Bench cannot read the
+# heartbeat a deployment configured (MEASURE_THRESHOLD_HEARTBEAT): with a
+# longer one, pass a matching stale_after.
+WORKERS_DEFAULT_HEARTBEAT_SECONDS = 3600.0
+STALE_AFTER_SECONDS = 2 * WORKERS_DEFAULT_HEARTBEAT_SECONDS
 
 
 @dataclass
@@ -38,13 +56,18 @@ class ThresholdEvaluation:
     ``outcome`` is None when the newest assessment's outcome could not be
     parsed; the row is still shown (as ``unreadable``) rather than dropped
     or replaced by an older evaluation, which would show a stale status as
-    if it were current."""
+    if it were current.
+
+    ``stale`` is True when the evaluation is older than the cutoff, or its
+    ``created_at`` cannot be read, so it cannot be shown as current;
+    ``status`` stays what measure last reported."""
 
     service: str
     threshold_key: str
     evaluated_at: str
     assessment_id: str
     outcome: ThresholdOutcome | None
+    stale: bool = False
 
     @property
     def status(self) -> str:
@@ -68,14 +91,22 @@ class BreachingBound:
 # Parsing                                                              #
 # ------------------------------------------------------------------ #
 
-def latest_evaluations(rows: list[object]) -> list[ThresholdEvaluation]:
+def latest_evaluations(
+    rows: list[object],
+    *,
+    now: datetime,
+    stale_after: float = STALE_AFTER_SECONDS,
+) -> list[ThresholdEvaluation]:
     """The newest ``judgment_threshold_evaluation`` per (service,
     threshold_key), ordered for display (see :func:`display_order`).
 
     A row that is not a dict, or has no string ``service`` or
     ``data.threshold_key``, cannot be attributed to a threshold and is
     skipped. Newest is by (created_at, id), the same tiebreak the breach
-    feed uses."""
+    feed uses. Each is marked stale against ``now`` (timezone-aware) by
+    :func:`is_stale`."""
+    if now.tzinfo is None:
+        raise ValueError("now must be timezone-aware")
     newest: dict[tuple[str, str], dict] = {}
     for row in rows:
         if not isinstance(row, dict):
@@ -95,17 +126,37 @@ def latest_evaluations(rows: list[object]) -> list[ThresholdEvaluation]:
             evaluated_at=_str(row.get("created_at")),
             assessment_id=_str(row.get("id")),
             outcome=_parse_outcome(row["data"].get("outcome")),
+            stale=is_stale(row.get("created_at"), now=now, stale_after=stale_after),
         )
         for (service, key), row in newest.items()
     ]
     return sorted(evaluations, key=display_order)
 
 
+def is_stale(created_at: object, *, now: datetime, stale_after: float) -> bool:
+    """Whether an evaluation stamped ``created_at`` is too old to show as
+    current: older than ``stale_after`` seconds at ``now``, or a stamp that
+    is not an ISO 8601 string (its age is unknown). A naive stamp is read
+    as UTC (workers writes an aware one); a stamp in the future is not
+    stale."""
+    if not isinstance(created_at, str):
+        return True
+    try:
+        stamp = datetime.fromisoformat(created_at.replace("Z", "+00:00"))
+    except ValueError:
+        return True
+    if stamp.tzinfo is None:
+        stamp = stamp.replace(tzinfo=timezone.utc)
+    return (now - stamp).total_seconds() > stale_after
+
+
 def display_order(evaluation: ThresholdEvaluation) -> tuple[int, str, str]:
-    """Breach first, then not evaluable or unreadable, then within (E4);
-    then by service and threshold key."""
+    """Breach first, then not evaluable, unreadable or stale, then within
+    (E4); then by service and threshold key. A stale evaluation ranks with
+    not_evaluable whatever it last reported."""
+    rank = _STATUS_RANK.get(evaluation.status, _NOT_EVALUABLE_RANK)
     return (
-        _STATUS_RANK.get(evaluation.status, 1),
+        _NOT_EVALUABLE_RANK if evaluation.stale else rank,
         evaluation.service,
         evaluation.threshold_key,
     )

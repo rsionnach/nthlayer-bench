@@ -5,10 +5,17 @@ statuses and reasons they carry are those of OPENSRM-CORE-v2 §5.5.6.
 """
 from __future__ import annotations
 
+import time
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
 from nthlayer_common.manifest import ThresholdOutcome
 from threshold_fixtures import SERVICE, breach_verdict, case, evaluation_assessment
 
 from nthlayer_bench.sre.thresholds import (
+    STALE_AFTER_SECONDS,
+    ThresholdEvaluation,
     UNREADABLE,
     BreachingBound,
     describe_bound,
@@ -20,6 +27,10 @@ from nthlayer_bench.sre.thresholds import (
     one_line,
     parse_breaching_bounds,
 )
+
+# Within STALE_AFTER_SECONDS of the fixtures' created_at (10:00 and 09:00),
+# so only the staleness tests see a stale row.
+NOW = datetime(2026, 12, 12, 10, 30, tzinfo=UTC)
 
 ALL_CASES = [
     "segments_breach",
@@ -42,7 +53,7 @@ def test_fixture_list_covers_every_status():
 
 def test_one_evaluation_per_threshold_with_parsed_outcome():
     rows = [evaluation_assessment(name) for name in ALL_CASES]
-    evaluations = latest_evaluations(rows)
+    evaluations = latest_evaluations(rows, now=NOW)
     assert len(evaluations) == len(ALL_CASES)
     for evaluation in evaluations:
         assert evaluation.service == SERVICE
@@ -60,7 +71,7 @@ def test_newest_row_per_threshold_wins_regardless_of_input_order():
                                   created_at="2026-12-12T10:00:00+00:00")
     newer["data"]["outcome"]["status"] = "not_evaluable"
     for rows in ([older, newer], [newer, older]):
-        (evaluation,) = latest_evaluations(rows)
+        (evaluation,) = latest_evaluations(rows, now=NOW)
         assert evaluation.assessment_id == "a-new"
         assert evaluation.status == "not_evaluable"
 
@@ -69,25 +80,25 @@ def test_same_created_at_tiebreaks_on_id():
     a = evaluation_assessment("stability_within", assessment_id="a-1")
     b = evaluation_assessment("stability_within", assessment_id="a-2")
     for rows in ([a, b], [b, a]):
-        (evaluation,) = latest_evaluations(rows)
+        (evaluation,) = latest_evaluations(rows, now=NOW)
         assert evaluation.assessment_id == "a-2"
 
 
 def test_same_key_on_two_services_kept_apart():
     a = evaluation_assessment("stability_within", service="svc-a")
     b = evaluation_assessment("stability_within", service="svc-b")
-    assert [e.service for e in latest_evaluations([a, b])] == ["svc-a", "svc-b"]
+    assert [e.service for e in latest_evaluations([a, b], now=NOW)] == ["svc-a", "svc-b"]
 
 
 def test_display_order_breach_then_not_evaluable_then_within():
     rows = [evaluation_assessment(name) for name in reversed(ALL_CASES)]
-    statuses = [e.status for e in latest_evaluations(rows)]
+    statuses = [e.status for e in latest_evaluations(rows, now=NOW)]
     assert statuses == ["breach", "breach", "breach", "not_evaluable", "within"]
 
 
 def test_not_evaluable_is_listed_with_its_reason():
     """E3: not evaluable is reported, never dropped or shown as within."""
-    (evaluation,) = latest_evaluations([evaluation_assessment("calibration_not_evaluable")])
+    (evaluation,) = latest_evaluations([evaluation_assessment("calibration_not_evaluable")], now=NOW)
     assert evaluation.status == "not_evaluable"
     assert evaluation.outcome is not None
     assert [b.reason for b in evaluation.outcome.bounds] == ["no_data_source"]
@@ -97,7 +108,7 @@ def test_not_evaluable_is_listed_with_its_reason():
 def test_unknown_reason_from_a_newer_writer_is_kept():
     row = evaluation_assessment("calibration_not_evaluable")
     row["data"]["outcome"]["bounds"][0]["reason"] = "probe_offline"
-    (evaluation,) = latest_evaluations([row])
+    (evaluation,) = latest_evaluations([row], now=NOW)
     assert evaluation.outcome is not None
     assert evaluation.outcome.bounds[0].reason == "probe_offline"
 
@@ -108,7 +119,7 @@ def test_newest_unreadable_row_is_shown_not_replaced_by_an_older_one():
     newer = evaluation_assessment("stability_within", assessment_id="a-new",
                                   created_at="2026-12-12T10:00:00+00:00")
     newer["data"]["outcome"]["status"] = "green"  # not a spec status
-    (evaluation,) = latest_evaluations([older, newer])
+    (evaluation,) = latest_evaluations([older, newer], now=NOW)
     assert evaluation.assessment_id == "a-new"
     assert evaluation.outcome is None
     assert evaluation.status == UNREADABLE
@@ -121,7 +132,7 @@ def test_malformed_outcomes_are_unreadable_not_errors():
                     {"type": "stability", "status": "within", "bounds": ["x"]}):
         row = evaluation_assessment("stability_within")
         row["data"]["outcome"] = outcome
-        (evaluation,) = latest_evaluations([row])
+        (evaluation,) = latest_evaluations([row], now=NOW)
         assert evaluation.status == UNREADABLE, outcome
 
 
@@ -134,11 +145,11 @@ def test_rows_without_a_threshold_identity_are_skipped():
     bad_data = evaluation_assessment("stability_within")
     bad_data["data"] = "x"
     rows = ["not-a-dict", None, no_service, no_key, bad_data, good]
-    assert [e.assessment_id for e in latest_evaluations(rows)] == [good["id"]]
+    assert [e.assessment_id for e in latest_evaluations(rows, now=NOW)] == [good["id"]]
 
 
 def test_empty_input():
-    assert latest_evaluations([]) == []
+    assert latest_evaluations([], now=NOW) == []
 
 
 # ------------------------------------------------------------------ #
@@ -148,12 +159,12 @@ def test_empty_input():
 def test_detail_lines_cover_every_bound_and_segment_not_within():
     """segments_breach: the breaching bound, plus smb (breach) and
     consumer (not evaluable); enterprise is within and omitted."""
-    (evaluation,) = latest_evaluations([evaluation_assessment("segments_breach")])
+    (evaluation,) = latest_evaluations([evaluation_assessment("segments_breach")], now=NOW)
     assert len(evaluation_detail_lines(evaluation)) == 3
 
 
 def test_within_threshold_has_no_detail_lines():
-    (evaluation,) = latest_evaluations([evaluation_assessment("stability_within")])
+    (evaluation,) = latest_evaluations([evaluation_assessment("stability_within")], now=NOW)
     assert evaluation_detail_lines(evaluation) == []
 
 
@@ -212,7 +223,7 @@ def test_huge_integer_measurement_renders_instead_of_raising():
     """A JSON int beyond float range must not break the board."""
     row = evaluation_assessment("calibration_not_evaluable")
     row["data"]["outcome"]["bounds"][0]["measured"] = 10**400
-    (evaluation,) = latest_evaluations([row])
+    (evaluation,) = latest_evaluations([row], now=NOW)
     assert len(evaluation_detail_lines(evaluation)) == 1
     assert format_value(10**400) == str(10**400)
 
@@ -262,3 +273,99 @@ def test_segment_rows_show_name_status_variance_and_reason():
     assert describe_segment(segments["consumer"]) == (
         "segment consumer: not_evaluable, variance n/a (no_data)"
     )
+
+
+# ------------------------------------------------------------------ #
+# Staleness (opensrm-gu9p)                                             #
+# ------------------------------------------------------------------ #
+# measure stamps created_at with datetime.now(UTC).isoformat() (workers
+# measure/thresholds/phase.py), an aware "+00:00" stamp; the naive, "Z" and
+# unreadable stamps below are defensive.
+
+def _aged(name: str, created_at: object, **kwargs) -> ThresholdEvaluation:
+    row = evaluation_assessment(name)
+    row["created_at"] = created_at
+    (evaluation,) = latest_evaluations([row], now=NOW, **kwargs)
+    return evaluation
+
+
+def test_the_cutoff_is_twice_the_workers_default_heartbeat():
+    assert STALE_AFTER_SECONDS == 2 * 3600
+
+
+@pytest.mark.parametrize(("age", "stale"), [
+    (0, False),
+    (STALE_AFTER_SECONDS, False),       # at the cutoff: still current
+    (STALE_AFTER_SECONDS + 1, True),
+    (-60, False),                       # stamped in the future: not stale
+    (-(STALE_AFTER_SECONDS + 1), False),  # however far ahead
+])
+def test_stale_past_the_cutoff(age, stale):
+    stamp = (NOW - timedelta(seconds=age)).isoformat()
+    evaluation = _aged("stability_within", stamp)
+    assert (evaluation.stale, evaluation.status) == (stale, "within")
+
+
+@pytest.fixture
+def non_utc_local_zone(monkeypatch):
+    """Runs a test with the host's local zone set away from UTC, so reading
+    a naive stamp as local time instead of UTC would show."""
+    monkeypatch.setenv("TZ", "America/New_York")
+    time.tzset()
+    yield
+    monkeypatch.undo()
+    time.tzset()
+
+
+@pytest.mark.parametrize(("age", "stale"), [
+    (STALE_AFTER_SECONDS, False),
+    (STALE_AFTER_SECONDS + 1, True),
+])
+def test_a_naive_stamp_is_read_as_utc(non_utc_local_zone, age, stale):
+    naive = (NOW - timedelta(seconds=age)).replace(tzinfo=None).isoformat()
+    assert _aged("stability_within", naive).stale is stale
+
+
+def test_stale_after_overrides_the_cutoff():
+    stamp = (NOW - timedelta(seconds=120)).isoformat()
+    assert _aged("stability_within", stamp, stale_after=60).stale is True
+    assert _aged("stability_within", stamp, stale_after=180).stale is False
+
+
+@pytest.mark.parametrize(("stamp", "stale"), [
+    ("2026-12-12T10:29:00Z", False),
+    ("2026-12-12T10:29:00", False),     # naive: read as UTC
+    ("2026-12-12T07:00:00", True),
+    ("not a date", True),               # unreadable: its age is unknown
+    ("", True),
+    (None, True),
+    (1765535400, True),
+])
+def test_stamp_shapes(stamp, stale):
+    assert _aged("stability_within", stamp).stale is stale
+
+
+def test_now_must_be_aware():
+    with pytest.raises(ValueError):
+        latest_evaluations([evaluation_assessment("stability_within")],
+                           now=NOW.replace(tzinfo=None))
+
+
+def test_a_stale_row_ranks_with_not_evaluable_and_keeps_its_status():
+    old = (NOW - timedelta(seconds=STALE_AFTER_SECONDS + 1)).isoformat()
+    fresh = NOW.isoformat()
+    rows = [
+        {**evaluation_assessment("segments_breach", service="a-stale"), "created_at": old},
+        {**evaluation_assessment("segments_breach", service="b-fresh"), "created_at": fresh},
+        {**evaluation_assessment("calibration_not_evaluable", service="c"), "created_at": fresh},
+        {**evaluation_assessment("stability_within", service="d-stale"), "created_at": old},
+        {**evaluation_assessment("stability_within", service="e-fresh"), "created_at": fresh},
+    ]
+    order = [(e.service, e.status, e.stale) for e in latest_evaluations(rows, now=NOW)]
+    assert order == [
+        ("b-fresh", "breach", False),
+        ("a-stale", "breach", True),
+        ("c", "not_evaluable", False),
+        ("d-stale", "within", True),
+        ("e-fresh", "within", False),
+    ]

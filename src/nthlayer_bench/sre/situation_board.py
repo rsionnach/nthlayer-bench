@@ -11,7 +11,9 @@ view:
 - **Judgment thresholds** — the newest ``judgment_threshold_evaluation``
   assessment per service and threshold, from measure (opensrm-56ks).
   Not-evaluable outcomes are listed with their reasons, never hidden
-  (OPENSRM-CORE-v2 §5.5.6 E3).
+  (OPENSRM-CORE-v2 §5.5.6 E3). An evaluation older than
+  ``STALE_AFTER_SECONDS`` is listed as stale with what it last said,
+  ranked with not-evaluable (opensrm-gu9p).
 - **Active queue size** — case-count breakdown by priority, reusing the
   case-bench fetch.
 
@@ -21,7 +23,9 @@ rendering. Spec: opensrm-81rn.2 (Phase 4 — situation board).
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 
 from nthlayer_common.api_client import CoreAPIClient
 
@@ -35,6 +39,7 @@ from nthlayer_bench.sre.case_bench import (
 )
 from nthlayer_bench.sre.thresholds import (
     ASSESSMENT_KIND,
+    STALE_AFTER_SECONDS,
     BreachingBound,
     ThresholdEvaluation,
     describe_breaching_bound,
@@ -100,10 +105,16 @@ class SituationBoardError(BriefError):
 # Public API                                                           #
 # ------------------------------------------------------------------ #
 
+def _utc_now() -> datetime:
+    return datetime.now(UTC)
+
+
 async def fetch_situation_board(
     client: CoreAPIClient,
     *,
     breach_limit: int = 10,
+    clock: Callable[[], datetime] = _utc_now,
+    stale_after: float = STALE_AFTER_SECONDS,
 ) -> SituationBoardView:
     """Compose the situation-board view from four live core reads.
 
@@ -119,12 +130,17 @@ async def fetch_situation_board(
     ``except SituationBoardError`` clauses catch the right error type.
     Sibling tasks continue to completion and their results are
     discarded, which is fine at v1.5 demo scale.
+
+    ``clock`` gives the time threshold evaluations are aged against (a
+    timezone-aware datetime; tests pass a frozen one), and ``stale_after``
+    the age past which one is marked stale (opensrm-gu9p).
     """
     portfolio, breaches, queue, (thresholds, truncated) = await asyncio.gather(
         _fetch_portfolio(client),
         _fetch_recent_breaches(client, limit=breach_limit),
         fetch_case_bench(client),
-        _fetch_threshold_evaluations(client, limit=THRESHOLD_SCAN_LIMIT),
+        _fetch_threshold_evaluations(
+            client, limit=THRESHOLD_SCAN_LIMIT, now=clock(), stale_after=stale_after),
     )
     return SituationBoardView(
         portfolio=portfolio,
@@ -154,7 +170,7 @@ async def _fetch_portfolio(client: CoreAPIClient) -> PortfolioSnapshot | None:
 
 
 async def _fetch_threshold_evaluations(
-    client: CoreAPIClient, *, limit: int
+    client: CoreAPIClient, *, limit: int, now: datetime, stale_after: float
 ) -> tuple[list[ThresholdEvaluation], bool]:
     """(newest evaluation per threshold, whether the scan was truncated)."""
     result = await client.get_assessments(kind=ASSESSMENT_KIND, limit=limit)
@@ -166,7 +182,8 @@ async def _fetch_threshold_evaluations(
             f"(status={result.status_code})"
         )
     rows = result.data if isinstance(result.data, list) else []
-    return latest_evaluations(rows), len(rows) >= limit
+    evaluations = latest_evaluations(rows, now=now, stale_after=stale_after)
+    return evaluations, len(rows) >= limit
 
 
 def _project_portfolio(assessment: object) -> PortfolioSnapshot | None:
@@ -315,8 +332,12 @@ def _render_thresholds(view: SituationBoardView) -> str:
             if evaluation.outcome is not None
             else ""
         )
+        # A stale row keeps what measure last said, but not as present health.
+        status = (
+            f"stale, last {evaluation.status}" if evaluation.stale else evaluation.status
+        )
         lines.append(
-            f"- [{evaluation.status}] {one_line(evaluation.service)} "
+            f"- [{status}] {one_line(evaluation.service)} "
             f"{one_line(evaluation.threshold_key)}{kind} "
             f"at `{one_line(evaluation.evaluated_at)}`"
         )
