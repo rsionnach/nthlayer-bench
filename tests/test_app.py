@@ -229,12 +229,12 @@ class TestBenchApp:
         """opensrm-mww9: core gets the hash; the header, local only, shows
         the name and says it is hashed."""
         identity = OperatorIdentity("alice", hashlib.sha256(b"alice").hexdigest())
-        app = BenchApp(core_url="http://test:8000", operator=identity)
-        assert (app.operator, app.operator_identity, app.sub_title) == (
+        app = BenchApp(core_url="http://test:8000", identity=identity)
+        assert (app.operator, app.identity, app.sub_title) == (
             identity.recorded, identity, "operator: alice (hashed)")
 
     def test_a_plaintext_operator_is_recorded_and_shown_as_given(self):
-        app = BenchApp(core_url="http://test:8000", operator=OperatorIdentity("alice", "alice"))
+        app = BenchApp(core_url="http://test:8000", identity=OperatorIdentity("alice", "alice"))
         assert (app.operator, app.sub_title) == ("alice", "operator: alice")
 
     def test_app_stores_initial_case_id(self):

@@ -15,6 +15,12 @@ Core stores whatever the Bench sends, as is (the Bench's override wire is
 privacy default itself [opensrm-mww9]: a real name is recorded as
 ``hash_reviewer(name)`` unless the operator opts in to plain text. The
 role label is not a person and is recorded as is.
+
+The hash is a pseudonym, not anonymity: it is unsalted, so anyone who
+guesses a name can hash it and match it. And the name is hashed exactly as
+given, with no case folding or Unicode normalisation, as the
+override-adapter does, so the two record one person the same way only if
+they are given the same string.
 """
 from __future__ import annotations
 

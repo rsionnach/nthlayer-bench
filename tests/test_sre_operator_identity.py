@@ -5,8 +5,9 @@ then the role label.
 """
 from __future__ import annotations
 
-import pytest
 import hashlib
+
+import pytest
 
 from nthlayer_bench.sre import (
     DEFAULT_AUTHOR,
@@ -84,9 +85,12 @@ def test_a_blank_flag_falls_through_to_a_bad_env_var():
 
 # --- recorded identity (opensrm-mww9) ------------------------------------
 # The expected digests are computed here with hashlib, not with common's
-# hash_reviewer: the override spec section 4 default is a SHA-256 hex of the
-# reviewer string, and nthlayer-common implements it; asserting against an
-# independent computation catches the Bench calling the wrong thing.
+# hash_reviewer. SHA-256 is the override spec's section 4 default
+# (nthlayer/docs/roadmap/NTHLAYER_MISSING_CAPABILITIES_SPEC.md, "hashed by
+# default (SHA-256)"); the hex digest of the UTF-8 bytes is nthlayer-common's
+# hash_reviewer, the wire contract the override-adapter shares. Asserting
+# against an independent computation catches the Bench calling the wrong
+# thing.
 
 
 def _sha256(text: str) -> str:
@@ -101,10 +105,23 @@ def test_a_name_is_recorded_as_its_sha256_hex(name):
 
 
 def test_the_role_label_is_recorded_as_is():
-    """The role label names no one; hashing it would hide nothing."""
+    """The role label names no one; hashing it would hide nothing. A
+    deliberate exception, set by opensrm-mww9, to the spec's scenario that
+    a reviewer is hashed with no configuration: that scenario is about
+    people."""
     identity = operator_identity(DEFAULT_OPERATOR)
     assert identity == OperatorIdentity(DEFAULT_OPERATOR, DEFAULT_OPERATOR)
     assert identity.hashed is False
+
+
+@pytest.mark.parametrize(("given", "recorded"), [
+    (" operator ", DEFAULT_OPERATOR),        # stripped to the label itself
+    ("Operator", _sha256("Operator")),       # not the label: a name, hashed
+    ("OPERATOR", _sha256("OPERATOR")),
+    ("operators", _sha256("operators")),
+])
+def test_only_the_exact_role_label_is_exempt(given, recorded):
+    assert operator_identity(resolve_operator(given, {})).recorded == recorded
 
 
 @pytest.mark.parametrize("name", ["alice", DEFAULT_OPERATOR])

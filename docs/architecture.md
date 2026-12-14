@@ -33,7 +33,7 @@ src/nthlayer_bench/
                 #   initial_case_id set (deferred imports).
                 # - operator (opensrm-4ohq): what core records as author of
                 #   notes and reviewer of rejects (the hash unless plain
-                #   text, opensrm-mww9); operator_identity holds the name.
+                #   text, opensrm-mww9); identity holds the name.
                 #   Header subtitle: the name, "(hashed)" when hashed.
                 # - Lazy CoreAPIClient property (shared pool, single
                 #   instance per app run).
@@ -591,7 +591,9 @@ not approve. Rulings: Rob, 2026-12-12, on opensrm-5rjv.
   `operator`): a SHA-256 hex of the name unless `--plaintext-operator`
   (opensrm-mww9; the role label is never hashed). Note authors use the
   same value. Core trusts this wire (`pre_redacted`), so the Bench is
-  where the privacy default is applied.
+  where the privacy default is applied. The hash is a pseudonym, not
+  anonymity (unsalted: a guessed name can be hashed and matched), and the
+  name is hashed exactly as given, as the override-adapter does.
 - A reject that failed after its override landed (the screen holding the
   retry gone, or Bench restarted) is finished: when the remediation's
   outcome in effect is the Bench's own `override-<id>` (action `reject`,

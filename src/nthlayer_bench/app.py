@@ -156,19 +156,21 @@ class BenchApp(App):
         core_url: str = "http://localhost:8000",
         *,
         initial_case_id: str | None = None,
-        operator: OperatorIdentity | None = None,
+        identity: OperatorIdentity | None = None,
     ) -> None:
         super().__init__()
         self.core_url = core_url
         self._initial_case_id = initial_case_id
-        # Who is operating (opensrm-4ohq). ``operator`` is what core records
-        # as the author of their notes and the reviewer of their rejects:
-        # a hash of the name unless they opted in to plain text
+        # Who is operating (opensrm-4ohq). ``self.identity`` holds the name
+        # as given and as recorded; ``self.operator`` is the recorded string
+        # the screens send to core as the author of notes and the reviewer
+        # of rejects: a hash of the name unless they opted in to plain text
         # (opensrm-mww9). The header shows the name as given, on this
         # machine only, and says when core gets a hash; Textual renders the
         # subtitle as plain text, never markup.
-        identity = operator if operator is not None else operator_identity(DEFAULT_OPERATOR)
-        self.operator_identity = identity
+        if identity is None:
+            identity = operator_identity(DEFAULT_OPERATOR)
+        self.identity = identity
         self.operator = identity.recorded
         hashed = " (hashed)" if identity.hashed else ""
         self.sub_title = f"operator: {identity.name}{hashed}"

@@ -52,10 +52,11 @@ def main():
     parser.add_argument("--operator", default=None,
                         help=f"Your name, recorded as the author of your notes and the "
                              f"reviewer of your rejects (default: ${OPERATOR_ENV}, else "
-                             f"{DEFAULT_OPERATOR!r}). Core records a SHA-256 hash of it, "
-                             f"not the name.")
+                             f"{DEFAULT_OPERATOR!r}). Core records a SHA-256 hash of your "
+                             f"name, not the name (the role label is not hashed).")
     parser.add_argument("--plaintext-operator", action="store_true",
-                        help="Record --operator in core as plain text instead of a hash.")
+                        help="Record your name (from --operator or $NTHLAYER_OPERATOR) "
+                             "in core as plain text instead of a hash.")
 
     args = parser.parse_args()
 
@@ -69,7 +70,7 @@ def main():
     from nthlayer_bench.app import BenchApp
 
     app = BenchApp(core_url=args.core_url, initial_case_id=initial_case_id,
-                   operator=operator)
+                   identity=operator)
     app.run()
 
 
