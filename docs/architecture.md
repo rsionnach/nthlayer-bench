@@ -568,7 +568,7 @@ In worker mode respond stops at AWAITING_APPROVAL whenever its
 remediation proposes an action, and nothing resumes it (opensrm-zcup);
 respond resolves only the cases of RESOLVED incidents, so the case stays
 open and learn's retrospective closes as `max_age`. The Bench can reject,
-not approve. Rulings: 2026-12-12, on opensrm-5rjv.
+not approve. Rulings: opensrm-5rjv, 2026-12-12.
 
 - A reject is an override of the remediation verdict, as respond's
   `Coordinator.reject` treats it: `POST /verdicts/{id}/override`

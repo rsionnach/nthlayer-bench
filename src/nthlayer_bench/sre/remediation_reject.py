@@ -16,7 +16,7 @@ verdict, as respond's ``Coordinator.reject`` treats it:
    ``resolution_id``.
 
 Nothing is executed and the Bench writes no verdict of its own. Rulings:
-2026-12-12, recorded on opensrm-5rjv.
+opensrm-5rjv, 2026-12-12.
 
 Which cases qualify (:func:`reject_target`): the case is open, and the
 newest verdict nthlayer-respond produced on its chain is a remediation
