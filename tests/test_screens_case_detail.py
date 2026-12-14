@@ -219,3 +219,32 @@ async def test_case_detail_notes_are_authored_by_the_operator(operator, author):
             await note_input.action_submit()
             await pilot.pause()
     assert submit_mock.await_args.kwargs["author"] == author
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("identity", ["set", None, "not-an-identity"])
+async def test_case_detail_shows_own_notes_through_the_app_identity(identity):
+    """opensrm-ss3b: the panel gets the app's OperatorIdentity to name the
+    operator's own notes; anything else (no identity, a stray attribute)
+    gives it none."""
+    from nthlayer_bench.sre.operator_identity import OperatorIdentity
+    from nthlayer_bench.widgets.reasoning_capture import ReasoningCapturePanel
+
+    own = OperatorIdentity("alice", "a" * 64)
+    screen = CaseDetailScreen(AsyncMock(), "case-123")
+    app = _Harness(screen)
+    if identity == "set":
+        app.identity = own
+    elif identity is not None:
+        app.identity = identity
+    with patch(
+        "nthlayer_bench.widgets.case_brief.build_paging_brief",
+        new=AsyncMock(return_value=_make_brief()),
+    ), patch(
+        "nthlayer_bench.widgets.reasoning_capture.fetch_operator_notes",
+        new=AsyncMock(return_value=[]),
+    ):
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            panel = screen.query_one(ReasoningCapturePanel)
+            assert panel._own == (own if identity == "set" else None)

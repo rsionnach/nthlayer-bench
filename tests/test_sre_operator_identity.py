@@ -14,6 +14,7 @@ from nthlayer_bench.sre import (
     DEFAULT_OPERATOR,
     OPERATOR_ENV,
     OperatorIdentity,
+    note_author_label,
     operator_identity,
     resolve_operator,
 )
@@ -135,3 +136,30 @@ def test_the_same_name_always_records_the_same_value():
     """Notes and overrides from one operator must still match each other."""
     assert operator_identity("alice").recorded == operator_identity("alice").recorded
     assert operator_identity("alice").recorded != operator_identity("bob").recorded
+
+
+# --- own notes by name (opensrm-ss3b) --------------------------------------
+# Identities are built directly from (name, recorded) pairs, the recorded
+# value computed with hashlib, so these rows do not depend on
+# operator_identity being right.
+
+_ALICE = OperatorIdentity("alice", _sha256("alice"))
+_ALICE_PLAIN = OperatorIdentity("alice", "alice")
+_LABEL = OperatorIdentity(DEFAULT_OPERATOR, DEFAULT_OPERATOR)
+
+
+@pytest.mark.parametrize(("author", "own", "shown"), [
+    (_sha256("alice"), _ALICE, "alice (you)"),        # own hashed note
+    ("alice", _ALICE_PLAIN, "alice (you)"),           # own plain-text note
+    (_sha256("bob"), _ALICE, _sha256("bob")),         # someone else's hash
+    ("alice", _ALICE, "alice"),                       # alice's old plain note,
+                                                      # not this identity's value
+    (_sha256("alice"), _ALICE_PLAIN, _sha256("alice")),
+    ("bob", _ALICE_PLAIN, "bob"),
+    (DEFAULT_OPERATOR, _LABEL, DEFAULT_OPERATOR),     # the shared role label
+    (DEFAULT_OPERATOR, _ALICE, DEFAULT_OPERATOR),
+    (_sha256("alice"), None, _sha256("alice")),       # no identity known
+    ("", _ALICE, ""),
+])
+def test_note_author_label(author, own, shown):
+    assert note_author_label(author, own) == shown

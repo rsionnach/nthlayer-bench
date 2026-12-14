@@ -42,6 +42,7 @@ from nthlayer_bench.sre.operator_identity import (
     DEFAULT_OPERATOR,
     OPERATOR_ENV,
     OperatorIdentity,
+    note_author_label,
     operator_identity,
     resolve_operator,
 )
@@ -135,6 +136,7 @@ __all__ = [
     "DEFAULT_OPERATOR",
     "OPERATOR_ENV",
     "OperatorIdentity",
+    "note_author_label",
     "operator_identity",
     "resolve_operator",
     # remediation reject
