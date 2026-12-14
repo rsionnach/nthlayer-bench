@@ -100,7 +100,7 @@ src/nthlayer_bench/
   Accuracy from core's derived read: each decision's outcome in effect
   (`derived.outcome_in_effect_id` set) and its `override`, or a pre-9pz6
   in-place override (jmy.19); needs nthlayer-core 4.2.0 or later
-  (opensrm-i0jq). worked/to_improve: confirmed→worked, overridden→to_improve.
+  (opensrm-i0jq), and says so (`core_lacks_derived`, opensrm-j5fy). worked/to_improve: confirmed→worked, overridden→to_improve.
   PostIncidentError(BriefError). ReviewState: "in_progress" |
   "resolved". `severity` from latest triage
   `metadata.custom.severity` (int only, never fabricated).
@@ -363,7 +363,11 @@ Migrated from `nthlayer-respond/feat/opensrm-0rg-cli`
   `derived.outcome_in_effect_id`; when it is set, `outcome_status` is
   that outcome's status. Needs nthlayer-core 4.2.0 or later: against an
   older core no decision reads as resolved, except a pre-9pz6 in-place
-  override.
+  override. When no verdict in the chain carries a `derived` mapping
+  (such a core returns rows as stored), `PostIncidentReview.core_lacks_derived`
+  is set and the renderer, and so the review panel, shows
+  `CORE_LACKS_DERIVED_NOTE` (opensrm-j5fy). Nothing is logged: the panel
+  rebuilds the review every 5s.
 - `_is_outcome_resolution()` checks the top-level `type` (core 4.2.0+
   writes its children with common's `to_dict`, `subject.type` `custom`),
   `subject.type` and `verdict_type`; such rows get no accuracy row.

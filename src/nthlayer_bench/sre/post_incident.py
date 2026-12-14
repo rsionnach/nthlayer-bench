@@ -82,6 +82,18 @@ class PostIncidentReview:
     worked: list[str] = field(default_factory=list)        # human-readable bullets
     to_improve: list[str] = field(default_factory=list)    # human-readable bullets
     accuracy: list[VerdictAccuracy] = field(default_factory=list)
+    # No verdict in the chain carried core's ``derived`` block: a core
+    # before 4.2.0 (opensrm-5lo1), against which no decision reads as
+    # resolved except a pre-9pz6 in-place override [opensrm-j5fy].
+    core_lacks_derived: bool = False
+
+
+# Shown when ``core_lacks_derived``: the accuracy section would otherwise
+# look like an incident with no outcomes yet.
+CORE_LACKS_DERIVED_NOTE = (
+    "NOTE: core returned no derived outcome read (nthlayer-core before 4.2.0), "
+    "so outcomes show as pending. Upgrade core to see them."
+)
 
 
 class PostIncidentError(BriefError):
@@ -92,6 +104,7 @@ class PostIncidentError(BriefError):
 # Re-exports for one-stop import: callers can pull all post-incident
 # names plus the shared brief error hierarchy from this single module.
 __all__ = [
+    "CORE_LACKS_DERIVED_NOTE",
     "PostIncidentReview",
     "ReviewState",
     "TimelineEntry",
@@ -186,6 +199,13 @@ def _outcome_in_effect_id(v: dict) -> str | None:
         return None
     child_id = derived.get("outcome_in_effect_id")
     return child_id if isinstance(child_id, str) and child_id else None
+
+
+def _lacks_derived(chain: list[dict]) -> bool:
+    """True when no verdict in ``chain`` carries a ``derived`` mapping.
+    Core 4.2.0 and later add one to every verdict it reads (opensrm-5lo1);
+    an older core returns rows as stored, with none."""
+    return not any(isinstance(v.get("derived"), dict) for v in chain)
 
 
 def _verdict_to_entry(v: dict) -> TimelineEntry:
@@ -382,6 +402,7 @@ async def build_post_incident_review(
         worked=worked,
         to_improve=to_improve,
         accuracy=accuracy,
+        core_lacks_derived=_lacks_derived(chain),
     )
 
 
@@ -409,6 +430,10 @@ def render_post_incident_review(review: PostIncidentReview) -> str:
     if review.state == "in_progress":
         lines.append("")
         lines.append("DRAFT — case is still in progress; review will firm up at resolution.")
+
+    if review.core_lacks_derived:
+        lines.append("")
+        lines.append(CORE_LACKS_DERIVED_NOTE)
 
     lines.append("")
     lines.append("## Timeline")
