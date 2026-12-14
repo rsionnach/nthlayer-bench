@@ -117,9 +117,9 @@ class RejectOutcome(enum.Enum):
     CLOSED = "closed"                          # override recorded, case resolved
     ALREADY_CLOSED = "already_closed"          # override recorded, case already resolved with another id
     OVERRIDE_CONFLICT = "override_conflict"    # 409: a different override already reversed it
-    PROPOSAL_NOT_PENDING = "proposal_not_pending"  # 422 override_not_open: outcome not open
+    PROPOSAL_NOT_PENDING = "proposal_not_pending"  # 422 not open: see _is_not_open
     VERDICT_NOT_FOUND = "verdict_not_found"    # 404: verdict gone
-    REFUSED = "refused"                        # another 4xx, or a 422 with a detail (body refused)
+    REFUSED = "refused"                        # another 4xx, or any other 422 (body refused)
     UNREACHABLE = "unreachable"                # override not confirmed: transport or 5xx
     CASE_NOT_RESOLVED = "case_not_resolved"    # override recorded, resolve failed: retry
     CASE_NOT_FOUND = "case_not_found"          # override recorded, core has no such case
