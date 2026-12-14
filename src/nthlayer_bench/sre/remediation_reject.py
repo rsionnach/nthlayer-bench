@@ -32,7 +32,7 @@ import enum
 import logging
 import math
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Any
 
 from nthlayer_common.api_client import APIResult, CoreAPIClient
@@ -44,6 +44,7 @@ from nthlayer_bench.sre.brief import (
     _get_descendants,
 )
 from nthlayer_bench.sre.reasoning_capture import DEFAULT_AUTHOR, _require_anchor_id
+from nthlayer_bench.sre.stamps import UNDATED, parse_stamp
 from nthlayer_bench.sre.thresholds import one_line
 
 RESPOND_SYSTEM = "nthlayer-respond"
@@ -122,23 +123,10 @@ def _str(value: Any) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
-_UNDATED = datetime.min.replace(tzinfo=timezone.utc)
-
-
 def _recency(verdict: dict) -> tuple[datetime, str]:
     """Order by parsed ``created_at`` (a naive stamp read as UTC, a missing
     or unparseable one oldest), then id, as core orders outcome children."""
-    raw = verdict.get("created_at")
-    when = _UNDATED
-    if isinstance(raw, str):
-        try:
-            when = datetime.fromisoformat(raw.replace("Z", "+00:00"))
-        except ValueError:
-            pass
-        else:
-            if when.tzinfo is None:
-                when = when.replace(tzinfo=timezone.utc)
-    return when, verdict["id"]
+    return parse_stamp(verdict.get("created_at")) or UNDATED, verdict["id"]
 
 
 def _is_remediation(verdict: dict) -> bool:

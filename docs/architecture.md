@@ -175,6 +175,11 @@ src/nthlayer_bench/
   breaching_bounds). `escalation_message(event)` is the toast body:
   summary plus up to TOAST_BREACHING_ROWS=3 breaching rows and a count
   of the rest. Spec: opensrm-81rn.5, opensrm-56ks.
+- `stamps.py` — `parse_stamp(raw) -> datetime | None`: core's
+  `created_at` as an aware datetime (naive read as UTC), None when not an
+  ISO 8601 string; `UNDATED` (datetime.min UTC) sorts an unreadable
+  stamp oldest. Shared by `thresholds.py` and `remediation_reject.py`
+  [opensrm-1cg0].
 - `thresholds.py` — judgment-threshold readouts shared by the two
   modules above (opensrm-56ks). `latest_evaluations(rows, *, now,
   stale_after=STALE_AFTER_SECONDS)`: newest
@@ -186,11 +191,13 @@ src/nthlayer_bench/
   `ThresholdOutcome.from_dict` (never re-implemented); an unparseable
   newest outcome is shown as `unreadable`, not replaced by an older row.
   Display order breach > not_evaluable/unreadable/stale > within (CORE
-  §5.5.6 E4). Stale (opensrm-gu9p): `ThresholdEvaluation.stale` when the
-  row's `created_at` is more than `STALE_AFTER_SECONDS` from `now`
-  either way (timezone-aware; a naive stamp read as UTC; a stamp further
-  ahead than the cutoff is clock skew, not health [opensrm-gvtr]) or is
-  not a readable ISO 8601 string. The cutoff is twice workers'
+  §5.5.6 E4). Stale (opensrm-gu9p): `ThresholdEvaluation.stale_reason`
+  from `stale_reason(created_at, now=, stale_after=)`: `STALE_OLD` (more
+  than `STALE_AFTER_SECONDS` before `now`), `STALE_STAMPED_AHEAD` (more
+  than that after it: clock skew, not health [opensrm-gvtr]),
+  `STALE_UNDATED` (not a readable ISO 8601 string), or None. `stale`
+  and `stamped_ahead` are properties read from it, so they cannot
+  disagree [opensrm-1cg0]. The cutoff is twice workers'
   default measure heartbeat (2 x 3600s): measure re-emits each threshold
   at least once a heartbeat, checked every 900s run, so a live row is at
   most about 4,620s old at the defaults. Bench cannot see a deployment's

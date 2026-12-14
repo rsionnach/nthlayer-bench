@@ -24,9 +24,11 @@ from __future__ import annotations
 
 import numbers
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime
 
 from nthlayer_common.manifest import BoundResult, SegmentResult, ThresholdOutcome
+
+from nthlayer_bench.sre.stamps import UNDATED, parse_stamp
 
 ASSESSMENT_KIND = "judgment_threshold_evaluation"
 
@@ -48,6 +50,11 @@ _NOT_EVALUABLE_RANK = _STATUS_RANK["not_evaluable"]
 WORKERS_DEFAULT_HEARTBEAT_SECONDS = 3600.0
 STALE_AFTER_SECONDS = 2 * WORKERS_DEFAULT_HEARTBEAT_SECONDS
 
+# Why an evaluation is stale (ThresholdEvaluation.stale_reason).
+STALE_OLD = "old"
+STALE_STAMPED_AHEAD = "stamped_ahead"
+STALE_UNDATED = "undated"
+
 
 @dataclass
 class ThresholdEvaluation:
@@ -58,19 +65,27 @@ class ThresholdEvaluation:
     or replaced by an older evaluation, which would show a stale status as
     if it were current.
 
-    ``stale`` is True when the evaluation is further than the cutoff from
-    now either way, or its ``created_at`` cannot be read, so it cannot be
-    shown as current; ``status`` stays what measure last reported.
-    ``stamped_ahead`` is True when it is stale because its stamp is
-    further ahead of now than the cutoff (clock skew), not old."""
+    ``stale_reason`` says why the evaluation cannot be shown as current
+    (see :func:`stale_reason`), or is None when it can; ``stale`` and
+    ``stamped_ahead`` are read from it, so they cannot disagree.
+    ``status`` stays what measure last reported."""
 
     service: str
     threshold_key: str
     evaluated_at: str
     assessment_id: str
     outcome: ThresholdOutcome | None
-    stale: bool = False
-    stamped_ahead: bool = False
+    stale_reason: str | None = None
+
+    @property
+    def stale(self) -> bool:
+        return self.stale_reason is not None
+
+    @property
+    def stamped_ahead(self) -> bool:
+        """Stale because its stamp is further ahead of now than the cutoff
+        (clock skew), not because it is old."""
+        return self.stale_reason == STALE_STAMPED_AHEAD
 
     @property
     def status(self) -> str:
@@ -137,45 +152,47 @@ def latest_evaluations(
             evaluated_at=_str(row.get("created_at")),
             assessment_id=_str(row.get("id")),
             outcome=_parse_outcome(row["data"].get("outcome")),
-            stale=is_stale(row.get("created_at"), now=now, stale_after=stale_after),
-            stamped_ahead=_stamped_ahead(
-                _parse_stamp(row.get("created_at")), now, stale_after),
+            stale_reason=stale_reason(
+                row.get("created_at"), now=now, stale_after=stale_after
+            ),
         )
         for (service, key), row in newest.items()
     ]
     return sorted(evaluations, key=display_order)
 
 
+def stale_reason(
+    created_at: object, *, now: datetime, stale_after: float
+) -> str | None:
+    """Why an evaluation stamped ``created_at`` cannot be shown as current,
+    or None when it can:
+
+    - ``STALE_UNDATED``: not an ISO 8601 string, so its age is unknown;
+    - ``STALE_OLD``: more than ``stale_after`` seconds before ``now``;
+    - ``STALE_STAMPED_AHEAD``: more than ``stale_after`` seconds after
+      ``now``. Up to that far ahead is clock skew and current; further
+      ahead it is stale, so a skewed stamp cannot hold a row current
+      forever [opensrm-gvtr].
+
+    A naive stamp is read as UTC (workers writes an aware one)."""
+    return _reason_for(parse_stamp(created_at), now, stale_after)
+
+
 def is_stale(created_at: object, *, now: datetime, stale_after: float) -> bool:
-    """Whether an evaluation stamped ``created_at`` cannot be shown as
-    current: more than ``stale_after`` seconds from ``now`` either way, or
-    a stamp that is not an ISO 8601 string (its age is unknown). A naive
-    stamp is read as UTC (workers writes an aware one). A stamp ahead of
-    ``now`` is clock skew: up to ``stale_after`` ahead it is current,
-    further ahead it is stale, so a skewed stamp cannot hold a row current
-    forever [opensrm-gvtr]."""
-    stamp = _parse_stamp(created_at)
+    """Whether :func:`stale_reason` gives any reason."""
+    return stale_reason(created_at, now=now, stale_after=stale_after) is not None
+
+
+def _reason_for(stamp: datetime | None, now: datetime, stale_after: float) -> str | None:
+    """:func:`stale_reason` for a stamp already parsed."""
     if stamp is None:
-        return True
-    return abs((now - stamp).total_seconds()) > stale_after
-
-
-def _parse_stamp(created_at: object) -> datetime | None:
-    """``created_at`` as an aware datetime (naive read as UTC), or None
-    when it is not an ISO 8601 string."""
-    if not isinstance(created_at, str):
-        return None
-    try:
-        stamp = datetime.fromisoformat(created_at.replace("Z", "+00:00"))
-    except ValueError:
-        return None
-    if stamp.tzinfo is None:
-        stamp = stamp.replace(tzinfo=timezone.utc)
-    return stamp
-
-
-def _stamped_ahead(stamp: datetime | None, now: datetime, stale_after: float) -> bool:
-    return stamp is not None and (stamp - now).total_seconds() > stale_after
+        return STALE_UNDATED
+    age = (now - stamp).total_seconds()
+    if age > stale_after:
+        return STALE_OLD
+    if -age > stale_after:
+        return STALE_STAMPED_AHEAD
+    return None
 
 
 def display_order(evaluation: ThresholdEvaluation) -> tuple[int, str, str]:
@@ -218,21 +235,18 @@ def _parse_outcome(raw: object) -> ThresholdOutcome | None:
         return None
 
 
-# Which row of a threshold is "newest": a believable stamp beats a skewed
-# one, and either beats an unreadable one; then by instant, then by id.
-_UNREADABLE_STAMP, _SKEWED_STAMP, _BELIEVABLE_STAMP = 0, 1, 2
-_NO_INSTANT = datetime.min.replace(tzinfo=timezone.utc)
+# Which row of a threshold is "newest": a stamp in the past or near now
+# (however old: age is not the test here, skew is) beats one stamped too
+# far ahead, and either beats one that cannot be read; then by instant,
+# then by id.
+_UNDATED_TIER, _STAMPED_AHEAD_TIER, _PAST_OR_NEAR_TIER = 0, 1, 2
+_TIER = {STALE_UNDATED: _UNDATED_TIER, STALE_STAMPED_AHEAD: _STAMPED_AHEAD_TIER}
 
 
 def _recency(row: dict, now: datetime, stale_after: float) -> tuple[int, datetime, str]:
-    stamp = _parse_stamp(row.get("created_at"))
-    if stamp is None:
-        tier = _UNREADABLE_STAMP
-    elif _stamped_ahead(stamp, now, stale_after):
-        tier = _SKEWED_STAMP
-    else:
-        tier = _BELIEVABLE_STAMP
-    return (tier, stamp or _NO_INSTANT, _str(row.get("id")))
+    stamp = parse_stamp(row.get("created_at"))
+    tier = _TIER.get(_reason_for(stamp, now, stale_after), _PAST_OR_NEAR_TIER)
+    return (tier, stamp or UNDATED, _str(row.get("id")))
 
 
 def _str(value: object) -> str:
@@ -322,6 +336,9 @@ def evaluation_detail_lines(evaluation: ThresholdEvaluation) -> list[str]:
 __all__ = [
     "ASSESSMENT_KIND",
     "STALE_AFTER_SECONDS",
+    "STALE_OLD",
+    "STALE_STAMPED_AHEAD",
+    "STALE_UNDATED",
     "UNREADABLE",
     "WORKERS_DEFAULT_HEARTBEAT_SECONDS",
     "BreachingBound",
@@ -333,6 +350,7 @@ __all__ = [
     "evaluation_detail_lines",
     "format_value",
     "is_stale",
+    "stale_reason",
     "latest_evaluations",
     "one_line",
     "parse_breaching_bounds",
