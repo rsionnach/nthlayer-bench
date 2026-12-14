@@ -25,6 +25,7 @@ from nthlayer_bench.sre.escalation import (
 )
 from nthlayer_bench.sre.thresholds import (
     BreachingBound,
+    StaleReason,
     ThresholdEvaluation,
     latest_evaluations,
     parse_breaching_bounds,
@@ -145,6 +146,7 @@ __all__ = [
     "escalation_message",
     # thresholds
     "BreachingBound",
+    "StaleReason",
     "ThresholdEvaluation",
     "latest_evaluations",
     "parse_breaching_bounds",
