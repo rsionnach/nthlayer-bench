@@ -31,6 +31,9 @@ from nthlayer_common.overrides import hash_reviewer
 
 DEFAULT_OPERATOR = "operator"
 OPERATOR_ENV = "NTHLAYER_OPERATOR"
+# What the note feed shows for a note core returned with no author
+# (reasoning_capture._to_operator_note); it names no one either.
+UNKNOWN_AUTHOR = "unknown"
 
 
 def resolve_operator(flag: str | None, environ: Mapping[str, str]) -> str:
@@ -90,10 +93,12 @@ def note_author_label(author: str, own: OperatorIdentity | None) -> str:
     The operator's own notes are stored under ``own.recorded``, a hash
     unless they opted in to plain text, so they read as the name they gave
     with " (you)". This is local display only; core keeps the recorded
-    value. The role label is shared by every operator who gave no name, so
-    a note under it may be someone else's: it is shown as stored, as is
-    every other author.
+    value. The role label is shared by every operator who gave no name, and
+    ``UNKNOWN_AUTHOR`` stands in for a note that has no author, so a note
+    under either may be someone else's even when it matches a plain-text
+    name: both are shown as stored, as is every other author.
     """
-    if own is not None and own.name != DEFAULT_OPERATOR and author == own.recorded:
+    if (own is not None and own.name not in (DEFAULT_OPERATOR, UNKNOWN_AUTHOR)
+            and author == own.recorded):
         return f"{own.name} (you)"
     return author

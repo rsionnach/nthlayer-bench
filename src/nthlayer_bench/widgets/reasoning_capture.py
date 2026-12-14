@@ -18,6 +18,7 @@ from textual.widgets import Input, Label, Static
 
 from nthlayer_common.api_client import CoreAPIClient
 
+from nthlayer_bench.sre.operator_identity import OperatorIdentity, note_author_label
 from nthlayer_bench.sre.reasoning_capture import (
     AnchorVerdictMissingError,
     CaseNotFoundError,
@@ -30,7 +31,6 @@ from nthlayer_bench.sre.reasoning_capture import (
     fetch_operator_notes,
     submit_operator_note,
 )
-from nthlayer_bench.sre.operator_identity import OperatorIdentity, note_author_label
 from nthlayer_bench.sre.write_queue import WriteQueue
 
 REFRESH_SECONDS = 5.0
@@ -77,7 +77,9 @@ class ReasoningCapturePanel(Vertical):
         self._case_id = case_id
         self._author = author
         # Whose notes read as "<name> (you)" in the feed (opensrm-ss3b);
-        # display only, ``author`` is what is sent.
+        # display only, ``author`` is what is sent. When both are given,
+        # ``author`` is ``own.recorded``: the screen passes the app's
+        # recorded operator and its identity.
         self._own = own
         self._refresh_seconds = refresh_seconds
         self._timer: Timer | None = None

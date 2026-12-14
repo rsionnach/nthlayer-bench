@@ -69,10 +69,11 @@ src/nthlayer_bench/
 - `case_detail.py` — CaseDetailScreen: two-pane layout (36-col context
   pane + CaseBriefPanel right pane). Left pane: Static "Case Context",
   Static `case_id`, live `ReasoningCapturePanel(client, case_id,
-  author=app.operator, own=app.identity, write_queue=app.write_queue)`
-  (`own` None unless the app holds an OperatorIdentity, opensrm-ss3b). Passes `write_queue` via
+  author=app.operator, own=app.identity, write_queue=app.write_queue)`.
+  Passes `write_queue` via
   `getattr(self.app, "write_queue", None)` — falls back to None for
-  legacy inline-error behaviour if app doesn't expose one. escape/q →
+  legacy inline-error behaviour if app doesn't expose one. `own` is
+  None unless the app holds an OperatorIdentity (opensrm-ss3b). escape/q →
   `pop_screen`; r → push CaseReviewScreen (deferred import); x →
   `action_reject_proposal` (see `remediation_reject` below). `case_id`
   property used by double-push guard. Never constructs its own
@@ -116,8 +117,9 @@ src/nthlayer_bench/
   unless `plaintext` or `name` is the role label; `hashed` property.
   `note_author_label(author, own) -> str` (opensrm-ss3b): a note whose
   author is `own.recorded` reads `"<own.name> (you)"`, display only;
-  every other author, the role label and a missing identity show as
-  stored (the label is shared by every unnamed operator).
+  every other author, the role label, `UNKNOWN_AUTHOR` (a note with no
+  author) and a missing identity show as stored (the label is shared by
+  every unnamed operator).
 - `post_incident.py` — `build_post_incident_review(client, case_id) ->
   PostIncidentReview`; `render_post_incident_review(review) -> str`.
   Chronological timeline (asc by `created_at`, ties by `verdict_id`).

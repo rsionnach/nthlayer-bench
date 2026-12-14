@@ -159,6 +159,9 @@ _LABEL = OperatorIdentity(DEFAULT_OPERATOR, DEFAULT_OPERATOR)
     (DEFAULT_OPERATOR, _LABEL, DEFAULT_OPERATOR),     # the shared role label
     (DEFAULT_OPERATOR, _ALICE, DEFAULT_OPERATOR),
     (_sha256("alice"), None, _sha256("alice")),       # no identity known
+    # A plain-text operator named "unknown" does not claim the notes the
+    # parser marks as having no author (reasoning_capture._to_operator_note).
+    ("unknown", OperatorIdentity("unknown", "unknown"), "unknown"),
     ("", _ALICE, ""),
 ])
 def test_note_author_label(author, own, shown):
