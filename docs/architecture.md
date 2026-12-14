@@ -575,11 +575,14 @@ not approve. Rulings: Rob, 2026-12-12, on opensrm-5rjv.
 - A refused override (`REFUSED`, another 4xx such as 400
   `decision_id_mismatch`) carries core's reason, `error` plus `detail`,
   escaped onto one line and capped at 200 characters; `outcome_message`
-  appends it to the toast (opensrm-58bj). A 422 is split by its `detail`
-  (opensrm-gdnv): core sends a bare `validation_error` when the outcome
-  is no longer open (`PROPOSAL_NOT_PENDING`, no reason), and a `detail`
-  when it refused the body itself (`validation_error`, `invalid_json`),
-  which reads `REFUSED` with core's reason. Only `REFUSED` carries one.
+  appends it to the toast (opensrm-58bj). A 422 is split by its code
+  (opensrm-c5ik): core sends `override_not_open` when the outcome in
+  effect is not open (`PROPOSAL_NOT_PENDING`, no reason; nthlayer-core
+  4.6.0, opensrm-921s); a core before that sent a `validation_error`
+  with no `detail`, still read as `PROPOSAL_NOT_PENDING` (opensrm-gdnv).
+  Any other 422 (a `validation_error` with a `detail`, `invalid_json`)
+  is core refusing the body itself and reads `REFUSED` with core's
+  reason. Only `REFUSED` carries one.
   Every outcome is also logged on the module's stdlib logger, INFO for
   `CLOSED` and WARNING otherwise, in one format: case id, remediation id,
   outcome, resolve-only flag, `core_reason` (core's words only) and `exc`

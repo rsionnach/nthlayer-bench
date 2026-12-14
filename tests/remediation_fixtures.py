@@ -12,7 +12,8 @@ Fixture provenance:
   ``case-<incident id>``, ``underlying_verdict`` the breach verdict).
 - core's answers: nthlayer-core server.py ``post_verdict_override``
   (200 ``{"id", "status": "overridden"}``, 400 ``decision_id_mismatch``,
-  404, 409 ``conflict``, 422 ``validation_error``) and ``put_case_resolve``
+  404, 409 ``conflict``, 422 ``override_not_open`` or ``validation_error``)
+  and ``put_case_resolve``
   (200 ``{"resolved", "resolution_id"}``, 409 ``already_resolved`` with the
   bound ``resolution_id`` in ``detail``), as CoreAPIClient wraps them.
 - the operator note: bench's own producer, ``build_operator_note_verdict``.
