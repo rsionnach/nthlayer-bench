@@ -14,11 +14,8 @@ from nthlayer_common.manifest import ThresholdOutcome
 from threshold_fixtures import SERVICE, breach_verdict, case, evaluation_assessment
 
 from nthlayer_bench.sre.thresholds import (
-    STALE_OLD,
-    STALE_STAMPED_AHEAD,
-    STALE_UNDATED,
-    is_stale,
-    stale_reason,
+    StaleReason,
+    stale_reason_for,
     STALE_AFTER_SECONDS,
     ThresholdEvaluation,
     UNREADABLE,
@@ -381,9 +378,24 @@ def test_staleness_names_are_exported():
     import nthlayer_bench.sre.thresholds as thresholds
 
     assert {
-        "STALE_AFTER_SECONDS", "WORKERS_DEFAULT_HEARTBEAT_SECONDS", "is_stale",
-        "stale_reason", "STALE_OLD", "STALE_STAMPED_AHEAD", "STALE_UNDATED",
+        "STALE_AFTER_SECONDS", "WORKERS_DEFAULT_HEARTBEAT_SECONDS",
+        "StaleReason", "stale_reason_for",
     } <= set(thresholds.__all__)
+    assert not {"is_stale", "stale_reason"} & set(thresholds.__all__)
+
+
+def test_all_is_sorted_within_its_groups():
+    # Constants, then classes, then functions, each sorted [opensrm-5bha].
+    import nthlayer_bench.sre.thresholds as thresholds
+
+    names = thresholds.__all__
+    groups = (
+        [n for n in names if n.isupper()],
+        [n for n in names if n[0].isupper() and not n.isupper()],
+        [n for n in names if n[0].islower()],
+    )
+    assert [n for group in groups for n in group] == names
+    assert all(group == sorted(group) for group in groups)
 
 
 # ------------------------------------------------------------------ #
@@ -393,25 +405,47 @@ def test_staleness_names_are_exported():
 @pytest.mark.parametrize(("offset", "reason"), [
     (0, None),
     (-STALE_AFTER_SECONDS, None),
-    (-(STALE_AFTER_SECONDS + 1), STALE_OLD),
+    (-(STALE_AFTER_SECONDS + 1), StaleReason.OLD),
     (STALE_AFTER_SECONDS, None),
-    (STALE_AFTER_SECONDS + 1, STALE_STAMPED_AHEAD),
+    (STALE_AFTER_SECONDS + 1, StaleReason.STAMPED_AHEAD),
 ])
 def test_stale_reason_at_the_cutoff(offset, reason):
     stamp = (NOW + timedelta(seconds=offset)).isoformat()
-    assert stale_reason(stamp, now=NOW, stale_after=STALE_AFTER_SECONDS) == reason
-    assert is_stale(stamp, now=NOW, stale_after=STALE_AFTER_SECONDS) is (reason is not None)
+    assert stale_reason_for(stamp, now=NOW, stale_after=STALE_AFTER_SECONDS) is reason
 
 
 @pytest.mark.parametrize("stamp", ["not a date", "", None, 1765535400])
 def test_an_unreadable_stamp_is_undated(stamp):
-    assert stale_reason(stamp, now=NOW, stale_after=STALE_AFTER_SECONDS) == STALE_UNDATED
+    assert stale_reason_for(stamp, now=NOW, stale_after=STALE_AFTER_SECONDS) is StaleReason.UNDATED
+
+
+# A cutoff below 0 would let one stamp be both too old and too far ahead;
+# NaN would make every stamp current [opensrm-5bha].
+@pytest.mark.parametrize("stale_after", [-1, -STALE_AFTER_SECONDS, float("nan")])
+def test_a_cutoff_below_zero_is_refused(stale_after):
+    stamp = NOW.isoformat()
+    with pytest.raises(ValueError, match="stale_after"):
+        stale_reason_for(stamp, now=NOW, stale_after=stale_after)
+    with pytest.raises(ValueError, match="stale_after"):
+        latest_evaluations([], now=NOW, stale_after=stale_after)
+
+
+@pytest.mark.parametrize(("stale_after", "offset", "reason"), [
+    (0, 0, None),                          # the cutoff is inclusive
+    (0, 1, StaleReason.STAMPED_AHEAD),
+    (0, -1, StaleReason.OLD),
+    (float("inf"), -10**9, None),          # nothing is stale by age or skew
+    (float("inf"), 10**9, None),
+])
+def test_cutoffs_at_the_edge_of_the_range(stale_after, offset, reason):
+    stamp = (NOW + timedelta(seconds=offset)).isoformat()
+    assert stale_reason_for(stamp, now=NOW, stale_after=stale_after) is reason
 
 
 @pytest.mark.parametrize(("offset", "reason", "stale", "ahead"), [
     (0, None, False, False),
-    (-(STALE_AFTER_SECONDS + 1), STALE_OLD, True, False),
-    (STALE_AFTER_SECONDS + 1, STALE_STAMPED_AHEAD, True, True),
+    (-(STALE_AFTER_SECONDS + 1), StaleReason.OLD, True, False),
+    (STALE_AFTER_SECONDS + 1, StaleReason.STAMPED_AHEAD, True, True),
 ])
 def test_the_flags_are_read_from_the_one_reason(offset, reason, stale, ahead):
     evaluation = _aged("stability_within", (NOW + timedelta(seconds=offset)).isoformat())
@@ -423,7 +457,7 @@ def test_the_flags_are_read_from_the_one_reason(offset, reason, stale, ahead):
 def test_an_undated_evaluation_is_stale_not_stamped_ahead():
     evaluation = _aged("stability_within", "not a date")
     assert (evaluation.stale_reason, evaluation.stale, evaluation.stamped_ahead) == (
-        STALE_UNDATED, True, False,
+        StaleReason.UNDATED, True, False,
     )
 
 
@@ -487,7 +521,7 @@ def test_an_old_row_beats_a_skewed_one():
     skewed = _row("2099-01-01T00:00:00+00:00", "jte-a-skewed")
     for rows in ([old, skewed], [skewed, old]):
         evaluation = _newest(rows)
-        assert (evaluation.assessment_id, evaluation.stale_reason) == ("jte-z-old", STALE_OLD)
+        assert (evaluation.assessment_id, evaluation.stale_reason) == ("jte-z-old", StaleReason.OLD)
 
 
 def test_an_unreadable_stamp_does_not_hide_a_readable_one():

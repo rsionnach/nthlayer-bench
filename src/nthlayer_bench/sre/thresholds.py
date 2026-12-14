@@ -22,6 +22,7 @@ health [opensrm-gu9p].
 """
 from __future__ import annotations
 
+import enum
 import numbers
 from dataclasses import dataclass
 from datetime import datetime
@@ -50,10 +51,14 @@ _NOT_EVALUABLE_RANK = _STATUS_RANK["not_evaluable"]
 WORKERS_DEFAULT_HEARTBEAT_SECONDS = 3600.0
 STALE_AFTER_SECONDS = 2 * WORKERS_DEFAULT_HEARTBEAT_SECONDS
 
-# Why an evaluation is stale (ThresholdEvaluation.stale_reason).
-STALE_OLD = "old"
-STALE_STAMPED_AHEAD = "stamped_ahead"
-STALE_UNDATED = "undated"
+
+class StaleReason(enum.Enum):
+    """Why an evaluation cannot be shown as current
+    (``ThresholdEvaluation.stale_reason``; see :func:`stale_reason_for`)."""
+
+    OLD = "old"
+    STAMPED_AHEAD = "stamped_ahead"
+    UNDATED = "undated"
 
 
 @dataclass
@@ -66,7 +71,7 @@ class ThresholdEvaluation:
     if it were current.
 
     ``stale_reason`` says why the evaluation cannot be shown as current
-    (see :func:`stale_reason`), or is None when it can; ``stale`` and
+    (see :func:`stale_reason_for`), or is None when it can; ``stale`` and
     ``stamped_ahead`` are read from it, so they cannot disagree.
     ``status`` stays what measure last reported."""
 
@@ -75,7 +80,7 @@ class ThresholdEvaluation:
     evaluated_at: str
     assessment_id: str
     outcome: ThresholdOutcome | None
-    stale_reason: str | None = None
+    stale_reason: StaleReason | None = None
 
     @property
     def stale(self) -> bool:
@@ -85,7 +90,7 @@ class ThresholdEvaluation:
     def stamped_ahead(self) -> bool:
         """Stale because its stamp is further ahead of now than the cutoff
         (clock skew), not because it is old."""
-        return self.stale_reason == STALE_STAMPED_AHEAD
+        return self.stale_reason is StaleReason.STAMPED_AHEAD
 
     @property
     def status(self) -> str:
@@ -121,7 +126,7 @@ def latest_evaluations(
     A row that is not a dict, or has no string ``service`` or
     ``data.threshold_key``, cannot be attributed to a threshold and is
     skipped. Each is marked stale against ``now`` (timezone-aware) by
-    :func:`is_stale`.
+    :func:`stale_reason_for`; ``stale_after`` must be at least 0.
 
     Newest is by the parsed ``created_at`` instant, then ``id``, so stamps
     written with different UTC offsets compare as times, not text. A row
@@ -131,6 +136,7 @@ def latest_evaluations(
     fresh evaluation [opensrm-69zv]."""
     if now.tzinfo is None:
         raise ValueError("now must be timezone-aware")
+    _check_stale_after(stale_after)
     newest: dict[tuple[str, str], dict] = {}
     for row in rows:
         if not isinstance(row, dict):
@@ -152,7 +158,7 @@ def latest_evaluations(
             evaluated_at=_str(row.get("created_at")),
             assessment_id=_str(row.get("id")),
             outcome=_parse_outcome(row["data"].get("outcome")),
-            stale_reason=stale_reason(
+            stale_reason=stale_reason_for(
                 row.get("created_at"), now=now, stale_after=stale_after
             ),
         )
@@ -161,37 +167,42 @@ def latest_evaluations(
     return sorted(evaluations, key=display_order)
 
 
-def stale_reason(
+def stale_reason_for(
     created_at: object, *, now: datetime, stale_after: float
-) -> str | None:
+) -> StaleReason | None:
     """Why an evaluation stamped ``created_at`` cannot be shown as current,
     or None when it can:
 
-    - ``STALE_UNDATED``: not an ISO 8601 string, so its age is unknown;
-    - ``STALE_OLD``: more than ``stale_after`` seconds before ``now``;
-    - ``STALE_STAMPED_AHEAD``: more than ``stale_after`` seconds after
+    - ``UNDATED``: not an ISO 8601 string, so its age is unknown;
+    - ``OLD``: more than ``stale_after`` seconds before ``now``;
+    - ``STAMPED_AHEAD``: more than ``stale_after`` seconds after
       ``now``. Up to that far ahead is clock skew and current; further
       ahead it is stale, so a skewed stamp cannot hold a row current
       forever [opensrm-gvtr].
 
-    A naive stamp is read as UTC (workers writes an aware one)."""
+    A naive stamp is read as UTC (workers writes an aware one).
+    ``stale_after`` must be at least 0: below it a stamp could be both too
+    old and too far ahead, and NaN would make every stamp current."""
+    _check_stale_after(stale_after)
     return _reason_for(parse_stamp(created_at), now, stale_after)
 
 
-def is_stale(created_at: object, *, now: datetime, stale_after: float) -> bool:
-    """Whether :func:`stale_reason` gives any reason."""
-    return stale_reason(created_at, now=now, stale_after=stale_after) is not None
+def _check_stale_after(stale_after: float) -> None:
+    if not stale_after >= 0:  # also refuses NaN
+        raise ValueError(f"stale_after must be at least 0, got {stale_after!r}")
 
 
-def _reason_for(stamp: datetime | None, now: datetime, stale_after: float) -> str | None:
-    """:func:`stale_reason` for a stamp already parsed."""
+def _reason_for(
+    stamp: datetime | None, now: datetime, stale_after: float
+) -> StaleReason | None:
+    """:func:`stale_reason_for` for a stamp already parsed."""
     if stamp is None:
-        return STALE_UNDATED
+        return StaleReason.UNDATED
     age = (now - stamp).total_seconds()
     if age > stale_after:
-        return STALE_OLD
+        return StaleReason.OLD
     if -age > stale_after:
-        return STALE_STAMPED_AHEAD
+        return StaleReason.STAMPED_AHEAD
     return None
 
 
@@ -240,12 +251,17 @@ def _parse_outcome(raw: object) -> ThresholdOutcome | None:
 # far ahead, and either beats one that cannot be read; then by instant,
 # then by id.
 _UNDATED_TIER, _STAMPED_AHEAD_TIER, _PAST_OR_NEAR_TIER = 0, 1, 2
-_TIER = {STALE_UNDATED: _UNDATED_TIER, STALE_STAMPED_AHEAD: _STAMPED_AHEAD_TIER}
+_TIER = {
+    StaleReason.UNDATED: _UNDATED_TIER,
+    StaleReason.STAMPED_AHEAD: _STAMPED_AHEAD_TIER,
+    StaleReason.OLD: _PAST_OR_NEAR_TIER,
+    None: _PAST_OR_NEAR_TIER,
+}
 
 
 def _recency(row: dict, now: datetime, stale_after: float) -> tuple[int, datetime, str]:
     stamp = parse_stamp(row.get("created_at"))
-    tier = _TIER.get(_reason_for(stamp, now, stale_after), _PAST_OR_NEAR_TIER)
+    tier = _TIER[_reason_for(stamp, now, stale_after)]
     return (tier, stamp or UNDATED, _str(row.get("id")))
 
 
@@ -336,12 +352,10 @@ def evaluation_detail_lines(evaluation: ThresholdEvaluation) -> list[str]:
 __all__ = [
     "ASSESSMENT_KIND",
     "STALE_AFTER_SECONDS",
-    "STALE_OLD",
-    "STALE_STAMPED_AHEAD",
-    "STALE_UNDATED",
     "UNREADABLE",
     "WORKERS_DEFAULT_HEARTBEAT_SECONDS",
     "BreachingBound",
+    "StaleReason",
     "ThresholdEvaluation",
     "describe_bound",
     "describe_breaching_bound",
@@ -349,9 +363,8 @@ __all__ = [
     "display_order",
     "evaluation_detail_lines",
     "format_value",
-    "is_stale",
-    "stale_reason",
     "latest_evaluations",
     "one_line",
     "parse_breaching_bounds",
+    "stale_reason_for",
 ]
