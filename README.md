@@ -19,6 +19,7 @@ The operator's window into the NthLayer runtime. SREs use it to triage cases, fo
 
 ```bash
 nthlayer-bench --core-url http://localhost:8000   # launch TUI
+nthlayer-bench --operator alice                    # record your notes and rejects as alice
 nthlayer-bench -V                                  # print version
 ```
 

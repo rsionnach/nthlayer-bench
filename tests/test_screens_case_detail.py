@@ -182,3 +182,40 @@ async def test_case_detail_screen_mounts_reasoning_capture_panel():
             panels = list(screen.query(ReasoningCapturePanel))
             assert len(panels) == 1
             assert panels[0]._case_id == "case-123"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("operator", "author"), [
+    (None, "operator"),
+    ("alice", "alice"),
+])
+async def test_case_detail_notes_are_authored_by_the_operator(operator, author):
+    """opensrm-4ohq: the reasoning-capture panel writes notes as the app's
+    operator (the role label on an app that has none)."""
+    from nthlayer_bench.widgets.reasoning_capture import ReasoningCapturePanel
+
+    screen = CaseDetailScreen(AsyncMock(), "case-123")
+    app = _Harness(screen)
+    if operator is not None:
+        app.operator = operator
+    submit_mock = AsyncMock()
+    with patch(
+        "nthlayer_bench.widgets.case_brief.build_paging_brief",
+        new=AsyncMock(return_value=_make_brief()),
+    ), patch(
+        "nthlayer_bench.widgets.reasoning_capture.fetch_operator_notes",
+        new=AsyncMock(return_value=[]),
+    ), patch(
+        "nthlayer_bench.widgets.reasoning_capture.submit_operator_note",
+        new=submit_mock,
+    ):
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            panel = screen.query_one(ReasoningCapturePanel)
+            from textual.widgets import Input
+
+            note_input = panel.query_one("#note-input", Input)
+            note_input.value = "looked at the deploy"
+            await note_input.action_submit()
+            await pilot.pause()
+    assert submit_mock.await_args.kwargs["author"] == author

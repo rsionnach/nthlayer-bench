@@ -47,6 +47,7 @@ from nthlayer_bench.sre.brief import (
     CaseNotFoundError,
     CoreUnreachableError,
 )
+from nthlayer_bench.sre.operator_identity import DEFAULT_OPERATOR
 
 
 @dataclass
@@ -148,7 +149,8 @@ def _to_operator_note(verdict: dict, case_id: str) -> OperatorNote:
 # Write path                                                           #
 # ------------------------------------------------------------------ #
 
-DEFAULT_AUTHOR = "operator"
+# The operator role label (opensrm-4ohq owns it in operator_identity).
+DEFAULT_AUTHOR = DEFAULT_OPERATOR
 
 
 def build_operator_note_verdict(

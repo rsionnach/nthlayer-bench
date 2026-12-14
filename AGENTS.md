@@ -25,6 +25,7 @@ uv run pytest -k "<expr>" -v           # single test by name
 uv run ruff check src/ tests/          # lint
 nthlayer-bench --core-url http://localhost:8000        # start the TUI
 nthlayer-bench --case-id <id> --core-url <url>         # deep-link to a case
+nthlayer-bench --operator <name>                       # or NTHLAYER_OPERATOR=<name>
 ```
 
 Ecosystem testing conventions: [../nthlayer/docs/testing.md](../nthlayer/docs/testing.md).

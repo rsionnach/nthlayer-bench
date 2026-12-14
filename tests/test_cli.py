@@ -45,3 +45,49 @@ class TestValidateCaseId:
         and rejected to keep operator intent unambiguous."""
         with pytest.raises(SystemExit):
             _validate_case_id("..foo")
+
+
+class TestOperatorFlag:
+    """``--operator`` reaches BenchApp (opensrm-4ohq); a bad name exits."""
+
+    def _main(self, monkeypatch, argv, env=None):
+        from unittest.mock import MagicMock
+
+        from nthlayer_bench import cli
+
+        monkeypatch.setattr("sys.argv", ["nthlayer-bench", *argv])
+        monkeypatch.delenv("NTHLAYER_OPERATOR", raising=False)
+        for key, value in (env or {}).items():
+            monkeypatch.setenv(key, value)
+        bench_app = MagicMock()
+        # main imports BenchApp inside the function: patch it at its source.
+        monkeypatch.setattr("nthlayer_bench.app.BenchApp", bench_app)
+        cli.main()
+        return bench_app
+
+    def test_flag_is_passed_to_the_app(self, monkeypatch):
+        bench_app = self._main(monkeypatch, ["--operator", " alice "])
+        assert bench_app.call_args.kwargs["operator"] == "alice"
+        bench_app.return_value.run.assert_called_once_with()
+
+    def test_env_var_is_used_without_the_flag(self, monkeypatch):
+        bench_app = self._main(monkeypatch, [], env={"NTHLAYER_OPERATOR": "bob"})
+        assert bench_app.call_args.kwargs["operator"] == "bob"
+
+    def test_flag_beats_the_env_var(self, monkeypatch):
+        bench_app = self._main(monkeypatch, ["--operator", "alice"],
+                               env={"NTHLAYER_OPERATOR": "bob"})
+        assert bench_app.call_args.kwargs["operator"] == "alice"
+
+    def test_neither_gives_the_role_label(self, monkeypatch):
+        bench_app = self._main(monkeypatch, [])
+        assert bench_app.call_args.kwargs["operator"] == "operator"
+
+    @pytest.mark.parametrize(("argv", "env"), [
+        (["--operator", "alice\nsmith"], {}),
+        ([], {"NTHLAYER_OPERATOR": "alice\x1b[31m"}),
+    ])
+    def test_a_non_printable_name_exits_before_the_app_starts(self, monkeypatch, argv, env):
+        with pytest.raises(SystemExit) as caught:
+            self._main(monkeypatch, argv, env=env)
+        assert isinstance(caught.value.code, str)
