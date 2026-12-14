@@ -6,6 +6,24 @@ across the ecosystem under the v1.5 epic plan; we did not reconstruct phase-by-p
 git history because that history did not exist as commits at the time the work
 was being done. This narrative is the honest substitute.
 
+## [1.10.0](https://github.com/rsionnach/nthlayer-bench/compare/v1.9.0...v1.10.0) (2026-12-14)
+
+
+### Features
+
+* Bench operator identity from --operator (opensrm-4ohq) ([b567e24](https://github.com/rsionnach/nthlayer-bench/commit/b567e2444813de8c16d7dc280632de15b0f9d01c))
+* hash the Bench operator in core by default (opensrm-mww9) ([559e907](https://github.com/rsionnach/nthlayer-bench/commit/559e907259a0a9de3bf31f64ee9e9f731557d9c8))
+
+
+### Bug Fixes
+
+* advisory fold-ins for the operator identity (opensrm-4ohq) ([448daee](https://github.com/rsionnach/nthlayer-bench/commit/448daeef1f407ce91091835b3afcec15c27255ff))
+
+
+### Code Refactoring
+
+* name BenchApp's identity, clarify hashing (opensrm-mww9) ([dc23b00](https://github.com/rsionnach/nthlayer-bench/commit/dc23b0058dd6c1601c7083f5104cb760f5c81932))
+
 ## [1.9.0](https://github.com/rsionnach/nthlayer-bench/compare/v1.8.0...v1.9.0) (2026-12-14)
 
 
