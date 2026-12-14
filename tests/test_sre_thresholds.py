@@ -370,3 +370,11 @@ def test_a_stale_row_ranks_with_not_evaluable_and_keeps_its_status():
         ("d-stale", "within", True),
         ("e-fresh", "within", False),
     ]
+
+
+def test_staleness_names_are_exported():
+    import nthlayer_bench.sre.thresholds as thresholds
+
+    assert {"STALE_AFTER_SECONDS", "WORKERS_DEFAULT_HEARTBEAT_SECONDS", "is_stale"} <= set(
+        thresholds.__all__
+    )

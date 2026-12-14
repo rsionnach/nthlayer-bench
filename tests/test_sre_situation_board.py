@@ -680,11 +680,21 @@ async def test_stale_after_is_passed_through():
 
 @pytest.mark.asyncio
 async def test_default_now_is_the_real_time():
-    # Without now the board ages rows against the real time: a row from 2001 is stale.
-    rows = [evaluation_assessment("stability_within", created_at="2001-01-01T00:00:00+00:00")]
+    # Without now the board ages rows against the real time: a row stamped a
+    # minute ago, as workers stamps it (datetime.now(UTC).isoformat()), is
+    # current; a row from 2001 is stale. Both sides, since a stamp too far
+    # either side of now is stale [opensrm-gvtr].
+    recent = (datetime.now(UTC) - timedelta(minutes=1)).isoformat()
+    rows = [
+        evaluation_assessment("stability_within", service="a-recent", created_at=recent),
+        evaluation_assessment("stability_within", service="b-old",
+                              created_at="2001-01-01T00:00:00+00:00"),
+    ]
     client = _make_client(portfolio_rows=[], breach_rows=[], cases=[], threshold_rows=rows)
     view = await fetch_situation_board(client)
-    assert [e.stale for e in view.thresholds] == [True]
+    assert sorted((e.service, e.stale) for e in view.thresholds) == [
+        ("a-recent", False), ("b-old", True),
+    ]
 
 
 def test_render_marks_a_stale_evaluation_with_its_last_status():
