@@ -35,10 +35,6 @@ from nthlayer_bench.sre.thresholds import latest_evaluations
 NOW = datetime(2026, 12, 12, 10, 30, tzinfo=UTC)
 
 
-def _clock() -> datetime:
-    return NOW
-
-
 def _portfolio_assessment(**counts: int) -> dict:
     data = {
         "total_services": counts.get("total_services", 0),
@@ -139,7 +135,7 @@ async def test_latest_portfolio_assessment_projected_into_snapshot():
     )
     client = _make_client(portfolio_rows=[portfolio], breach_rows=[], cases=[])
 
-    view = await fetch_situation_board(client, clock=_clock)
+    view = await fetch_situation_board(client, now=NOW)
 
     assert view.portfolio is not None
     assert view.portfolio.total_services == 5
@@ -156,7 +152,7 @@ async def test_no_portfolio_assessment_yields_none_snapshot():
     Caller renders 'Waiting for portfolio data.' rather than fabricating
     counts from nothing."""
     client = _make_client(portfolio_rows=[], breach_rows=[], cases=[])
-    view = await fetch_situation_board(client, clock=_clock)
+    view = await fetch_situation_board(client, now=NOW)
     assert view.portfolio is None
 
 
@@ -168,7 +164,7 @@ async def test_malformed_portfolio_payload_yields_none_snapshot():
     bad = {"id": "asm-bad", "kind": "portfolio_status", "created_at": "x",
            "data": {"total_services": "five"}}
     client = _make_client(portfolio_rows=[bad], breach_rows=[], cases=[])
-    view = await fetch_situation_board(client, clock=_clock)
+    view = await fetch_situation_board(client, now=NOW)
     assert view.portfolio is None
 
 
@@ -184,7 +180,7 @@ async def test_missing_count_fields_default_to_zero():
         "data": {"total_services": 3},  # only total, no per-status counts
     }
     client = _make_client(portfolio_rows=[minimal], breach_rows=[], cases=[])
-    view = await fetch_situation_board(client, clock=_clock)
+    view = await fetch_situation_board(client, now=NOW)
     assert view.portfolio is not None
     assert view.portfolio.total_services == 3
     assert view.portfolio.healthy == 0
@@ -211,7 +207,7 @@ async def test_recent_breaches_sorted_newest_first():
         cases=[],
     )
 
-    view = await fetch_situation_board(client, clock=_clock)
+    view = await fetch_situation_board(client, now=NOW)
 
     assert [b.verdict_id for b in view.recent_breaches] == ["vrd-new", "vrd-old"]
 
@@ -225,7 +221,7 @@ async def test_breach_event_extracts_service_summary_severity():
     )
     client = _make_client(portfolio_rows=[], breach_rows=[breach], cases=[])
 
-    view = await fetch_situation_board(client, clock=_clock)
+    view = await fetch_situation_board(client, now=NOW)
     event = view.recent_breaches[0]
 
     assert event.service == "payment-api"
@@ -238,7 +234,7 @@ async def test_breach_event_severity_none_when_missing():
     breach = _breach_verdict(severity=None)
     client = _make_client(portfolio_rows=[], breach_rows=[breach], cases=[])
 
-    view = await fetch_situation_board(client, clock=_clock)
+    view = await fetch_situation_board(client, now=NOW)
 
     assert view.recent_breaches[0].severity is None
 
@@ -251,7 +247,7 @@ async def test_breach_event_severity_none_when_non_string():
     breach["metadata"]["custom"]["severity"] = 2  # int
     client = _make_client(portfolio_rows=[], breach_rows=[breach], cases=[])
 
-    view = await fetch_situation_board(client, clock=_clock)
+    view = await fetch_situation_board(client, now=NOW)
 
     assert view.recent_breaches[0].severity is None
 
@@ -263,7 +259,7 @@ async def test_breach_summary_falls_back_to_judgment_reasoning():
     breach["judgment"]["reasoning"] = "fallback reasoning text"
     client = _make_client(portfolio_rows=[], breach_rows=[breach], cases=[])
 
-    view = await fetch_situation_board(client, clock=_clock)
+    view = await fetch_situation_board(client, now=NOW)
 
     assert view.recent_breaches[0].summary == "fallback reasoning text"
 
@@ -271,7 +267,7 @@ async def test_breach_summary_falls_back_to_judgment_reasoning():
 @pytest.mark.asyncio
 async def test_no_breaches_yields_empty_list():
     client = _make_client(portfolio_rows=[], breach_rows=[], cases=[])
-    view = await fetch_situation_board(client, clock=_clock)
+    view = await fetch_situation_board(client, now=NOW)
     assert view.recent_breaches == []
 
 
@@ -289,10 +285,24 @@ async def test_queue_section_reuses_case_bench_fetch():
     ]
     client = _make_client(portfolio_rows=[], breach_rows=[], cases=cases)
 
-    view = await fetch_situation_board(client, clock=_clock)
+    view = await fetch_situation_board(client, now=NOW)
 
     assert len(view.queue.flat) == 1
     assert view.queue.flat[0].case_id == "c-1"
+
+
+@pytest.mark.asyncio
+async def test_queue_ages_against_the_same_now_as_thresholds():
+    """One refresh reads one time: the queue's case ages are taken against
+    the ``now`` the thresholds are aged against [opensrm-gvtr]."""
+    created = NOW - timedelta(minutes=42)
+    cases = [
+        {"id": "c-1", "priority": "P1", "service": "fraud-detect", "state": "pending",
+         "created_at": created.isoformat(), "underlying_verdict": "v"},
+    ]
+    client = _make_client(portfolio_rows=[], breach_rows=[], cases=cases)
+    view = await fetch_situation_board(client, now=NOW)
+    assert [c.age_minutes for c in view.queue.flat] == [42]
 
 
 # ------------------------------------------------------------------ #
@@ -303,14 +313,14 @@ async def test_queue_section_reuses_case_bench_fetch():
 async def test_portfolio_connection_failed_raises_core_unreachable():
     client = _make_client(portfolio_status=0, breach_rows=[], cases=[])
     with pytest.raises(CoreUnreachableError):
-        await fetch_situation_board(client, clock=_clock)
+        await fetch_situation_board(client, now=NOW)
 
 
 @pytest.mark.asyncio
 async def test_breach_connection_failed_raises_core_unreachable():
     client = _make_client(portfolio_rows=[], breach_status=0, cases=[])
     with pytest.raises(CoreUnreachableError):
-        await fetch_situation_board(client, clock=_clock)
+        await fetch_situation_board(client, now=NOW)
 
 
 @pytest.mark.asyncio
@@ -320,21 +330,21 @@ async def test_cases_connection_failed_raises_core_unreachable():
     so the situation-board widget's catch covers it)."""
     client = _make_client(portfolio_rows=[], breach_rows=[], cases_status=0)
     with pytest.raises(CoreUnreachableError):
-        await fetch_situation_board(client, clock=_clock)
+        await fetch_situation_board(client, now=NOW)
 
 
 @pytest.mark.asyncio
 async def test_portfolio_other_error_raises_situation_board_error():
     client = _make_client(portfolio_status=500, breach_rows=[], cases=[])
     with pytest.raises(SituationBoardError):
-        await fetch_situation_board(client, clock=_clock)
+        await fetch_situation_board(client, now=NOW)
 
 
 @pytest.mark.asyncio
 async def test_breach_other_error_raises_situation_board_error():
     client = _make_client(portfolio_rows=[], breach_status=500, cases=[])
     with pytest.raises(SituationBoardError):
-        await fetch_situation_board(client, clock=_clock)
+        await fetch_situation_board(client, now=NOW)
 
 
 # ------------------------------------------------------------------ #
@@ -352,7 +362,7 @@ async def test_non_dict_portfolio_row_returns_none_snapshot():
         breach_rows=[],
         cases=[],
     )
-    view = await fetch_situation_board(client, clock=_clock)
+    view = await fetch_situation_board(client, now=NOW)
     assert view.portfolio is None
 
 
@@ -367,7 +377,7 @@ async def test_non_dict_portfolio_data_payload_returns_none_snapshot():
         "data": ["not", "a", "dict"],
     }
     client = _make_client(portfolio_rows=[bad], breach_rows=[], cases=[])
-    view = await fetch_situation_board(client, clock=_clock)
+    view = await fetch_situation_board(client, now=NOW)
     assert view.portfolio is None
 
 
@@ -381,7 +391,7 @@ async def test_non_dict_breach_row_dropped_silently():
         breach_rows=[good, "not_a_dict", None],
         cases=[],
     )
-    view = await fetch_situation_board(client, clock=_clock)
+    view = await fetch_situation_board(client, now=NOW)
     assert [b.verdict_id for b in view.recent_breaches] == ["vrd-good"]
 
 
@@ -400,7 +410,7 @@ async def test_breach_with_non_dict_subject_judgment_metadata_does_not_crash():
         "metadata": None,
     }
     client = _make_client(portfolio_rows=[], breach_rows=[weird], cases=[])
-    view = await fetch_situation_board(client, clock=_clock)
+    view = await fetch_situation_board(client, now=NOW)
     event = view.recent_breaches[0]
     assert event.verdict_id == "vrd-weird"
     assert event.service == "fraud-detect"  # top-level service still surfaces
@@ -421,7 +431,7 @@ async def test_portfolio_counts_not_validated_against_total():
         exhausted_count=0,
     )
     client = _make_client(portfolio_rows=[misaligned], breach_rows=[], cases=[])
-    view = await fetch_situation_board(client, clock=_clock)
+    view = await fetch_situation_board(client, now=NOW)
     assert view.portfolio is not None
     assert view.portfolio.total_services == 5
     assert view.portfolio.healthy == 10  # surfaced as-is, no clamping
@@ -524,7 +534,7 @@ async def test_threshold_evaluations_fetched_by_kind_and_projected():
     rows = [evaluation_assessment(name) for name in THRESHOLD_CASES]
     client = _make_client(portfolio_rows=[], breach_rows=[], cases=[], threshold_rows=rows)
 
-    view = await fetch_situation_board(client, clock=_clock)
+    view = await fetch_situation_board(client, now=NOW)
 
     client.get_assessments.assert_any_await(
         kind="judgment_threshold_evaluation", limit=sb.THRESHOLD_SCAN_LIMIT
@@ -541,7 +551,7 @@ async def test_threshold_evaluations_fetched_by_kind_and_projected():
 @pytest.mark.asyncio
 async def test_no_threshold_evaluations_yields_empty_list():
     client = _make_client(portfolio_rows=[], breach_rows=[], cases=[], threshold_rows=[])
-    view = await fetch_situation_board(client, clock=_clock)
+    view = await fetch_situation_board(client, now=NOW)
     assert view.thresholds == []
     assert view.thresholds_truncated is False
 
@@ -551,7 +561,7 @@ async def test_threshold_scan_that_fills_its_limit_is_marked_truncated(monkeypat
     monkeypatch.setattr(sb, "THRESHOLD_SCAN_LIMIT", 2)
     rows = [evaluation_assessment(name) for name in THRESHOLD_CASES[:2]]
     client = _make_client(portfolio_rows=[], breach_rows=[], cases=[], threshold_rows=rows)
-    view = await fetch_situation_board(client, clock=_clock)
+    view = await fetch_situation_board(client, now=NOW)
     assert view.thresholds_truncated is True
     client.get_assessments.assert_any_await(kind="judgment_threshold_evaluation", limit=2)
 
@@ -561,7 +571,7 @@ async def test_threshold_scan_below_its_limit_is_not_truncated(monkeypatch):
     monkeypatch.setattr(sb, "THRESHOLD_SCAN_LIMIT", 3)
     rows = [evaluation_assessment(name) for name in THRESHOLD_CASES[:2]]
     client = _make_client(portfolio_rows=[], breach_rows=[], cases=[], threshold_rows=rows)
-    view = await fetch_situation_board(client, clock=_clock)
+    view = await fetch_situation_board(client, now=NOW)
     assert view.thresholds_truncated is False
 
 
@@ -569,21 +579,21 @@ async def test_threshold_scan_below_its_limit_is_not_truncated(monkeypatch):
 async def test_threshold_connection_failed_raises_core_unreachable():
     client = _make_client(portfolio_rows=[], breach_rows=[], cases=[], threshold_status=0)
     with pytest.raises(CoreUnreachableError):
-        await fetch_situation_board(client, clock=_clock)
+        await fetch_situation_board(client, now=NOW)
 
 
 @pytest.mark.asyncio
 async def test_threshold_other_error_raises_situation_board_error():
     client = _make_client(portfolio_rows=[], breach_rows=[], cases=[], threshold_status=500)
     with pytest.raises(SituationBoardError):
-        await fetch_situation_board(client, clock=_clock)
+        await fetch_situation_board(client, now=NOW)
 
 
 @pytest.mark.asyncio
 async def test_threshold_breach_event_carries_breaching_bounds():
     verdict = threshold_breach_verdict("segments_breach")
     client = _make_client(portfolio_rows=[], breach_rows=[verdict], cases=[])
-    view = await fetch_situation_board(client, clock=_clock)
+    view = await fetch_situation_board(client, now=NOW)
     (event,) = view.recent_breaches
     assert event.summary == case("segments_breach")["summary"]
     assert event.severity == "high"
@@ -595,7 +605,7 @@ async def test_threshold_breach_event_carries_breaching_bounds():
 @pytest.mark.asyncio
 async def test_slo_breach_event_has_no_breaching_bounds():
     client = _make_client(portfolio_rows=[], breach_rows=[_breach_verdict()], cases=[])
-    view = await fetch_situation_board(client, clock=_clock)
+    view = await fetch_situation_board(client, now=NOW)
     (event,) = view.recent_breaches
     assert event.breaching_bounds == []
 
@@ -648,13 +658,13 @@ class TestRenderThresholds:
 # ------------------------------------------------------------------ #
 
 @pytest.mark.asyncio
-async def test_threshold_evaluations_are_aged_against_the_injected_clock():
+async def test_threshold_evaluations_are_aged_against_the_given_now():
     rows = [evaluation_assessment("stability_within")]  # created 10:00
     client = _make_client(portfolio_rows=[], breach_rows=[], cases=[], threshold_rows=rows)
     late = NOW + timedelta(seconds=sb.STALE_AFTER_SECONDS)  # 10:30 + 2h
 
-    fresh = await fetch_situation_board(client, clock=_clock)
-    stale = await fetch_situation_board(client, clock=lambda: late)
+    fresh = await fetch_situation_board(client, now=NOW)
+    stale = await fetch_situation_board(client, now=late)
 
     assert [e.stale for e in fresh.thresholds] == [False]
     assert [(e.stale, e.status) for e in stale.thresholds] == [(True, "within")]
@@ -664,13 +674,13 @@ async def test_threshold_evaluations_are_aged_against_the_injected_clock():
 async def test_stale_after_is_passed_through():
     rows = [evaluation_assessment("stability_within")]  # 30 minutes old at NOW
     client = _make_client(portfolio_rows=[], breach_rows=[], cases=[], threshold_rows=rows)
-    view = await fetch_situation_board(client, clock=_clock, stale_after=60)
+    view = await fetch_situation_board(client, now=NOW, stale_after=60)
     assert [e.stale for e in view.thresholds] == [True]
 
 
 @pytest.mark.asyncio
-async def test_default_clock_is_the_real_time():
-    # Without a clock the board ages rows against now: a row from 2001 is stale.
+async def test_default_now_is_the_real_time():
+    # Without now the board ages rows against the real time: a row from 2001 is stale.
     rows = [evaluation_assessment("stability_within", created_at="2001-01-01T00:00:00+00:00")]
     client = _make_client(portfolio_rows=[], breach_rows=[], cases=[], threshold_rows=rows)
     view = await fetch_situation_board(client)

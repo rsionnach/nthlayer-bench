@@ -137,8 +137,10 @@ def is_stale(created_at: object, *, now: datetime, stale_after: float) -> bool:
     """Whether an evaluation stamped ``created_at`` is too old to show as
     current: older than ``stale_after`` seconds at ``now``, or a stamp that
     is not an ISO 8601 string (its age is unknown). A naive stamp is read
-    as UTC (workers writes an aware one); a stamp in the future is not
-    stale."""
+    as UTC (workers writes an aware one). A stamp ahead of ``now`` is
+    clock skew: up to ``stale_after`` ahead it is current, further ahead
+    it is stale, so a skewed or malformed stamp cannot hold a row
+    current forever [opensrm-gvtr]."""
     if not isinstance(created_at, str):
         return True
     try:
@@ -147,7 +149,7 @@ def is_stale(created_at: object, *, now: datetime, stale_after: float) -> bool:
         return True
     if stamp.tzinfo is None:
         stamp = stamp.replace(tzinfo=timezone.utc)
-    return (now - stamp).total_seconds() > stale_after
+    return abs((now - stamp).total_seconds()) > stale_after
 
 
 def display_order(evaluation: ThresholdEvaluation) -> tuple[int, str, str]:
@@ -280,7 +282,9 @@ def evaluation_detail_lines(evaluation: ThresholdEvaluation) -> list[str]:
 
 __all__ = [
     "ASSESSMENT_KIND",
+    "STALE_AFTER_SECONDS",
     "UNREADABLE",
+    "WORKERS_DEFAULT_HEARTBEAT_SECONDS",
     "BreachingBound",
     "ThresholdEvaluation",
     "describe_bound",
@@ -289,6 +293,7 @@ __all__ = [
     "display_order",
     "evaluation_detail_lines",
     "format_value",
+    "is_stale",
     "latest_evaluations",
     "one_line",
     "parse_breaching_bounds",
