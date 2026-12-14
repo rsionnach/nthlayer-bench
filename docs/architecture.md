@@ -138,7 +138,8 @@ src/nthlayer_bench/
   `INELIGIBLE_MESSAGES`, `OUTCOME_MESSAGES`, `RETRYABLE`,
   `describe_proposal`. Design under "Per-feature design".
 - `situation_board.py` — `fetch_situation_board(client,
-  breach_limit=10) -> SituationBoardView`;
+  breach_limit=10, clock=<UTC now>, stale_after=STALE_AFTER_SECONDS)
+  -> SituationBoardView`;
   `render_situation_board(view) -> str`. Dataclasses:
   `PortfolioSnapshot(total_services, healthy, warning, critical,
   exhausted, captured_at)`, `BreachEvent(verdict_id, service, summary,
@@ -152,7 +153,8 @@ src/nthlayer_bench/
   verdict_type=quality_breach), `fetch_case_bench`,
   `_fetch_threshold_evaluations` (GET /assessments
   kind=judgment_threshold_evaluation limit=THRESHOLD_SCAN_LIMIT=500;
-  truncated when the scan fills its limit). Cold start (empty
+  truncated when the scan fills its limit; aged against `clock()`,
+  injected so tests run frozen). Cold start (empty
   portfolio rows) → None, not an error. `_project_portfolio`: non-dict
   guard → None; `total_services` not int → None; missing counts via
   `_int_or_zero` → 0. `_to_breach_event`: `_safe_dict()` guards nested
@@ -173,13 +175,23 @@ src/nthlayer_bench/
   summary plus up to TOAST_BREACHING_ROWS=3 breaching rows and a count
   of the rest. Spec: opensrm-81rn.5, opensrm-56ks.
 - `thresholds.py` — judgment-threshold readouts shared by the two
-  modules above (opensrm-56ks). `latest_evaluations(rows)`: newest
+  modules above (opensrm-56ks). `latest_evaluations(rows, *, now,
+  stale_after=STALE_AFTER_SECONDS)`: newest
   `judgment_threshold_evaluation` per (service, data.threshold_key) by
   `(created_at, id)`, outcome parsed with nthlayer-common's
   `ThresholdOutcome.from_dict` (never re-implemented); an unparseable
   newest outcome is shown as `unreadable`, not replaced by an older row.
-  Display order breach > not_evaluable/unreadable > within (CORE
-  §5.5.6 E4). `parse_breaching_bounds(custom)` reads a threshold
+  Display order breach > not_evaluable/unreadable/stale > within (CORE
+  §5.5.6 E4). Stale (opensrm-gu9p): `ThresholdEvaluation.stale` when the
+  row's `created_at` is more than `STALE_AFTER_SECONDS` before `now`
+  (timezone-aware; a naive stamp read as UTC, a future one not stale) or
+  is not a readable ISO 8601 string. The cutoff is twice workers'
+  default measure heartbeat (2 x 3600s): measure re-emits each threshold
+  at least once a heartbeat, checked every 900s run, so a live row is at
+  most about 4,620s old at the defaults. Bench cannot see a deployment's
+  `MEASURE_THRESHOLD_HEARTBEAT`; a longer one needs a matching
+  `stale_after`. A stale row keeps its status, ranks with not_evaluable,
+  and the board shows it as `[stale, last <status>]`, never dropped. `parse_breaching_bounds(custom)` reads a threshold
   breach verdict's `metadata.custom.breaching_bounds` (rows `{bound,
   measured, limit[, segment]}`, workers `breach_readout`).
   `one_line()` escapes control characters in author-chosen names.
