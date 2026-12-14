@@ -14,6 +14,11 @@ from nthlayer_common.manifest import ThresholdOutcome
 from threshold_fixtures import SERVICE, breach_verdict, case, evaluation_assessment
 
 from nthlayer_bench.sre.thresholds import (
+    STALE_OLD,
+    STALE_STAMPED_AHEAD,
+    STALE_UNDATED,
+    is_stale,
+    stale_reason,
     STALE_AFTER_SECONDS,
     ThresholdEvaluation,
     UNREADABLE,
@@ -375,8 +380,50 @@ def test_a_stale_row_ranks_with_not_evaluable_and_keeps_its_status():
 def test_staleness_names_are_exported():
     import nthlayer_bench.sre.thresholds as thresholds
 
-    assert {"STALE_AFTER_SECONDS", "WORKERS_DEFAULT_HEARTBEAT_SECONDS", "is_stale"} <= set(
-        thresholds.__all__
+    assert {
+        "STALE_AFTER_SECONDS", "WORKERS_DEFAULT_HEARTBEAT_SECONDS", "is_stale",
+        "stale_reason", "STALE_OLD", "STALE_STAMPED_AHEAD", "STALE_UNDATED",
+    } <= set(thresholds.__all__)
+
+
+# ------------------------------------------------------------------ #
+# One stale reason (opensrm-1cg0)                                      #
+# ------------------------------------------------------------------ #
+
+@pytest.mark.parametrize(("offset", "reason"), [
+    (0, None),
+    (-STALE_AFTER_SECONDS, None),
+    (-(STALE_AFTER_SECONDS + 1), STALE_OLD),
+    (STALE_AFTER_SECONDS, None),
+    (STALE_AFTER_SECONDS + 1, STALE_STAMPED_AHEAD),
+])
+def test_stale_reason_at_the_cutoff(offset, reason):
+    stamp = (NOW + timedelta(seconds=offset)).isoformat()
+    assert stale_reason(stamp, now=NOW, stale_after=STALE_AFTER_SECONDS) == reason
+    assert is_stale(stamp, now=NOW, stale_after=STALE_AFTER_SECONDS) is (reason is not None)
+
+
+@pytest.mark.parametrize("stamp", ["not a date", "", None, 1765535400])
+def test_an_unreadable_stamp_is_undated(stamp):
+    assert stale_reason(stamp, now=NOW, stale_after=STALE_AFTER_SECONDS) == STALE_UNDATED
+
+
+@pytest.mark.parametrize(("offset", "reason", "stale", "ahead"), [
+    (0, None, False, False),
+    (-(STALE_AFTER_SECONDS + 1), STALE_OLD, True, False),
+    (STALE_AFTER_SECONDS + 1, STALE_STAMPED_AHEAD, True, True),
+])
+def test_the_flags_are_read_from_the_one_reason(offset, reason, stale, ahead):
+    evaluation = _aged("stability_within", (NOW + timedelta(seconds=offset)).isoformat())
+    assert (evaluation.stale_reason, evaluation.stale, evaluation.stamped_ahead) == (
+        reason, stale, ahead,
+    )
+
+
+def test_an_undated_evaluation_is_stale_not_stamped_ahead():
+    evaluation = _aged("stability_within", "not a date")
+    assert (evaluation.stale_reason, evaluation.stale, evaluation.stamped_ahead) == (
+        STALE_UNDATED, True, False,
     )
 
 
