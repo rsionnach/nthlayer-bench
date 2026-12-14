@@ -57,6 +57,12 @@ OPEN_CASE_STATES = frozenset({"pending", "leased"})
 PENDING = "pending"
 # How much of core's refusal reason the operator is shown.
 _REASON_LIMIT = 200
+
+# Core's 422 for an override whose outcome in effect is not open: its own
+# code since nthlayer-core 4.6.0 [opensrm-921s]; before that a
+# validation_error with no detail, still read so for an older core.
+_NOT_OPEN = "override_not_open"
+_LEGACY_NOT_OPEN = "validation_error"
 # One line per reject: core_reason is core's words (None unless core
 # refused), exc the exception type when the attempt raised (else None).
 _LOG_FORMAT = (
@@ -111,9 +117,9 @@ class RejectOutcome(enum.Enum):
     CLOSED = "closed"                          # override recorded, case resolved
     ALREADY_CLOSED = "already_closed"          # override recorded, case already resolved with another id
     OVERRIDE_CONFLICT = "override_conflict"    # 409: a different override already reversed it
-    PROPOSAL_NOT_PENDING = "proposal_not_pending"  # bare 422: outcome no longer pending
+    PROPOSAL_NOT_PENDING = "proposal_not_pending"  # 422 not open: see _is_not_open
     VERDICT_NOT_FOUND = "verdict_not_found"    # 404: verdict gone
-    REFUSED = "refused"                        # another 4xx, or a 422 with a detail (body refused)
+    REFUSED = "refused"                        # another 4xx, or any other 422 (body refused)
     UNREACHABLE = "unreachable"                # override not confirmed: transport or 5xx
     CASE_NOT_RESOLVED = "case_not_resolved"    # override recorded, resolve failed: retry
     CASE_NOT_FOUND = "case_not_found"          # override recorded, core has no such case
@@ -277,6 +283,15 @@ def _detail_text(detail: object) -> str | None:
     return None
 
 
+def _is_not_open(result: APIResult) -> bool:
+    """Whether core's 422 says the outcome in effect is not open: by its
+    code, or for a core before 4.6.0 by a validation_error with no detail
+    (its other validation_errors carry one)."""
+    if result.error == _NOT_OPEN:
+        return True
+    return result.error == _LEGACY_NOT_OPEN and _detail_text(result.detail) is None
+
+
 def _override_outcome(result: APIResult) -> RejectOutcome | None:
     """None when the override is recorded; else why it is not."""
     if result.ok:
@@ -284,14 +299,12 @@ def _override_outcome(result: APIResult) -> RejectOutcome | None:
     code = result.status_code
     if code == 409:
         return RejectOutcome.OVERRIDE_CONFLICT
-    if code == 422 and _detail_text(result.detail) is None:
-        # Core answers a bare 422 validation_error when the outcome is no
-        # longer open (nthlayer-core post_verdict_override).
+    if code == 422 and _is_not_open(result):
         return RejectOutcome.PROPOSAL_NOT_PENDING
     if code == 404:
         return RejectOutcome.VERDICT_NOT_FOUND
     if 400 <= code < 500:
-        # Includes a 422 with a detail: core refused the body itself
+        # Includes any other 422: core refused the body itself
         # (validation_error, invalid_json), and _core_reason shows why.
         return RejectOutcome.REFUSED
     return RejectOutcome.UNREACHABLE

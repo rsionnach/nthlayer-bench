@@ -300,7 +300,8 @@ class TestRejectAndClose:
 
     @pytest.mark.parametrize(("code", "error", "outcome"), [
         (409, "conflict", RejectOutcome.OVERRIDE_CONFLICT),
-        (422, "validation_error", RejectOutcome.PROPOSAL_NOT_PENDING),
+        (422, "override_not_open", RejectOutcome.PROPOSAL_NOT_PENDING),
+        (422, "validation_error", RejectOutcome.PROPOSAL_NOT_PENDING),  # core < 4.6.0
         (404, "verdict_not_found", RejectOutcome.VERDICT_NOT_FOUND),
         (400, "decision_id_mismatch", RejectOutcome.REFUSED),
         (0, "connection_failed", RejectOutcome.UNREACHABLE),
@@ -407,10 +408,14 @@ class TestCoreReason:
         client = _client(APIResult(ok=False, status_code=code, error=error, detail={"k": "v"}))
         assert (await reject_and_close(client, target, {})).core_reason is None
 
-    # Core's three 422 shapes (nthlayer-core server.py post_verdict_override
-    # and _parse_json_body; the str detail is common OverrideEvent.__post_init__):
-    # only OVERRIDE_NOT_OPEN's has no detail.
+    # Core's 422 shapes (nthlayer-core server.py post_verdict_override and
+    # _parse_json_body; the str detail is common OverrideEvent.__post_init__):
+    # OVERRIDE_NOT_OPEN is override_not_open with no detail since core 4.6.0
+    # [opensrm-921s], a validation_error with no detail before it.
     @pytest.mark.parametrize(("error", "detail", "outcome", "reason"), [
+        ("override_not_open", None, RejectOutcome.PROPOSAL_NOT_PENDING, None),
+        # Decided by the code: a detail core might add later changes nothing.
+        ("override_not_open", "outcome is confirmed", RejectOutcome.PROPOSAL_NOT_PENDING, None),
         ("validation_error", None, RejectOutcome.PROPOSAL_NOT_PENDING, None),
         ("validation_error", "OverrideEvent.reviewer is required (spec § 4)", RejectOutcome.REFUSED,
          "validation_error: OverrideEvent.reviewer is required (spec § 4)"),
@@ -422,8 +427,13 @@ class TestCoreReason:
         # Nor is a detail of another JSON type (common passes any through).
         ("validation_error", ["x"], RejectOutcome.PROPOSAL_NOT_PENDING, None),
         ("validation_error", True, RejectOutcome.PROPOSAL_NOT_PENDING, None),
+        # Only validation_error had the legacy no-detail meaning; any other
+        # 422 without a detail is a refusal, shown by its code.
+        ("invalid_json", None, RejectOutcome.REFUSED, "invalid_json"),
+        ("something_new", None, RejectOutcome.REFUSED, "something_new"),
+        (None, None, RejectOutcome.REFUSED, None),
     ])
-    async def test_422_is_split_by_detail(self, error, detail, outcome, reason):
+    async def test_422_is_split_by_code_then_detail(self, error, detail, outcome, reason):
         target = proposed_target(produced("remediation_proposed", 2))
         client = _client(APIResult(ok=False, status_code=422, error=error, detail=detail))
         result = await reject_and_close(client, target, {})
