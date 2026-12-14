@@ -16,7 +16,7 @@ verdict, as respond's ``Coordinator.reject`` treats it:
    ``resolution_id``.
 
 Nothing is executed and the Bench writes no verdict of its own. Rulings:
-Rob, 2026-12-12, recorded on opensrm-5rjv.
+2026-12-12, recorded on opensrm-5rjv.
 
 Which cases qualify (:func:`reject_target`): the case is open, and the
 newest verdict nthlayer-respond produced on its chain is a remediation
@@ -102,7 +102,7 @@ class RejectTarget:
     target: str | None
     confidence: float | None
     # The Bench's own reject override is already recorded and only the case
-    # resolve is left: a reject that failed halfway (Rob, 2026-12-13).
+    # resolve is left: a reject that failed halfway (opensrm-5rjv, 2026-12-13).
     override_recorded: bool = False
 
     @property

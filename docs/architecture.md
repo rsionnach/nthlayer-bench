@@ -568,7 +568,7 @@ In worker mode respond stops at AWAITING_APPROVAL whenever its
 remediation proposes an action, and nothing resumes it (opensrm-zcup);
 respond resolves only the cases of RESOLVED incidents, so the case stays
 open and learn's retrospective closes as `max_age`. The Bench can reject,
-not approve. Rulings: Rob, 2026-12-12, on opensrm-5rjv.
+not approve. Rulings: 2026-12-12, on opensrm-5rjv.
 
 - A reject is an override of the remediation verdict, as respond's
   `Coordinator.reject` treats it: `POST /verdicts/{id}/override`
@@ -612,8 +612,8 @@ not approve. Rulings: Rob, 2026-12-12, on opensrm-5rjv.
   retry gone, or Bench restarted) is finished: when the remediation's
   outcome in effect is the Bench's own `override-<id>` (action `reject`,
   `source_system` nthlayer-bench), `x` is resolve-only
-  (`override_recorded`), with no dialog and no new override (Rob,
-  2026-12-13). Anyone else's override still reads `NOT_PENDING`.
+  (`override_recorded`), with no dialog and no new override
+  (opensrm-5rjv, 2026-12-13). Anyone else's override still reads `NOT_PENDING`.
 - A refused override (`REFUSED`, another 4xx such as 400
   `decision_id_mismatch`) carries core's reason, `error` plus `detail`,
   escaped onto one line and capped at 200 characters; `outcome_message`
