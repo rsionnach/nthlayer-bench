@@ -378,3 +378,77 @@ def test_staleness_names_are_exported():
     assert {"STALE_AFTER_SECONDS", "WORKERS_DEFAULT_HEARTBEAT_SECONDS", "is_stale"} <= set(
         thresholds.__all__
     )
+
+
+# ------------------------------------------------------------------ #
+# Which row is newest (opensrm-69zv)                                   #
+# ------------------------------------------------------------------ #
+# Stamps are built as workers writes them (datetime.now(UTC).isoformat(),
+# measure/thresholds/phase.py); the skewed, offset and unreadable ones are
+# the defensive shapes.
+
+def _row(stamp: object, assessment_id: str) -> dict:
+    row = evaluation_assessment("stability_within", assessment_id=assessment_id)
+    row["created_at"] = stamp
+    return row
+
+
+def _ahead(seconds: float) -> str:
+    return (NOW + timedelta(seconds=seconds)).isoformat()
+
+
+def _newest(rows: list[dict]) -> ThresholdEvaluation:
+    (evaluation,) = latest_evaluations(rows, now=NOW)
+    return evaluation
+
+
+def test_a_skewed_row_does_not_hide_a_fresh_one():
+    fresh = _row(_ahead(-60), "jte-fresh")
+    skewed = _row("2099-01-01T00:00:00+00:00", "jte-skewed")
+    for rows in ([fresh, skewed], [skewed, fresh]):
+        evaluation = _newest(rows)
+        assert (evaluation.assessment_id, evaluation.stale, evaluation.stamped_ahead) == (
+            "jte-fresh", False, False,
+        )
+
+
+def test_a_skewed_row_alone_is_shown_stale_and_stamped_ahead():
+    evaluation = _newest([_row(_ahead(STALE_AFTER_SECONDS + 1), "jte-skewed")])
+    assert (evaluation.stale, evaluation.stamped_ahead, evaluation.status) == (
+        True, True, "within",
+    )
+
+
+def test_a_row_ahead_within_the_cutoff_still_counts_as_newest():
+    older = _row(_ahead(-60), "jte-older")
+    ahead = _row(_ahead(STALE_AFTER_SECONDS), "jte-ahead")
+    evaluation = _newest([ahead, older])
+    assert (evaluation.assessment_id, evaluation.stale, evaluation.stamped_ahead) == (
+        "jte-ahead", False, False,
+    )
+
+
+def test_an_old_stale_row_is_not_stamped_ahead():
+    evaluation = _newest([_row(_ahead(-(STALE_AFTER_SECONDS + 1)), "jte-old")])
+    assert (evaluation.stale, evaluation.stamped_ahead) == (True, False)
+
+
+def test_an_unreadable_stamp_does_not_hide_a_readable_one():
+    old = _row(_ahead(-(STALE_AFTER_SECONDS + 1)), "jte-old")
+    for unreadable in ("not a date", "", None, 1765535400):
+        evaluation = _newest([_row(unreadable, "jte-unreadable"), old])
+        assert evaluation.assessment_id == "jte-old"
+
+
+def test_a_skewed_stamp_beats_an_unreadable_one():
+    rows = [_row("not a date", "jte-unreadable"), _row(_ahead(STALE_AFTER_SECONDS + 1), "jte-skewed")]
+    evaluation = _newest(rows)
+    assert (evaluation.assessment_id, evaluation.stamped_ahead) == ("jte-skewed", True)
+
+
+def test_newest_compares_instants_not_text():
+    # 09:45-01:00 is 10:45 UTC, later than 10:15+00:00 though it sorts first as text.
+    utc = _row("2026-12-12T10:15:00+00:00", "jte-utc")
+    offset = _row("2026-12-12T09:45:00-01:00", "jte-offset")
+    assert _newest([utc, offset]).assessment_id == "jte-offset"
+    assert _newest([offset, utc]).assessment_id == "jte-offset"

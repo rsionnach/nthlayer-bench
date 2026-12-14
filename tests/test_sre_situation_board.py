@@ -697,6 +697,15 @@ async def test_default_now_is_the_real_time():
     ]
 
 
+def test_render_marks_a_row_stamped_ahead_of_now():
+    row = evaluation_assessment("stability_within", created_at="2099-01-01T00:00:00+00:00")
+    (evaluation,) = latest_evaluations([row], now=NOW)
+    view = SituationBoardView(thresholds=[evaluation])
+    text = render_situation_board(view)
+    assert "[stale, stamped ahead of now, within]" in text
+    assert "[stale, last within]" not in text
+
+
 def test_render_marks_a_stale_evaluation_with_its_last_status():
     (evaluation,) = latest_evaluations(
         [evaluation_assessment("stability_within")],

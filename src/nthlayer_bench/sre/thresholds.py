@@ -58,9 +58,11 @@ class ThresholdEvaluation:
     or replaced by an older evaluation, which would show a stale status as
     if it were current.
 
-    ``stale`` is True when the evaluation is older than the cutoff, or its
-    ``created_at`` cannot be read, so it cannot be shown as current;
-    ``status`` stays what measure last reported."""
+    ``stale`` is True when the evaluation is further than the cutoff from
+    now either way, or its ``created_at`` cannot be read, so it cannot be
+    shown as current; ``status`` stays what measure last reported.
+    ``stamped_ahead`` is True when it is stale because its stamp is
+    further ahead of now than the cutoff (clock skew), not old."""
 
     service: str
     threshold_key: str
@@ -68,6 +70,7 @@ class ThresholdEvaluation:
     assessment_id: str
     outcome: ThresholdOutcome | None
     stale: bool = False
+    stamped_ahead: bool = False
 
     @property
     def status(self) -> str:
@@ -102,9 +105,15 @@ def latest_evaluations(
 
     A row that is not a dict, or has no string ``service`` or
     ``data.threshold_key``, cannot be attributed to a threshold and is
-    skipped. Newest is by (created_at, id), the same tiebreak the breach
-    feed uses. Each is marked stale against ``now`` (timezone-aware) by
-    :func:`is_stale`."""
+    skipped. Each is marked stale against ``now`` (timezone-aware) by
+    :func:`is_stale`.
+
+    Newest is by the parsed ``created_at`` instant, then ``id``, so stamps
+    written with different UTC offsets compare as times, not text. A row
+    whose stamp is further ahead of ``now`` than ``stale_after`` (clock
+    skew) wins only when no row with a believable stamp exists, and a row
+    whose stamp cannot be read only when neither does: neither may hide a
+    fresh evaluation [opensrm-69zv]."""
     if now.tzinfo is None:
         raise ValueError("now must be timezone-aware")
     newest: dict[tuple[str, str], dict] = {}
@@ -117,7 +126,9 @@ def latest_evaluations(
         if not isinstance(service, str) or not isinstance(key, str):
             continue
         current = newest.get((service, key))
-        if current is None or _recency(row) > _recency(current):
+        if current is None or _recency(row, now, stale_after) > _recency(
+            current, now, stale_after
+        ):
             newest[(service, key)] = row
     evaluations = [
         ThresholdEvaluation(
@@ -127,6 +138,8 @@ def latest_evaluations(
             assessment_id=_str(row.get("id")),
             outcome=_parse_outcome(row["data"].get("outcome")),
             stale=is_stale(row.get("created_at"), now=now, stale_after=stale_after),
+            stamped_ahead=_stamped_ahead(
+                _parse_stamp(row.get("created_at")), now, stale_after),
         )
         for (service, key), row in newest.items()
     ]
@@ -134,22 +147,35 @@ def latest_evaluations(
 
 
 def is_stale(created_at: object, *, now: datetime, stale_after: float) -> bool:
-    """Whether an evaluation stamped ``created_at`` is too old to show as
-    current: older than ``stale_after`` seconds at ``now``, or a stamp that
-    is not an ISO 8601 string (its age is unknown). A naive stamp is read
-    as UTC (workers writes an aware one). A stamp ahead of ``now`` is
-    clock skew: up to ``stale_after`` ahead it is current, further ahead
-    it is stale, so a skewed or malformed stamp cannot hold a row
-    current forever [opensrm-gvtr]."""
-    if not isinstance(created_at, str):
+    """Whether an evaluation stamped ``created_at`` cannot be shown as
+    current: more than ``stale_after`` seconds from ``now`` either way, or
+    a stamp that is not an ISO 8601 string (its age is unknown). A naive
+    stamp is read as UTC (workers writes an aware one). A stamp ahead of
+    ``now`` is clock skew: up to ``stale_after`` ahead it is current,
+    further ahead it is stale, so a skewed stamp cannot hold a row current
+    forever [opensrm-gvtr]."""
+    stamp = _parse_stamp(created_at)
+    if stamp is None:
         return True
+    return abs((now - stamp).total_seconds()) > stale_after
+
+
+def _parse_stamp(created_at: object) -> datetime | None:
+    """``created_at`` as an aware datetime (naive read as UTC), or None
+    when it is not an ISO 8601 string."""
+    if not isinstance(created_at, str):
+        return None
     try:
         stamp = datetime.fromisoformat(created_at.replace("Z", "+00:00"))
     except ValueError:
-        return True
+        return None
     if stamp.tzinfo is None:
         stamp = stamp.replace(tzinfo=timezone.utc)
-    return abs((now - stamp).total_seconds()) > stale_after
+    return stamp
+
+
+def _stamped_ahead(stamp: datetime | None, now: datetime, stale_after: float) -> bool:
+    return stamp is not None and (stamp - now).total_seconds() > stale_after
 
 
 def display_order(evaluation: ThresholdEvaluation) -> tuple[int, str, str]:
@@ -192,8 +218,24 @@ def _parse_outcome(raw: object) -> ThresholdOutcome | None:
         return None
 
 
-def _recency(row: dict) -> tuple[str, str]:
-    return (_str(row.get("created_at")), _str(row.get("id")))
+# Which row of a threshold is "newest": a believable stamp beats a skewed
+# one, and either beats an unreadable one; then by instant, then by id.
+_UNREADABLE_STAMP, _SKEWED_STAMP, _BELIEVABLE_STAMP = 0, 1, 2
+_NO_INSTANT = datetime.min.replace(tzinfo=timezone.utc)
+
+
+def _recency(
+    row: dict, now: datetime, stale_after: float
+) -> tuple[int, datetime, str, str]:
+    created_at = row.get("created_at")
+    stamp = _parse_stamp(created_at)
+    if stamp is None:
+        tier = _UNREADABLE_STAMP
+    elif _stamped_ahead(stamp, now, stale_after):
+        tier = _SKEWED_STAMP
+    else:
+        tier = _BELIEVABLE_STAMP
+    return (tier, stamp or _NO_INSTANT, _str(created_at), _str(row.get("id")))
 
 
 def _str(value: object) -> str:
