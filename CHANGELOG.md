@@ -6,6 +6,18 @@ across the ecosystem under the v1.5 epic plan; we did not reconstruct phase-by-p
 git history because that history did not exist as commits at the time the work
 was being done. This narrative is the honest substitute.
 
+## [1.12.0](https://github.com/rsionnach/nthlayer-bench/compare/v1.11.0...v1.12.0) (2026-12-15)
+
+
+### Features
+
+* approve a remediation proposal from the Bench (opensrm-bjay) ([260c061](https://github.com/rsionnach/nthlayer-bench/commit/260c06100c730a7c44c590a7809d3bec85df4d96))
+
+
+### Code Refactoring
+
+* fold in the advisory notes · opensrm-bjay ([5505cc1](https://github.com/rsionnach/nthlayer-bench/commit/5505cc1231b5c87ad72745c1a2031d0b2899a102))
+
 ## [1.11.0](https://github.com/rsionnach/nthlayer-bench/compare/v1.10.0...v1.11.0) (2026-12-14)
 
 
