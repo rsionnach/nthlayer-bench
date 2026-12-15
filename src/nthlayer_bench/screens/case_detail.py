@@ -30,13 +30,16 @@ from nthlayer_common.api_client import CoreAPIClient
 from nthlayer_bench.screens.approve_proposal import ApproveProposalScreen
 from nthlayer_bench.screens.reject_proposal import RejectProposalScreen
 from nthlayer_bench.sre.brief import BriefError
-from nthlayer_bench.sre import remediation_approve
 from nthlayer_bench.sre.operator_identity import DEFAULT_OPERATOR, OperatorIdentity
 from nthlayer_bench.sre.remediation_approve import (
+    INELIGIBLE_MESSAGES as APPROVE_INELIGIBLE_MESSAGES,
+    RETRYABLE as APPROVE_RETRYABLE,
     ApproveOutcome,
     ApproveTarget,
+    approve,
     build_approval_verdict,
     load_approve_target,
+    outcome_message as approve_outcome_message,
 )
 from nthlayer_bench.sre.remediation_reject import (
     INELIGIBLE_MESSAGES,
@@ -282,7 +285,8 @@ class CaseDetailScreen(Screen):
             if isinstance(target, Ineligible):
                 # Approved, rejected or closed since: a stored retry is stale.
                 self._pending_approval = None
-                self.app.notify(INELIGIBLE_MESSAGES[target], severity="warning", markup=False)
+                self.app.notify(APPROVE_INELIGIBLE_MESSAGES[target], severity="warning",
+                                markup=False)
                 return
             pending = self._pending_approval
             if pending is not None and pending[0].remediation_id == target.remediation_id:
@@ -319,11 +323,11 @@ class CaseDetailScreen(Screen):
     async def _approve_write(self, target: ApproveTarget, verdict: dict) -> None:
         app = self.app
         try:
-            result = await remediation_approve.approve(self._client, target, verdict)
+            result = await approve(self._client, target, verdict)
             self.last_approve_outcome = result.outcome
             self._pending_approval = (
-                (target, verdict) if result.outcome in remediation_approve.RETRYABLE else None)
-            severity, message = remediation_approve.outcome_message(result)
+                (target, verdict) if result.outcome in APPROVE_RETRYABLE else None)
+            severity, message = approve_outcome_message(result)
             self.app.notify(message, severity=severity, markup=False)
         finally:
             self._release_decision(app)

@@ -6,7 +6,7 @@ approval gate is forced). Respond resolves only the cases of incidents that
 reach RESOLVED, so a case nobody decides stays open and learn's
 retrospective closes it as ``max_age`` at 24 hours. Since opensrm-zcup
 respond reads the decision from core; approving is ``remediation_approve``
-(opensrm-bjay), which shares :func:`respond_proposal` with this module.
+(opensrm-bjay). What the two share is ``remediation_proposal``.
 
 A reject is an override of the remediation verdict, as respond's
 ``Coordinator.reject`` treats it:
@@ -32,33 +32,27 @@ from __future__ import annotations
 
 import enum
 import logging
-import math
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
 from nthlayer_common.api_client import APIResult, CoreAPIClient
 
-from nthlayer_bench.sre.brief import (
-    BriefError,
-    _get_anchor,
-    _get_case,
-    _get_descendants,
+from nthlayer_bench.sre.reasoning_capture import DEFAULT_AUTHOR
+from nthlayer_bench.sre.remediation_proposal import (
+    SOURCE_SYSTEM,
+    Ineligible,
+    core_reason,
+    detail_text,
+    is_pending,
+    load_case_chain,
+    nonempty_str,
+    proposal_confidence,
+    respond_proposal,
 )
-from nthlayer_bench.sre.reasoning_capture import DEFAULT_AUTHOR, _require_anchor_id
-from nthlayer_bench.sre.stamps import UNDATED, parse_stamp
 from nthlayer_bench.sre.thresholds import one_line
 
-RESPOND_SYSTEM = "nthlayer-respond"
-REMEDIATION = "remediation"
 CORRECTED_ACTION = "reject"
-SOURCE_SYSTEM = "nthlayer-bench"
-# Core case states (pending, leased, resolved); resolve accepts either open one.
-OPEN_CASE_STATES = frozenset({"pending", "leased"})
-# Core and common's OPEN_FOR_OVERRIDE: the only outcome an override may reverse.
-PENDING = "pending"
-# How much of core's refusal reason the operator is shown.
-_REASON_LIMIT = 200
 
 # Core's 422 for an override whose outcome in effect is not open: its own
 # code since nthlayer-core 4.6.0 [opensrm-921s]; before that a
@@ -79,19 +73,6 @@ def _override_child_id(verdict_id: str) -> str:
     """The child core writes for an override of ``verdict_id``
     (nthlayer-core ``_override_child``)."""
     return f"override-{verdict_id}"
-
-
-class Ineligible(enum.Enum):
-    """Why a case offers no reject action."""
-
-    CASE_NOT_OPEN = "case_not_open"
-    NO_RESPOND_VERDICT = "no_respond_verdict"
-    NOT_REMEDIATION = "not_remediation"
-    NO_PROPOSED_ACTION = "no_proposed_action"
-    NOT_PENDING = "not_pending"
-    NO_SERVICE = "no_service"
-    # Approve only (opensrm-bjay): an approval child already names it.
-    ALREADY_APPROVED = "already_approved"
 
 
 @dataclass(frozen=True)
@@ -129,37 +110,6 @@ class RejectOutcome(enum.Enum):
     CASE_NOT_FOUND = "case_not_found"          # override recorded, core has no such case
 
 
-def _str(value: Any) -> str | None:
-    return value if isinstance(value, str) and value else None
-
-
-def _recency(verdict: dict) -> tuple[datetime, str]:
-    """Order by parsed ``created_at`` (a naive stamp read as UTC, a missing
-    or unparseable one oldest), then id, as core orders outcome children."""
-    return parse_stamp(verdict.get("created_at")) or UNDATED, verdict["id"]
-
-
-def _is_remediation(verdict: dict) -> bool:
-    subject = verdict.get("subject")
-    subject_type = subject.get("type") if isinstance(subject, dict) else None
-    return REMEDIATION in (verdict.get("type"), subject_type)
-
-
-def _is_pending(verdict: dict) -> bool:
-    derived = verdict.get("derived")
-    if isinstance(derived, dict) and derived.get("reversed") is True:
-        return False
-    outcome = verdict.get("outcome")
-    if outcome is None:
-        # common's from_dict reads a verdict with no outcome as pending, and
-        # core's override check does the same (nthlayer-core CLAUDE.md rule 3).
-        return True
-    if not isinstance(outcome, dict):
-        return False
-    status = outcome.get("status")
-    return status is None or status == PENDING
-
-
 def _rejected_by_bench(verdict: dict) -> bool:
     """True when the verdict's outcome in effect is the Bench's own reject:
     core's ``override-<id>`` child, ``action`` reject, ``source_system``
@@ -177,54 +127,6 @@ def _rejected_by_bench(verdict: dict) -> bool:
     )
 
 
-def _confidence(verdict: dict) -> float | None:
-    judgment = verdict.get("judgment")
-    value = judgment.get("confidence") if isinstance(judgment, dict) else None
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return None
-    value = float(value)
-    return value if math.isfinite(value) and 0.0 <= value <= 1.0 else None
-
-
-@dataclass(frozen=True)
-class Proposal:
-    """Respond's newest remediation verdict on a case, when it proposes an
-    action: what both the reject and the approve act on."""
-
-    verdict: dict
-    proposed_action: str
-    target: str | None
-
-
-def respond_proposal(case: dict, chain: list[dict]) -> Proposal | Ineligible:
-    """The proposal on an open case, whatever its outcome, or why there is
-    none. Shared by :func:`reject_target` and the approve
-    (``remediation_approve.approve_target``); each judges the outcome."""
-    if case.get("state") not in OPEN_CASE_STATES:
-        return Ineligible.CASE_NOT_OPEN
-
-    respond = [
-        v for v in chain
-        if isinstance(v, dict)
-        and _str(v.get("id")) is not None
-        and isinstance(v.get("producer"), dict)
-        and v["producer"].get("system") == RESPOND_SYSTEM
-    ]
-    if not respond:
-        return Ineligible.NO_RESPOND_VERDICT
-    newest = max(respond, key=_recency)
-    if not _is_remediation(newest):
-        return Ineligible.NOT_REMEDIATION
-
-    metadata = newest.get("metadata")
-    custom = metadata.get("custom") if isinstance(metadata, dict) else None
-    custom = custom if isinstance(custom, dict) else {}
-    proposed_action = _str(custom.get("proposed_action"))
-    if proposed_action is None:
-        return Ineligible.NO_PROPOSED_ACTION
-    return Proposal(newest, proposed_action, _str(custom.get("target")))
-
-
 def reject_target(
     case_id: str, case: dict, chain: list[dict],
 ) -> RejectTarget | Ineligible:
@@ -238,14 +140,14 @@ def reject_target(
     if isinstance(proposal, Ineligible):
         return proposal
     newest = proposal.verdict
-    if _is_pending(newest):
+    if is_pending(newest):
         override_recorded = False
     elif _rejected_by_bench(newest):
         override_recorded = True
     else:
         return Ineligible.NOT_PENDING
 
-    service = _str(newest.get("service")) or _str(case.get("service"))
+    service = nonempty_str(newest.get("service")) or nonempty_str(case.get("service"))
     if service is None:
         return Ineligible.NO_SERVICE
 
@@ -255,11 +157,11 @@ def reject_target(
         remediation_id=remediation_id,
         # Core matches the body's decision_id against the verdict's stored
         # one, else the verdict id (nthlayer-core CLAUDE.md rule 7).
-        decision_id=_str(newest.get("decision_id")) or remediation_id,
+        decision_id=nonempty_str(newest.get("decision_id")) or remediation_id,
         service=service,
         proposed_action=proposal.proposed_action,
         target=proposal.target,
-        confidence=_confidence(newest),
+        confidence=proposal_confidence(newest),
         override_recorded=override_recorded,
     )
 
@@ -296,25 +198,13 @@ def build_reject_override(
     return body
 
 
-def _detail_text(detail: object) -> str | None:
-    """Core's ``detail`` as text: a non-empty mapping as ``key=value``
-    pairs, a non-empty string as is, anything else None (common's client
-    passes any JSON type on). :func:`_override_outcome` and
-    :func:`_core_reason` both decide by it, so they cannot disagree."""
-    if isinstance(detail, dict) and detail:
-        return ", ".join(f"{one_line(k)}={one_line(v)}" for k, v in detail.items())
-    if isinstance(detail, str) and detail:
-        return detail
-    return None
-
-
 def _is_not_open(result: APIResult) -> bool:
     """Whether core's 422 says the outcome in effect is not open: by its
     code, or for a core before 4.6.0 by a validation_error with no detail
     (its other validation_errors carry one)."""
     if result.error == _NOT_OPEN:
         return True
-    return result.error == _LEGACY_NOT_OPEN and _detail_text(result.detail) is None
+    return result.error == _LEGACY_NOT_OPEN and detail_text(result.detail) is None
 
 
 def _override_outcome(result: APIResult) -> RejectOutcome | None:
@@ -330,7 +220,7 @@ def _override_outcome(result: APIResult) -> RejectOutcome | None:
         return RejectOutcome.VERDICT_NOT_FOUND
     if 400 <= code < 500:
         # Includes any other 422: core refused the body itself
-        # (validation_error, invalid_json), and _core_reason shows why.
+        # (validation_error, invalid_json), and core_reason shows why.
         return RejectOutcome.REFUSED
     return RejectOutcome.UNREACHABLE
 
@@ -345,37 +235,6 @@ class RejectResult:
     core_reason: str | None = None
 
 
-def _core_reason(result: APIResult) -> str | None:
-    """Core's refusal as one escaped, capped line: the ``error`` code, then
-    a ``detail`` mapping as ``key=value`` pairs or a ``detail`` string.
-    ``error`` is the raw body text when core's answer was not JSON."""
-    parts = [result.error] if isinstance(result.error, str) and result.error else []
-    detail = _detail_text(result.detail)
-    if detail is not None:
-        parts.append(detail)
-    if not parts:
-        return None
-    return _capped_one_line(": ".join(parts), _REASON_LIMIT)
-
-
-def _capped_one_line(text: str, limit: int) -> str:
-    """``one_line(text)`` in at most ``limit`` characters, cut between
-    escaped characters (never inside an escape like ``\\x1b``) and ended
-    with an ellipsis when cut."""
-    escaped = one_line(text)
-    if len(escaped) <= limit:
-        return escaped
-    kept: list[str] = []
-    used = 0
-    for ch in text:
-        unit = one_line(ch)
-        if used + len(unit) > limit - 1:
-            break
-        kept.append(unit)
-        used += len(unit)
-    return "".join(kept) + "…"
-
-
 async def _reject_and_close(
     client: CoreAPIClient,
     target: RejectTarget,
@@ -387,7 +246,7 @@ async def _reject_and_close(
         answer = await client.apply_override(target.remediation_id, override)
         override_outcome = _override_outcome(answer)
         if override_outcome is RejectOutcome.REFUSED:
-            return RejectResult(override_outcome, _core_reason(answer))
+            return RejectResult(override_outcome, core_reason(answer))
         if override_outcome is not None:
             return RejectResult(override_outcome)
     resolved = await client.resolve_case(target.case_id, target.resolution_id)
@@ -446,26 +305,6 @@ async def reject_and_close(
         None,  # exc
     )
     return result
-
-
-async def load_case_chain(
-    client: CoreAPIClient,
-    case_id: str,
-) -> tuple[dict, list[dict]]:
-    """Read the case and its chain (anchor, then descendants) from core.
-
-    Raises the brief's errors (CaseNotFoundError, AnchorVerdictMissingError,
-    CoreUnreachableError, BriefError) as the brief does.
-    """
-    case = await _get_case(client, case_id)
-    if not isinstance(case, dict):
-        raise BriefError(f"get_case returned no case object for {case_id}")
-    anchor_id = _require_anchor_id(case, case_id)
-    anchor = await _get_anchor(client, anchor_id)
-    descendants = await _get_descendants(client, anchor_id)
-    if not isinstance(descendants, list):
-        raise BriefError(f"get_descendants returned no list for {anchor_id}")
-    return case, [anchor, *descendants]
 
 
 async def load_reject_target(

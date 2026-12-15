@@ -8,10 +8,11 @@ verdict (workers ``respond/approval.py``, ``read_decision``):
 - **Reject** is the Bench's override (``remediation_reject``, opensrm-5rjv).
 - **Approve** is a verdict the Bench writes with ``POST /verdicts``:
   ``type`` ``approval``, ``parent_ids`` [the remediation id],
-  ``judgment.action`` ``approve``. Respond reads its ``producer.system`` and
-  ``created_at``, and nothing else. Its subject is ``custom`` with ``ref``
-  the remediation id: common refuses ``approval`` as a subject type. Not an
-  override, because core counts every override as a reversal.
+  ``judgment.action`` ``approve``. Respond reads those three, the
+  ``producer.system`` (any producer is accepted) and ``created_at``, and
+  nothing else. Its subject is ``custom`` with ``ref`` the remediation id:
+  common refuses ``approval`` as a subject type. Not an override, because
+  core counts every override as a reversal.
 
 Approving runs nothing here and leaves the case open. Respond runs the
 action only while its operator switch ``RESPOND_APPROVED_ACTIONS`` is on
@@ -22,7 +23,8 @@ it lands before the run starts.
 
 Which cases qualify (:func:`approve_target`): the reject's proposal
 (``respond_proposal``) whose outcome in effect is still pending, i.e. not
-reversed and not settled, and that no approval child names yet. A proposal
+reversed and not settled, as both the Bench and respond read it, and that
+no approval child names yet. A proposal
 the Bench has already rejected is not approvable, even though ``x`` may
 still have its resolve left to do.
 
@@ -44,15 +46,15 @@ from nthlayer_common.verdicts import create as verdict_create
 from nthlayer_common.verdicts.serialise import to_dict
 
 from nthlayer_bench.sre.reasoning_capture import DEFAULT_AUTHOR
-from nthlayer_bench.sre.remediation_reject import (
+from nthlayer_bench.sre.remediation_proposal import (
+    PENDING,
     SOURCE_SYSTEM,
     Ineligible,
-    _capped_one_line,
-    _confidence,
-    _core_reason,
-    _is_pending,
-    _str,
+    capped_one_line,
+    core_reason,
+    is_pending,
     load_case_chain,
+    nonempty_str,
     respond_proposal,
 )
 from nthlayer_bench.sre.thresholds import one_line
@@ -90,13 +92,12 @@ class ApproveTarget:
     # None when neither the proposal nor the case names one; an approval
     # needs none (core requires it only of an override).
     service: str | None
-    confidence: float | None
 
 
 def _approves(child: Any, remediation_id: str) -> bool:
     """Whether ``child`` is an approval of ``remediation_id`` as respond
     reads one (workers ``approval._is_approval_of``): any producer."""
-    if not isinstance(child, dict) or _str(child.get("id")) is None:
+    if not isinstance(child, dict) or nonempty_str(child.get("id")) is None:
         return False
     if child.get("type") != APPROVAL:
         return False
@@ -105,6 +106,18 @@ def _approves(child: Any, remediation_id: str) -> bool:
         return False
     judgment = child.get("judgment")
     return isinstance(judgment, dict) and judgment.get("action") == APPROVE
+
+
+def _respond_reads_pending(verdict: dict) -> bool:
+    """Whether respond reads the outcome in effect as pending (workers
+    ``approval._outcome_status``): no outcome, or no ``status`` in it, is
+    pending; an explicit ``status`` must be ``pending``. Stricter than
+    ``is_pending``, which also takes ``{"status": null}`` as pending: an
+    approval respond would read as settled must not be offered."""
+    outcome = verdict.get("outcome")
+    if outcome is None:
+        return True
+    return isinstance(outcome, dict) and outcome.get("status", PENDING) == PENDING
 
 
 def approve_target(
@@ -120,7 +133,7 @@ def approve_target(
     if isinstance(proposal, Ineligible):
         return proposal
     remediation = proposal.verdict
-    if not _is_pending(remediation):
+    if not (is_pending(remediation) and _respond_reads_pending(remediation)):
         # Reversed (rejected, by the Bench or anyone) or settled.
         return Ineligible.NOT_PENDING
     remediation_id = remediation["id"]
@@ -131,8 +144,7 @@ def approve_target(
         remediation_id=remediation_id,
         proposed_action=proposal.proposed_action,
         target=proposal.target,
-        service=_str(remediation.get("service")) or _str(case.get("service")),
-        confidence=_confidence(remediation),
+        service=nonempty_str(remediation.get("service")) or nonempty_str(case.get("service")),
     )
 
 
@@ -167,7 +179,7 @@ def build_approval_verdict(
         subject={
             "type": SUBJECT_TYPE,
             "ref": target.remediation_id,
-            "summary": _capped_one_line(
+            "summary": capped_one_line(
                 f"approve {describe_approval(target)}", _SUMMARY_LIMIT),
         },
         judgment={
@@ -217,7 +229,7 @@ def _approve_result(answer: APIResult) -> ApproveResult:
         # whose answer was lost, or another operator's approval.
         return ApproveResult(ApproveOutcome.ALREADY_APPROVED)
     if 400 <= code < 500:
-        return ApproveResult(ApproveOutcome.REFUSED, _core_reason(answer))
+        return ApproveResult(ApproveOutcome.REFUSED, core_reason(answer))
     return ApproveResult(ApproveOutcome.UNREACHABLE)
 
 
@@ -268,11 +280,25 @@ _EFFECT = (
     " switch is on; otherwise the proposal keeps waiting and can still be rejected."
 )
 
+# What the operator is told when ``a`` finds nothing to approve. Approve's
+# own words: the reject's map speaks of rejecting.
+INELIGIBLE_MESSAGES: dict[Ineligible, str] = {
+    Ineligible.CASE_NOT_OPEN: "The case is already resolved.",
+    Ineligible.NO_RESPOND_VERDICT: "Respond has not acted on this case yet.",
+    Ineligible.NOT_REMEDIATION: "Respond's latest step on this case is not a remediation proposal.",
+    Ineligible.NO_PROPOSED_ACTION: "The remediation proposes no action to approve.",
+    Ineligible.NOT_PENDING: "The remediation proposal is no longer open (rejected, or resolved).",
+    Ineligible.NO_SERVICE: "Neither the proposal nor the case names a service.",
+    Ineligible.ALREADY_APPROVED: f"The proposal is already approved. {_EFFECT}",
+}
+
 OUTCOME_MESSAGES: dict[ApproveOutcome, tuple[str, str]] = {
     ApproveOutcome.APPROVED: ("information", f"Proposal approved. {_EFFECT}"),
     ApproveOutcome.ALREADY_APPROVED: (
-        "information", "The proposal was already approved; nothing new was written."),
-    ApproveOutcome.REFUSED: ("error", "Core refused the approval."),
+        "information", f"The proposal was already approved; nothing new was written. {_EFFECT}"),
+    ApproveOutcome.REFUSED: (
+        "error", "Core refused the approval. Nothing was written; the proposal still waits"
+                 " and can be rejected."),
     ApproveOutcome.UNREACHABLE: (
         "error", "Core did not confirm the approval. Press a to retry the same approval."),
 }

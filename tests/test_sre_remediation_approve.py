@@ -41,6 +41,7 @@ from respond_read import Decision, read_decision
 
 from nthlayer_bench.sre.reasoning_capture import build_operator_note_verdict
 from nthlayer_bench.sre.remediation_approve import (
+    INELIGIBLE_MESSAGES,
     OUTCOME_MESSAGES,
     RETRYABLE,
     ApproveOutcome,
@@ -55,7 +56,7 @@ from nthlayer_bench.sre.remediation_approve import (
     outcome_message,
 )
 from nthlayer_bench.sre.remediation_reject import (
-    INELIGIBLE_MESSAGES,
+    INELIGIBLE_MESSAGES as REJECT_INELIGIBLE_MESSAGES,
     Ineligible,
     build_reject_override,
 )
@@ -70,7 +71,6 @@ def target_for(remediation: dict) -> ApproveTarget:
         proposed_action="rollback",
         target="payment-api",
         service="payment-api",
-        confidence=0.82,
     )
 
 
@@ -131,6 +131,33 @@ class TestApproveTarget:
         rem = produced("remediation_proposed", 2)
         rows = chain(rem, outcome_child(rem["id"], "confirmed", created_at=at(5)))
         assert approve_target(CASE_ID, a_case(), rows) is Ineligible.NOT_PENDING
+
+    @pytest.mark.parametrize("outcome", [
+        {"status": None},
+        {"status": "confirmed"},
+        "pending",
+    ], ids=["null-status", "confirmed", "not-a-mapping"])
+    def test_outcome_respond_reads_as_settled_is_not_approvable(self, outcome):
+        # Derived from respond's _outcome_status: an explicit status must be
+        # "pending"; read_decision then answers SETTLED, never APPROVE.
+        rem = produced("remediation_proposed", 2)
+        rem["outcome"] = outcome
+        rows = chain(rem)
+        rows[1]["outcome"] = outcome  # core's read keeps a row with no outcome child as stored
+        assert read_decision(rem["id"], rows[1], []).decision is Decision.SETTLED
+        assert approve_target(CASE_ID, a_case(), rows) is Ineligible.NOT_PENDING
+
+    @pytest.mark.parametrize("outcome", [None, {}, {"status": "pending"}],
+                             ids=["absent", "no-status", "pending"])
+    def test_outcome_respond_reads_as_pending_is_approvable(self, outcome):
+        rem = produced("remediation_proposed", 2)
+        rows = chain(rem)
+        if outcome is None:
+            rows[1].pop("outcome", None)
+        else:
+            rows[1]["outcome"] = outcome
+        assert read_decision(rem["id"], rows[1], []).decision is Decision.WAIT
+        assert approve_target(CASE_ID, a_case(), rows) == target_for(rem)
 
     def test_already_approved_by_the_bench(self):
         rem = produced("remediation_proposed", 2)
@@ -249,20 +276,20 @@ class TestBuildApprovalVerdict:
                                    now=datetime(2026, 12, 12, 10, 0))
 
     def test_model_text_escaped_in_summary(self):
-        target = ApproveTarget(CASE_ID, "rem-1", "roll\nback\x1b[31m", "svc", None, None)
+        target = ApproveTarget(CASE_ID, "rem-1", "roll\nback\x1b[31m", "svc", None)
         summary = build_approval_verdict(target, "", now=NOW)["subject"]["summary"]
         assert "\n" not in summary and "\x1b" not in summary
 
     def test_long_summary_capped(self):
-        target = ApproveTarget(CASE_ID, "rem-1", "x" * 500, None, None, None)
+        target = ApproveTarget(CASE_ID, "rem-1", "x" * 500, None, None)
         summary = build_approval_verdict(target, "", now=NOW)["subject"]["summary"]
         assert len(summary) <= 120
 
 
 class TestDescribeApproval:
     def test_parts_present_or_absent(self):
-        assert describe_approval(ApproveTarget(CASE_ID, "r", "a", "t", "s", None)) == "a on t (s)"
-        assert describe_approval(ApproveTarget(CASE_ID, "r", "a", None, None, None)) == "a"
+        assert describe_approval(ApproveTarget(CASE_ID, "r", "a", "t", "s")) == "a on t (s)"
+        assert describe_approval(ApproveTarget(CASE_ID, "r", "a", None, None)) == "a"
 
 
 # ------------------------------------------------------------------ #
@@ -342,6 +369,11 @@ class TestMessages:
 
     def test_every_ineligible_has_a_message(self):
         assert set(INELIGIBLE_MESSAGES) == set(Ineligible)
+
+    def test_approve_speaks_of_approving_where_reject_speaks_of_rejecting(self):
+        # The reasons a and x share differ in wording where they name the action.
+        differs = {k for k in Ineligible if INELIGIBLE_MESSAGES[k] != REJECT_INELIGIBLE_MESSAGES[k]}
+        assert {Ineligible.NO_PROPOSED_ACTION, Ineligible.NOT_PENDING} <= differs
 
     def test_only_unreachable_retries(self):
         assert RETRYABLE == {ApproveOutcome.UNREACHABLE}

@@ -166,15 +166,19 @@ src/nthlayer_bench/
   body); `reject_and_close(client, target, body) -> RejectResult`
   (`outcome`, `core_reason`); `outcome_message(result)`;
   `INELIGIBLE_MESSAGES`, `OUTCOME_MESSAGES`, `RETRYABLE`,
-  `describe_proposal`; `respond_proposal(case, chain)` and
-  `load_case_chain(client, case_id)`, shared with the approve. Design
-  under "Per-feature design".
+  `describe_proposal`. Design under "Per-feature design".
+- `remediation_proposal.py` — what the reject and the approve share:
+  `respond_proposal(case, chain) -> Proposal | Ineligible`,
+  `load_case_chain(client, case_id)`, `Ineligible`, `is_pending`,
+  `proposal_confidence`, and `core_reason` (core's refusal as one capped,
+  escaped line).
 - `remediation_approve.py` — `load_approve_target(client, case_id) ->
   ApproveTarget | Ineligible`; pure `approve_target(case_id, case,
   chain)`; `build_approval_verdict(target, reason, *, now, reviewer)`
   (the `POST /verdicts` dict); `approve(client, target, verdict) ->
-  ApproveResult`; `outcome_message`, `OUTCOME_MESSAGES`, `RETRYABLE`,
-  `describe_approval`, `approval_id`.
+  ApproveResult`; `outcome_message`, `INELIGIBLE_MESSAGES` (approve's
+  own wording), `OUTCOME_MESSAGES`, `RETRYABLE`, `describe_approval`,
+  `approval_id`.
 - `situation_board.py` — `fetch_situation_board(client,
   breach_limit=10, now=None, stale_after=STALE_AFTER_SECONDS)
   -> SituationBoardView`;
@@ -681,7 +685,10 @@ approve. Design: the zcup design note, rulings 2026-12-14.
 - Eligibility (`approve_target`): the reject's proposal
   (`respond_proposal`: open case, respond's newest verdict a remediation
   proposing an action) whose outcome in effect is pending, so neither
-  reversed (rejected by anyone, the Bench included) nor settled; and no
+  reversed (rejected by anyone, the Bench included) nor settled, read as
+  respond reads it (an explicit `status` must be `pending`, so
+  `{"status": null}` is not approvable, though the reject takes it as
+  pending); and no
   child respond would read as an approval of it already in the chain
   (`ALREADY_APPROVED`; core's descendants are transitive, so it is
   there). No service is needed, unlike the override.
