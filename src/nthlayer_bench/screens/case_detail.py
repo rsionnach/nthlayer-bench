@@ -10,8 +10,8 @@ Two-pane layout:
 Reachable directly via ``--case-id`` (BenchApp pushes this screen on
 mount) or by selecting a case in the case bench. Press ``r`` for the
 post-incident review, ``x`` to reject respond's pending remediation
-proposal and close the case (opensrm-5rjv); ``escape`` returns to the
-previous screen.
+proposal and close the case (opensrm-5rjv), ``a`` to approve it
+(opensrm-bjay); ``escape`` returns to the previous screen.
 """
 from __future__ import annotations
 
@@ -27,9 +27,17 @@ from textual.widgets import Footer, Header, Static
 
 from nthlayer_common.api_client import CoreAPIClient
 
+from nthlayer_bench.screens.approve_proposal import ApproveProposalScreen
 from nthlayer_bench.screens.reject_proposal import RejectProposalScreen
 from nthlayer_bench.sre.brief import BriefError
+from nthlayer_bench.sre import remediation_approve
 from nthlayer_bench.sre.operator_identity import DEFAULT_OPERATOR, OperatorIdentity
+from nthlayer_bench.sre.remediation_approve import (
+    ApproveOutcome,
+    ApproveTarget,
+    build_approval_verdict,
+    load_approve_target,
+)
 from nthlayer_bench.sre.remediation_reject import (
     INELIGIBLE_MESSAGES,
     RETRYABLE,
@@ -45,16 +53,18 @@ from nthlayer_bench.widgets.case_brief import CaseBriefPanel
 from nthlayer_bench.widgets.reasoning_capture import ReasoningCapturePanel
 
 
-# Cases with a reject in flight, per app. App-level because the writes
-# outlive the screen: a reopened case is a new CaseDetailScreen, and a guard
-# held on the screen would let it start a second reject while the first is
-# still writing. Single-threaded event loop, so check-and-add cannot
-# interleave (the skip-if-busy rule, CLAUDE.md rule 4).
-_REJECTS_IN_FLIGHT: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+# Cases with a decision (reject or approve) in flight, per app. App-level
+# because the writes outlive the screen: a reopened case is a new
+# CaseDetailScreen, and a guard held on the screen would let it start a
+# second decision while the first is still writing. One claim covers both
+# kinds, so a reject and an approve of one case never write at once.
+# Single-threaded event loop, so check-and-add cannot interleave (the
+# skip-if-busy rule, CLAUDE.md rule 4).
+_DECISIONS_IN_FLIGHT: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
 
 
-def _rejects_in_flight(app: object) -> set[str]:
-    return _REJECTS_IN_FLIGHT.setdefault(app, set())
+def _decisions_in_flight(app: object) -> set[str]:
+    return _DECISIONS_IN_FLIGHT.setdefault(app, set())
 
 
 class CaseDetailScreen(Screen):
@@ -65,6 +75,7 @@ class CaseDetailScreen(Screen):
         Binding("q", "app.pop_screen", "Back", show=False),
         Binding("r", "open_review", "Review"),
         Binding("x", "reject_proposal", "Reject proposal"),
+        Binding("a", "approve_proposal", "Approve proposal"),
     ]
 
     def action_open_review(self) -> None:
@@ -108,13 +119,22 @@ class CaseDetailScreen(Screen):
         # this exact body, which core accepts as an identical override.
         self._pending_reject: tuple[RejectTarget, dict | None] | None = None
         self.last_reject_outcome: RejectOutcome | None = None
-        # True from x until the read worker ends or hands off to the writes.
+        # An approval core did not confirm (remediation_approve.RETRYABLE):
+        # the next ``a`` replays this exact verdict, fixed id and all.
+        self._pending_approval: tuple[ApproveTarget, dict] | None = None
+        self.last_approve_outcome: ApproveOutcome | None = None
+        # True from x or a until the read worker ends or hands off to the writes.
         self._reading = False
 
     @property
     def has_pending_reject(self) -> bool:
         """True while a reject core did not finish waits for a retry."""
         return self._pending_reject is not None
+
+    @property
+    def has_pending_approval(self) -> bool:
+        """True while an approval core did not confirm waits for a retry."""
+        return self._pending_approval is not None
 
     @property
     def case_id(self) -> str:
@@ -144,8 +164,8 @@ class CaseDetailScreen(Screen):
         The read runs on this screen and dies with it; the writes run on the
         app, so leaving the screen cannot cut a reject off halfway.
         """
-        if not self._claim_reject():
-            self.app.notify("A reject of this case is still in flight.",
+        if not self._claim_decision():
+            self.app.notify("A reject or approval of this case is still in flight.",
                             severity="warning", markup=False)
             return
         self._reading = True
@@ -157,18 +177,18 @@ class CaseDetailScreen(Screen):
         # app-level claim would block this case for the rest of the session.
         if self._reading:
             self._reading = False
-            self._release_reject(self.app)
+            self._release_decision(self.app)
 
-    def _claim_reject(self) -> bool:
-        """Mark this case's reject in flight; False if one already is."""
-        in_flight = _rejects_in_flight(self.app)
+    def _claim_decision(self) -> bool:
+        """Mark this case's decision in flight; False if one already is."""
+        in_flight = _decisions_in_flight(self.app)
         if self._case_id in in_flight:
             return False
         in_flight.add(self._case_id)
         return True
 
-    def _release_reject(self, app: object) -> None:
-        _rejects_in_flight(app).discard(self._case_id)
+    def _release_decision(self, app: object) -> None:
+        _decisions_in_flight(app).discard(self._case_id)
 
     async def _reject_flow(self) -> None:
         app = self.app
@@ -207,13 +227,13 @@ class CaseDetailScreen(Screen):
             # Also on cancellation (the screen popped mid-read).
             self._reading = False
             if not handed_off:
-                self._release_reject(app)
+                self._release_decision(app)
 
     def _on_reject_confirmed(self, target: RejectTarget, reason: str | None) -> None:
         if reason is None:
             return
-        if not self._claim_reject():
-            self.app.notify("Another reject of this case is in flight; nothing was sent.",
+        if not self._claim_decision():
+            self.app.notify("Another reject or approval of this case is in flight; nothing was sent.",
                             severity="warning", markup=False)
             return
         # Built once: a retry must replay this body exactly.
@@ -234,7 +254,79 @@ class CaseDetailScreen(Screen):
             severity, message = outcome_message(result)
             self.app.notify(message, severity=severity, markup=False)
         finally:
-            self._release_reject(app)
+            self._release_decision(app)
+
+    def action_approve_proposal(self) -> None:
+        """Offer to approve respond's pending remediation proposal.
+
+        Runs as the reject does (see :meth:`action_reject_proposal`): the
+        read on this screen, the write on the app, under the same per-case
+        claim.
+        """
+        if not self._claim_decision():
+            self.app.notify("A reject or approval of this case is still in flight.",
+                            severity="warning", markup=False)
+            return
+        self._reading = True
+        self.run_worker(self._approve_flow(), group="approve-proposal")
+
+    async def _approve_flow(self) -> None:
+        app = self.app
+        handed_off = False
+        try:
+            try:
+                target = await load_approve_target(self._client, self._case_id)
+            except BriefError as exc:
+                self.app.notify(f"Could not read the case: {exc}", severity="error", markup=False)
+                return
+            if isinstance(target, Ineligible):
+                # Approved, rejected or closed since: a stored retry is stale.
+                self._pending_approval = None
+                self.app.notify(INELIGIBLE_MESSAGES[target], severity="warning", markup=False)
+                return
+            pending = self._pending_approval
+            if pending is not None and pending[0].remediation_id == target.remediation_id:
+                # Core never confirmed it: replay the same verdict.
+                self._start_approve_write(*pending)
+                handed_off = True
+                return
+            self._pending_approval = None
+            self.app.push_screen(
+                ApproveProposalScreen(target),
+                callback=partial(self._on_approve_confirmed, target),
+            )
+        finally:
+            self._reading = False
+            if not handed_off:
+                self._release_decision(app)
+
+    def _on_approve_confirmed(self, target: ApproveTarget, reason: str | None) -> None:
+        if reason is None:
+            return
+        if not self._claim_decision():
+            self.app.notify("Another reject or approval of this case is in flight; nothing was sent.",
+                            severity="warning", markup=False)
+            return
+        # Built once: a retry must replay this verdict exactly.
+        verdict = build_approval_verdict(target, reason, now=datetime.now(timezone.utc),
+                                         reviewer=self._operator())
+        self._start_approve_write(target, verdict)
+
+    def _start_approve_write(self, target: ApproveTarget, verdict: dict) -> None:
+        """Hand the write to an app worker; it releases the case's claim."""
+        self.app.run_worker(self._approve_write(target, verdict), group="approve-proposal-write")
+
+    async def _approve_write(self, target: ApproveTarget, verdict: dict) -> None:
+        app = self.app
+        try:
+            result = await remediation_approve.approve(self._client, target, verdict)
+            self.last_approve_outcome = result.outcome
+            self._pending_approval = (
+                (target, verdict) if result.outcome in remediation_approve.RETRYABLE else None)
+            severity, message = remediation_approve.outcome_message(result)
+            self.app.notify(message, severity=severity, markup=False)
+        finally:
+            self._release_decision(app)
 
     def compose(self) -> ComposeResult:
         yield Header()

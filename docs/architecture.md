@@ -32,7 +32,7 @@ src/nthlayer_bench/
                 #   then pushes CaseDetailScreen on top if
                 #   initial_case_id set (deferred imports).
                 # - operator (opensrm-4ohq): what core records as author of
-                #   notes and reviewer of rejects (the hash unless plain
+                #   notes and reviewer of rejects and approvals (the hash unless plain
                 #   text, opensrm-mww9); identity holds the name.
                 #   Header subtitle: the name, "(hashed)" when hashed.
                 # - Lazy CoreAPIClient property (shared pool, single
@@ -75,7 +75,8 @@ src/nthlayer_bench/
   legacy inline-error behaviour if app doesn't expose one. `own` is
   None unless the app holds an OperatorIdentity (opensrm-ss3b). escape/q →
   `pop_screen`; r → push CaseReviewScreen (deferred import); x →
-  `action_reject_proposal` (see `remediation_reject` below). `case_id`
+  `action_reject_proposal` (see `remediation_reject` below); a →
+  `action_approve_proposal` (see `remediation_approve` below). `case_id`
   property used by double-push guard. Never constructs its own
   CoreAPIClient (uses `app.client`).
 - `case_review.py` — CaseReviewScreen: single-pane with
@@ -84,6 +85,9 @@ src/nthlayer_bench/
 - `reject_proposal.py` — RejectProposalScreen (ModalScreen[str|None]):
   names the proposal (`describe_proposal`, markup=False), takes an
   optional reason; Enter dismisses with the reason, escape with None.
+- `approve_proposal.py` — ApproveProposalScreen, the same shape for an
+  approval (`describe_approval`), stating that respond runs it only with
+  `RESPOND_APPROVED_ACTIONS` on and that the case stays open.
 - `situation_board.py` — SituationBoardScreen: system-state-at-a-glance
   dashboard; pushed from CaseBenchScreen via `s`; escape/q →
   `pop_screen`; composes SituationBoardPanel. Never constructs its own
@@ -162,7 +166,15 @@ src/nthlayer_bench/
   body); `reject_and_close(client, target, body) -> RejectResult`
   (`outcome`, `core_reason`); `outcome_message(result)`;
   `INELIGIBLE_MESSAGES`, `OUTCOME_MESSAGES`, `RETRYABLE`,
-  `describe_proposal`. Design under "Per-feature design".
+  `describe_proposal`; `respond_proposal(case, chain)` and
+  `load_case_chain(client, case_id)`, shared with the approve. Design
+  under "Per-feature design".
+- `remediation_approve.py` — `load_approve_target(client, case_id) ->
+  ApproveTarget | Ineligible`; pure `approve_target(case_id, case,
+  chain)`; `build_approval_verdict(target, reason, *, now, reviewer)`
+  (the `POST /verdicts` dict); `approve(client, target, verdict) ->
+  ApproveResult`; `outcome_message`, `OUTCOME_MESSAGES`, `RETRYABLE`,
+  `describe_approval`, `approval_id`.
 - `situation_board.py` — `fetch_situation_board(client,
   breach_limit=10, now=None, stale_after=STALE_AFTER_SECONDS)
   -> SituationBoardView`;
@@ -328,9 +340,12 @@ src/nthlayer_bench/
   `--operator` / `NTHLAYER_OPERATOR` reach BenchApp hashed unless
   `--plaintext-operator`, a non-printable name exits.
 - `test_screens_*.py` — one file per screen (`test_screens_reject_proposal.py`
-  drives the reject flow through CaseDetailScreen).
-- `core_read.py`, `threshold_fixtures.py`, `remediation_fixtures.py` —
-  fixture helpers traced to core and to the producers, not to bench.
+  and `test_screens_approve_proposal.py` drive the reject and approve
+  flows through CaseDetailScreen).
+- `core_read.py`, `threshold_fixtures.py`, `remediation_fixtures.py`,
+  `respond_read.py` — fixture helpers traced to core, to respond (its
+  `read_decision`, copied from nthlayer-workers 5.4.0) and to the
+  producers, not to bench.
 - `test_sre_*.py` — one file per SRE logic module; defensive guards
   pinned.
 - `test_widgets_*.py` — one file per widget; lifecycle, error states,
@@ -565,10 +580,11 @@ when core recovers.
 ### `remediation_reject` — reject a remediation proposal (opensrm-5rjv)
 
 In worker mode respond stops at AWAITING_APPROVAL whenever its
-remediation proposes an action, and nothing resumes it (opensrm-zcup);
-respond resolves only the cases of RESOLVED incidents, so the case stays
-open and learn's retrospective closes as `max_age`. The Bench can reject,
-not approve. Rulings: opensrm-5rjv, 2026-12-12.
+remediation proposes an action; respond resolves only the cases of
+RESOLVED incidents, so a case nobody decides stays open and learn's
+retrospective closes it as `max_age`. Since opensrm-zcup respond reads the
+decision from core; the approve is `remediation_approve` below. Rulings:
+opensrm-5rjv, 2026-12-12.
 
 - A reject is an override of the remediation verdict, as respond's
   `Coordinator.reject` treats it: `POST /verdicts/{id}/override`
@@ -596,7 +612,7 @@ not approve. Rulings: opensrm-5rjv, 2026-12-12.
   runs on the screen (it dies with it); the writes run on the app
   (`app.run_worker`), so leaving the screen cannot cut a reject off
   between override and resolve. One reject per case at a time: the claim
-  is app-level, keyed by case id (`_REJECTS_IN_FLIGHT`), because a
+  is app-level, keyed by case id (`_DECISIONS_IN_FLIGHT`, shared with the approve), because a
   reopened case is a new screen while the first reject may still be
   writing. It is released when the read ends without handing off, when
   the write ends, or on unmount if the read never started.
@@ -639,6 +655,45 @@ not approve. Rulings: opensrm-5rjv, 2026-12-12.
   by `generate_remediation_fixtures.py` running respond's agents in
   worker mode from the workers checkout; core's read via
   `tests/core_read.py`.
+
+### `remediation_approve` — approve a remediation proposal (opensrm-bjay)
+
+Respond's worker (nthlayer-workers 5.4.0, opensrm-zcup,
+`respond/approval.py` `read_decision`) reads the decision on an
+AWAITING_APPROVAL incident from the remediation verdict's children: the
+override is a reject, and reject wins; otherwise an `approval` child is an
+approve. Design: the zcup design note, rulings 2026-12-14.
+
+- The approval is a verdict sent with `POST /verdicts`: `type`
+  `approval`, `parent_ids` [the remediation id], `judgment.action`
+  `approve` (`reasoning` the operator's optional text), `producer.system`
+  nthlayer-bench, `subject` `custom` with `ref` the remediation id (common
+  refuses `approval` as a subject type), `metadata.custom.reviewer` the
+  operator as a reject records them. Respond reads only `type`,
+  `parent_ids`, `judgment.action`, `producer.system` and `created_at`.
+  Not an override: core counts every override as a reversal.
+- Its id is `approval-<remediation id>`, as core names its override
+  child. The verdict is built once per confirm and kept for retry; a
+  replay core already holds, or a second operator's approval, meets 409
+  `duplicate` and reads `ALREADY_APPROVED`, so a proposal never gets two.
+  Only `UNREACHABLE` (transport or 5xx) is retried; another 4xx is
+  `REFUSED` with core's reason.
+- Eligibility (`approve_target`): the reject's proposal
+  (`respond_proposal`: open case, respond's newest verdict a remediation
+  proposing an action) whose outcome in effect is pending, so neither
+  reversed (rejected by anyone, the Bench included) nor settled; and no
+  child respond would read as an approval of it already in the chain
+  (`ALREADY_APPROVED`; core's descendants are transitive, so it is
+  there). No service is needed, unlike the override.
+- Approving executes nothing and leaves the case open. Respond runs the
+  action only with `RESPOND_APPROVED_ACTIONS` on (default off), then
+  resolves the case; off, the proposal keeps waiting and `x` still
+  rejects it. A reject that lands before the run starts stops it
+  (respond re-checks just before executing).
+- Runs as the reject does: read on the screen, write on the app, and one
+  decision per case in flight (`_DECISIONS_IN_FLIGHT`, shared with the
+  reject, so a reject and an approve of one case never write at once).
+  Every outcome is logged, INFO for `APPROVED`, WARNING otherwise.
 
 ### `situation_board` — P4 operator dashboard (opensrm-81rn.2)
 

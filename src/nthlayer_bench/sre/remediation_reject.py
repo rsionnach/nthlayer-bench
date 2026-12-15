@@ -2,12 +2,14 @@
 
 In worker mode respond stops an incident at AWAITING_APPROVAL whenever its
 remediation proposes an action (with no safe-action registry wired, the
-approval gate is forced), and nothing resumes it: resumption is opensrm-zcup.
-Respond resolves only the cases of incidents that reach RESOLVED, so the
-case stays open and learn's retrospective closes as ``max_age`` at 24 hours.
+approval gate is forced). Respond resolves only the cases of incidents that
+reach RESOLVED, so a case nobody decides stays open and learn's
+retrospective closes it as ``max_age`` at 24 hours. Since opensrm-zcup
+respond reads the decision from core; approving is ``remediation_approve``
+(opensrm-bjay), which shares :func:`respond_proposal` with this module.
 
-The Bench can only reject. A reject is an override of the remediation
-verdict, as respond's ``Coordinator.reject`` treats it:
+A reject is an override of the remediation verdict, as respond's
+``Coordinator.reject`` treats it:
 
 1. ``POST /verdicts/{remediation id}/override`` with an OverrideEvent:
    ``corrected_action="reject"``, ``reviewer`` the operator, ``reason`` the
@@ -88,6 +90,8 @@ class Ineligible(enum.Enum):
     NO_PROPOSED_ACTION = "no_proposed_action"
     NOT_PENDING = "not_pending"
     NO_SERVICE = "no_service"
+    # Approve only (opensrm-bjay): an approval child already names it.
+    ALREADY_APPROVED = "already_approved"
 
 
 @dataclass(frozen=True)
@@ -182,15 +186,20 @@ def _confidence(verdict: dict) -> float | None:
     return value if math.isfinite(value) and 0.0 <= value <= 1.0 else None
 
 
-def reject_target(
-    case_id: str, case: dict, chain: list[dict],
-) -> RejectTarget | Ineligible:
-    """The proposal case ``case_id`` can reject, or why it cannot.
+@dataclass(frozen=True)
+class Proposal:
+    """Respond's newest remediation verdict on a case, when it proposes an
+    action: what both the reject and the approve act on."""
 
-    ``case`` is the case as core returns it; ``chain`` is its verdicts as
-    core reads them (anchor and descendants, each with its derived
-    outcome), in any order. Rows that are not verdict-shaped are skipped.
-    """
+    verdict: dict
+    proposed_action: str
+    target: str | None
+
+
+def respond_proposal(case: dict, chain: list[dict]) -> Proposal | Ineligible:
+    """The proposal on an open case, whatever its outcome, or why there is
+    none. Shared by :func:`reject_target` and the approve
+    (``remediation_approve.approve_target``); each judges the outcome."""
     if case.get("state") not in OPEN_CASE_STATES:
         return Ineligible.CASE_NOT_OPEN
 
@@ -213,6 +222,22 @@ def reject_target(
     proposed_action = _str(custom.get("proposed_action"))
     if proposed_action is None:
         return Ineligible.NO_PROPOSED_ACTION
+    return Proposal(newest, proposed_action, _str(custom.get("target")))
+
+
+def reject_target(
+    case_id: str, case: dict, chain: list[dict],
+) -> RejectTarget | Ineligible:
+    """The proposal case ``case_id`` can reject, or why it cannot.
+
+    ``case`` is the case as core returns it; ``chain`` is its verdicts as
+    core reads them (anchor and descendants, each with its derived
+    outcome), in any order. Rows that are not verdict-shaped are skipped.
+    """
+    proposal = respond_proposal(case, chain)
+    if isinstance(proposal, Ineligible):
+        return proposal
+    newest = proposal.verdict
     if _is_pending(newest):
         override_recorded = False
     elif _rejected_by_bench(newest):
@@ -232,8 +257,8 @@ def reject_target(
         # one, else the verdict id (nthlayer-core CLAUDE.md rule 7).
         decision_id=_str(newest.get("decision_id")) or remediation_id,
         service=service,
-        proposed_action=proposed_action,
-        target=_str(custom.get("target")),
+        proposed_action=proposal.proposed_action,
+        target=proposal.target,
         confidence=_confidence(newest),
         override_recorded=override_recorded,
     )
@@ -423,11 +448,11 @@ async def reject_and_close(
     return result
 
 
-async def load_reject_target(
+async def load_case_chain(
     client: CoreAPIClient,
     case_id: str,
-) -> RejectTarget | Ineligible:
-    """Read the case and its chain from core and pick the reject target.
+) -> tuple[dict, list[dict]]:
+    """Read the case and its chain (anchor, then descendants) from core.
 
     Raises the brief's errors (CaseNotFoundError, AnchorVerdictMissingError,
     CoreUnreachableError, BriefError) as the brief does.
@@ -440,7 +465,17 @@ async def load_reject_target(
     descendants = await _get_descendants(client, anchor_id)
     if not isinstance(descendants, list):
         raise BriefError(f"get_descendants returned no list for {anchor_id}")
-    return reject_target(case_id, case, [anchor, *descendants])
+    return case, [anchor, *descendants]
+
+
+async def load_reject_target(
+    client: CoreAPIClient,
+    case_id: str,
+) -> RejectTarget | Ineligible:
+    """Read the case and its chain from core and pick the reject target.
+    Raises as :func:`load_case_chain` does."""
+    case, chain = await load_case_chain(client, case_id)
+    return reject_target(case_id, case, chain)
 
 
 # What the operator is told, per result. Severity is Textual's notify
@@ -452,6 +487,7 @@ INELIGIBLE_MESSAGES: dict[Ineligible, str] = {
     Ineligible.NO_PROPOSED_ACTION: "The remediation proposes no action to reject.",
     Ineligible.NOT_PENDING: "The remediation proposal is no longer open (resolved, or overridden by someone other than the Bench).",
     Ineligible.NO_SERVICE: "Neither the proposal nor the case names a service; core needs one.",
+    Ineligible.ALREADY_APPROVED: "The proposal is already approved.",
 }
 
 OUTCOME_MESSAGES: dict[RejectOutcome, tuple[str, str]] = {
