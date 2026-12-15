@@ -175,6 +175,12 @@ class TestApproveTarget:
         target = approve_target(CASE_ID, a_case(service="checkout-api"), chain(rem))
         assert isinstance(target, ApproveTarget) and target.service == "checkout-api"
 
+    def test_remediation_service_wins_over_the_case(self):
+        rem = produced("remediation_proposed", 2)
+        assert rem["service"] == "payment-api"
+        target = approve_target(CASE_ID, a_case(service="checkout-api"), chain(rem))
+        assert isinstance(target, ApproveTarget) and target.service == "payment-api"
+
     def test_no_service_still_qualifies(self):
         # Only the override needs a service; an approval does not.
         rem = produced("remediation_proposed", 2)
