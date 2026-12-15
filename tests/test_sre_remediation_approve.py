@@ -168,6 +168,13 @@ class TestApproveTarget:
         rows = chain(old, approval_of(old), new)
         assert approve_target(CASE_ID, a_case(), rows) == target_for(new)
 
+    def test_service_falls_back_to_the_case(self):
+        rem = produced("remediation_proposed", 2)
+        rem.pop("service", None)
+        rem["subject"].pop("service", None)
+        target = approve_target(CASE_ID, a_case(service="checkout-api"), chain(rem))
+        assert isinstance(target, ApproveTarget) and target.service == "checkout-api"
+
     def test_no_service_still_qualifies(self):
         # Only the override needs a service; an approval does not.
         rem = produced("remediation_proposed", 2)
@@ -205,7 +212,12 @@ class TestBuildApprovalVerdict:
         assert v["judgment"]["action"] == "approve"
         assert v["judgment"]["reasoning"] == "go ahead"
         assert v["producer"]["system"] == "nthlayer-bench"
-        assert v["metadata"]["custom"]["reviewer"] == "hash123"
+        assert v["metadata"]["custom"] == {
+            "reviewer": "hash123",
+            "proposed_action": "rollback",
+            "target": "payment-api",
+            "case_id": CASE_ID,
+        }
         assert v["service"] == "payment-api"
 
     def test_core_required_fields_present(self):
