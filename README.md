@@ -19,7 +19,7 @@ The operator's window into the NthLayer runtime. SREs use it to triage cases, fo
 
 ```bash
 nthlayer-bench --core-url http://localhost:8000   # launch TUI
-nthlayer-bench --operator alice                    # sign your notes and rejects (core stores a hash)
+nthlayer-bench --operator alice                    # sign your notes, rejects and approvals (core stores a hash)
 nthlayer-bench --operator alice --plaintext-operator  # ...or the name itself
 nthlayer-bench -V                                  # print version
 ```
@@ -39,7 +39,7 @@ Subsequent v1.5 work (Phase 4 of the [v1.5 epic plan](https://github.com/rsionna
 
 - **Situation board** — portfolio health counts, recent quality breaches (with each threshold breach's breaching bounds and segments), the newest evaluation of every judgment threshold (not-evaluable ones listed with their reason, never hidden), and the active queue by priority.
 - **Case bench** — case list with lease ownership, priority, and team filtering (with toggle to show all teams).
-- **Case detail** — verdict chain walk and reasoning capture, and `x` to reject respond's remediation proposal and close the case. Reject only: nothing is executed, the proposal is overridden and the case resolved. There is no approve action, since in worker mode nothing yet resumes an incident awaiting approval (opensrm-zcup).
+- **Case detail** — verdict chain walk and reasoning capture; `x` to reject respond's remediation proposal and close the case (nothing is executed, the proposal is overridden and the case resolved), `a` to approve it. An approval is recorded in core for respond to read; respond runs the action only when its operator switch `RESPOND_APPROVED_ACTIONS` is on (default off), and otherwise the proposal keeps waiting and can still be rejected. The case stays open until respond resolves it.
 - **Notification escalation** — a toast for each new high or critical quality breach, carrying its summary and, for a threshold breach, its breaching bounds.
 
 The SRE CLI commands previously stranded in `nthlayer-respond` (`brief`, `post-incident`, `suppress`, `shift-report`, `oncall`, `delegate`) will land here in priority order — `brief` and `post-incident` first, since they map directly onto case-detail and retrospective views. Inventory: [respond SRE CLI inventory spec](https://github.com/rsionnach/opensrm/blob/main/docs/superpowers/specs/2026-04-26-respond-sre-cli-inventory-for-bench.md).
@@ -51,7 +51,7 @@ Bench is a pure HTTP consumer of core. No direct SQLite access — that boundary
 | Direction | Endpoint(s) |
 |---|---|
 | Read state | `GET /cases`, `GET /verdicts/{id}`, `GET /verdicts/{id}/ancestors`, `GET /assessments`, `GET /heartbeats` |
-| Operator write | `POST /verdicts` (operator-note verdicts from reasoning capture), `POST /verdicts/{id}/override` then `PUT /cases/{id}/resolve` (rejecting a remediation proposal) |
+| Operator write | `POST /verdicts` (operator-note verdicts from reasoning capture), `POST /verdicts/{id}/override` then `PUT /cases/{id}/resolve` (rejecting a remediation proposal), `POST /verdicts` (an `approval` child approving one) |
 
 Write operations queued during disconnection are replayed on reconnect; conflicts return 409 and surface in the UI.
 
