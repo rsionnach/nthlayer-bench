@@ -15,7 +15,7 @@ dependencies = [
     # tests/test_dependency_declarations.py and
     # tests/smoke/test_resolved_dependencies.py; see CLAUDE.md hard rule 11
     # for why both are needed [opensrm-p3bm].
-    # WHY 5.20.0 (opensrm-56ks): the version this repo is now built and tested
+    # WHY 5.25.0 (opensrm-uvay): the version this repo is now built and tested
     # against (rule 11: the floor is the installed sibling). Bump it on
     # every nthlayer-common minor release: the floor guard fails until you do.
     "nthlayer-common>=5.25.0,<6.0.0",
