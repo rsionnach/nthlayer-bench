@@ -6,6 +6,14 @@ across the ecosystem under the v1.5 epic plan; we did not reconstruct phase-by-p
 git history because that history did not exist as commits at the time the work
 was being done. This narrative is the honest substitute.
 
+## [1.12.1](https://github.com/rsionnach/nthlayer-bench/compare/v1.12.0...v1.12.1) (2026-12-20)
+
+
+### Documentation
+
+* fold advisory notes into the guard comment · opensrm-wb6v.4 ([e3e6199](https://github.com/rsionnach/nthlayer-bench/commit/e3e619963a95852803b262ccd3574a41096cabeb))
+* name the 5.25.0 floor in the dependency comment · opensrm-uvay ([98d036e](https://github.com/rsionnach/nthlayer-bench/commit/98d036ecd82537dd8006552a43bfd938133135b9))
+
 ## [1.12.0](https://github.com/rsionnach/nthlayer-bench/compare/v1.11.0...v1.12.0) (2026-12-15)
 
 
