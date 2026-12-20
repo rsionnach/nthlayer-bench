@@ -43,7 +43,7 @@ FRONT_DOOR = "nthlayer"
 # fails if a sibling appears in the metadata without an entry here — so adding a
 # dependency forces someone to state its expected major rather than quietly
 # leaving it unguarded.
-EXPECTED_MAJORS = {"nthlayer-common": 5}
+EXPECTED_MAJORS = {"nthlayer-common": 6}
 
 
 def _sibling_requirements() -> dict[str, Requirement]:
@@ -74,25 +74,18 @@ def _unconditional_requirements() -> dict[str, Requirement]:
 
 
 # Evaluated at collection time, from the installed artifact's metadata. Empty
-# would make the parametrised tests skip rather than fail, which
-# test_at_least_one_sibling_was_discovered prevents.
+# would make the parametrised tests skip rather than fail, so the module
+# refuses to collect instead. A test function here would fail as one line in a
+# row of skips, which is easy to read past, and a guard that can go quiet is how
+# nthlayer-common's archetype suite and nthlayer-workers'
+# test_manifest_v2_archetypes.py once passed by never running.
 SIBLINGS = sorted(_sibling_requirements())
-
-
-def test_at_least_one_sibling_was_discovered():
-    """Non-vacuity floor. An empty parametrise list is `1 skipped`, exit 0.
-
-    Measured, not assumed. Two bugs elsewhere in this workspace shipped behind
-    a test that passed by never running — nthlayer-common's archetype suite and
-    nthlayer-workers' test_manifest_v2_archetypes.py, neither of them here — so
-    a guard against silent drift must not be able to go silent itself. If this fails, the artifact's metadata lost its sibling
-    requirements — a packaging fault, not a version fault.
-    """
-    assert SIBLINGS, (
-        f"{DISTRIBUTION} declares no unconditional dependency under "
-        f"'{SIBLING_PREFIX}' or named '{FRONT_DOOR}'; every version check here "
-        f"would silently skip"
-    )
+assert SIBLINGS, (
+    f"{DISTRIBUTION} declares no unconditional dependency under "
+    f"'{SIBLING_PREFIX}' or named '{FRONT_DOOR}'; every version check here "
+    f"would silently skip. A packaging fault (the artifact's metadata lost its "
+    f"sibling requirements), not a version fault."
+)
 
 
 @pytest.mark.parametrize("name", SIBLINGS)
