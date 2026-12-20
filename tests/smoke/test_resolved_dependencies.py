@@ -75,9 +75,10 @@ def _unconditional_requirements() -> dict[str, Requirement]:
 
 # Evaluated at collection time, from the installed artifact's metadata. Empty
 # would make the parametrised tests skip rather than fail, so the module
-# refuses to collect instead: a test function here would fail beside a row of
-# skips, and a guard that can go quiet is how two archetype suites elsewhere
-# in this workspace once passed by never running.
+# refuses to collect instead. A test function here would fail as one line in a
+# row of skips, which is easy to read past, and a guard that can go quiet is how
+# nthlayer-common's archetype suite and nthlayer-workers'
+# test_manifest_v2_archetypes.py once passed by never running.
 SIBLINGS = sorted(_sibling_requirements())
 assert SIBLINGS, (
     f"{DISTRIBUTION} declares no unconditional dependency under "
