@@ -33,6 +33,17 @@ Ecosystem testing conventions: [../nthlayer/docs/testing.md](../nthlayer/docs/te
 
 ## CI / release
 
+- `.github/workflows/ci.yml` runs on push/PR to `main`: `test` (Python 3.11 /
+  3.12 / 3.13, ruff then pytest) and `lint` (3.12). Ruff runs in `test` as
+  well because the main ruleset requires only the `test (3.x)` checks.
+  nthlayer-common is checked out as a sibling at the tag `v<floor>` that
+  `scripts/common_floor_tag.py` reads from `pyproject.toml` (core's script,
+  copied byte for byte and checked by the front door's canary-watch), so a
+  common release changes nothing here until the floor moves [opensrm-nzs2.4].
+- **common-main canary** (`.github/workflows/common-main-canary.yml`): daily
+  and on demand, runs the suite against common's `main`, deselecting only the
+  floor-equality guard. Not a required check; a red run means a bead or a
+  floor raise.
 - Pilot repo for `googleapis/release-please-action@v4`. Push to `main`
   inspects Conventional Commits and maintains a release PR bumping
   `pyproject.toml` and `CHANGELOG.md`. Config:
