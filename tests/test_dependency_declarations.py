@@ -15,7 +15,7 @@ The guarded set is DISCOVERED from project.dependencies, never hand-listed. A
 hand-maintained roster can fall behind pyproject, and a roster that empties
 turns every parametrised assertion below into `1 skipped, exit 0` — the same
 class of bug this file exists to catch, one coordinate over.
-test_at_least_one_sibling_is_guarded is the non-vacuity floor.
+The module-scope assert under SIBLINGS is the non-vacuity floor.
 """
 from __future__ import annotations
 
@@ -84,22 +84,18 @@ def _siblings() -> dict[str, Requirement]:
     }
 
 
-# Evaluated at collection time. If it is ever empty the parametrised tests below
-# skip rather than fail, which test_at_least_one_sibling_is_guarded prevents.
+# Evaluated at collection time. Non-vacuity floor for every parametrised test
+# here: an empty parametrise list SKIPS and exits 0, so without the assert the
+# file could go quiet instead of red. At module scope, so an empty roster is a
+# collection ERROR rather than one failing test beside a row of skips. It
+# replaced test_at_least_one_sibling_is_guarded, which a module-scope assert
+# makes unreachable [opensrm-nzs2.4].
 SIBLINGS = sorted(_siblings())
-
-
-def test_at_least_one_sibling_is_guarded():
-    """Non-vacuity floor for every parametrised test here.
-
-    An empty parametrise list reports `1 skipped` and exits 0 (measured), so
-    without this the file could go quiet instead of red.
-    """
-    assert SIBLINGS, (
-        f"no dependency under '{SIBLING_PREFIX}' or named '{FRONT_DOOR}' "
-        f"found in {PYPROJECT.name}; "
-        f"every check in this file would silently skip"
-    )
+assert SIBLINGS, (
+    f"no dependency under '{SIBLING_PREFIX}' or named '{FRONT_DOOR}' "
+    f"found in {PYPROJECT.name}; "
+    f"every check in this file would silently skip"
+)
 
 
 def test_no_sibling_is_declared_twice():
