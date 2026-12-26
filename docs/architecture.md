@@ -24,8 +24,13 @@ src/nthlayer_bench/
                 #   exponential backoff (base=5s, doubles per failure,
                 #   cap=60s). _compute_next_interval() pure helper;
                 #   _consecutive_failures counter reset on success or
-                #   non-200. States: CONNECTED (200), DEGRADED (non-200),
-                #   DISCONNECTED (httpx.RequestError/OSError).
+                #   non-200. ConnectionState: CHECKING (no answer yet),
+                #   CONNECTED (200), DEGRADED (non-200), DISCONNECTED
+                #   (httpx.RequestError/OSError). The widget sits on the
+                #   base screen, which other screens always cover, so the
+                #   app watches its `state` and shows it before the
+                #   operator in the header subtitle, on every screen
+                #   (opensrm-8545).
                 # - on_mount pushes CaseBenchScreen (home view), starts
                 #   escalation poller (ESCALATION_POLL_SECONDS=5.0) +
                 #   write-queue drainer (WRITE_QUEUE_DRAIN_SECONDS=5.0),
@@ -274,10 +279,10 @@ src/nthlayer_bench/
 - `case_bench.py` — CaseBenchPanel (Vertical): mounts in
   CaseBenchScreen; polls `fetch_case_bench` every 5s
   (REFRESH_SECONDS=5.0); ListView with priority-header ListItems
-  interleaved with case-row ListItems; `_items_by_id` dict maps
-  `item_id` → CaseSummary; `on_list_view_selected` skips
-  priority-header rows silently; posts `CaseSelected(summary)`
-  message; `markup=False` on all data-bearing widgets; asyncio.Lock
+  (`PriorityHeader`) interleaved with case rows (`CaseRow`, which
+  carries its CaseSummary); no widget id is made from a case id;
+  `on_list_view_selected` skips priority-header rows silently; posts
+  `CaseSelected(summary)` message; `markup=False` on all data-bearing widgets; asyncio.Lock
   skip-if-locked reentrant refresh guard; `on_unmount` stops timer;
   `_format_row()` helper.
 - `case_brief.py` — CaseBriefPanel (Vertical): mounts in case-detail
@@ -378,8 +383,18 @@ Priority-grouped list of active cases. Operator home view.
 - Widget double-push guard: `CaseBenchScreen` skips pushing
   `CaseDetailScreen` if topmost screen is already that case —
   operator can mash Enter without stacking duplicates.
-- `_items_by_id` dict rebuilt on each refresh; priority-header
-  `ListItem`s are silently skipped in selection handler.
+- Core accepts any non-blank string as a case id, Textual only letters,
+  digits, `_` and `-` as a widget id. Each `CaseRow` therefore carries
+  its own case, and selection reads it from the row: a refresh between
+  the key press and the handler cannot open another case
+  [opensrm-9t7p].
+- A refresh never moves the operator's cursor [opensrm-8545]. The same
+  cases in the same order are updated in place; any other change
+  rebuilds the list and `_restored_cursor` puts the cursor back on its
+  row, or on the nearest case if that row is gone.
+- An unexpected exception in a refresh is logged and shown inline, and
+  the next tick tries again. Leaving the timer callback, it would end
+  the app, on every relaunch while the same data is open.
 
 ### `brief` (opensrm-81rn.4) — P4 SRE operator surface
 

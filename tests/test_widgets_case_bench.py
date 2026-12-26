@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 from textual.app import App, ComposeResult
-from textual.widgets import ListView, Static
+from textual.widgets import Label, ListView, Static
 
 from nthlayer_bench.sre.case_bench import (
     CaseBenchError,
@@ -14,7 +14,7 @@ from nthlayer_bench.sre.case_bench import (
     CaseSummary,
     CoreUnreachableError,
 )
-from nthlayer_bench.widgets.case_bench import CaseBenchPanel
+from nthlayer_bench.widgets.case_bench import CaseBenchPanel, CaseRow, PriorityHeader
 
 
 class _Harness(App):
@@ -55,6 +55,20 @@ def _view(*summaries: CaseSummary) -> CaseBenchView:
         cases_by_priority=cases_by_priority,
         flat=flat,
     )
+
+
+def _rows(panel: CaseBenchPanel) -> list[str]:
+    """The list as the operator reads it: header priorities and case ids."""
+    return [
+        child.priority if isinstance(child, PriorityHeader) else child.summary.case_id
+        for child in panel.query_one("#case-list", ListView).children
+    ]
+
+
+def _highlighted(panel: CaseBenchPanel) -> str | None:
+    """The case id (or header priority) under the cursor."""
+    index = panel.query_one("#case-list", ListView).index
+    return None if index is None else _rows(panel)[index]
 
 
 # ------------------------------------------------------------------ #
@@ -113,14 +127,7 @@ async def test_widget_populates_listview_with_headers_and_rows():
         async with app.run_test() as pilot:
             await pilot.pause()
             await pilot.pause()
-            list_view = panel.query_one("#case-list", ListView)
-            ids = [child.id for child in list_view.children]
-            # Two priority headers + three case rows
-            assert "hdr-P0" in ids
-            assert "hdr-P1" in ids
-            assert "case-c-p0-a" in ids
-            assert "case-c-p1-a" in ids
-            assert "case-c-p1-b" in ids
+            assert _rows(panel) == ["P0", "c-p0-a", "P1", "c-p1-a", "c-p1-b"]
 
 
 # ------------------------------------------------------------------ #
@@ -182,12 +189,7 @@ async def test_selection_posts_case_selected_message():
             await pilot.pause()
             list_view = panel.query_one("#case-list", ListView)
 
-            # Find the case row's index (skip the priority header).
-            case_index = next(
-                i for i, child in enumerate(list_view.children)
-                if child.id == "case-c-target"
-            )
-            list_view.index = case_index
+            list_view.index = _rows(panel).index("c-target")
             list_view.action_select_cursor()
             await pilot.pause()
             await pilot.pause()
@@ -213,11 +215,7 @@ async def test_selection_on_priority_header_does_not_post_message():
             await pilot.pause()
             list_view = panel.query_one("#case-list", ListView)
 
-            header_index = next(
-                i for i, child in enumerate(list_view.children)
-                if child.id == "hdr-P1"
-            )
-            list_view.index = header_index
+            list_view.index = _rows(panel).index("P1")
             list_view.action_select_cursor()
             await pilot.pause()
             await pilot.pause()
@@ -256,10 +254,8 @@ async def test_selection_on_empty_listview_does_not_crash():
 # ------------------------------------------------------------------ #
 
 @pytest.mark.asyncio
-async def test_widget_handles_blank_case_id_without_listitem_collision():
-    """A case with a missing/blank id reaches the panel; both ListView
-    and the items_by_id map must tolerate the blank without raising
-    duplicate-id errors when only one such case is present."""
+async def test_widget_shows_a_case_with_a_blank_id():
+    """A case with a missing/blank id still gets its row."""
     panel = CaseBenchPanel(AsyncMock())
     app = _Harness(panel)
     blank = CaseSummary(
@@ -279,8 +275,7 @@ async def test_widget_handles_blank_case_id_without_listitem_collision():
         async with app.run_test() as pilot:
             await pilot.pause()
             await pilot.pause()
-            # Panel renders without raising; operator sees a placeholder row.
-            assert "case-" in panel._items_by_id
+            assert _rows(panel) == ["P1", ""]
 
 
 @pytest.mark.asyncio
@@ -318,3 +313,252 @@ async def test_widget_unmount_stops_refresh_timer():
             await panel.remove()
             await pilot.pause()
             assert panel._timer is None
+
+
+# ------------------------------------------------------------------ #
+# Any case id core accepts [opensrm-9t7p]                              #
+# ------------------------------------------------------------------ #
+
+# Core's POST /cases takes any non-blank string as the id and keeps it exactly
+# as sent (nthlayer-core server.py post_case, _missing_strings), so these are
+# all ids the queue can return. Textual's widget ids allow far less.
+HOSTILE_IDS = [
+    "case-svc.v2",
+    "case:svc:1",
+    "team/svc",
+    "1case",
+    "case 1",
+    " case",
+    "case\nsecond line",
+    "caso-ñ-ケース",
+    "[red]case[/red]",
+    "#case?x=1",
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case_id", HOSTILE_IDS)
+async def test_any_id_core_accepts_is_listed_and_selectable(case_id):
+    panel = CaseBenchPanel(AsyncMock())
+    app = _Harness(panel)
+    with patch(
+        "nthlayer_bench.widgets.case_bench.fetch_case_bench",
+        new=AsyncMock(return_value=_view(_summary(case_id), _summary("c-plain"))),
+    ):
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            await pilot.pause()
+            assert _rows(panel) == ["P1", case_id, "c-plain"]
+            list_view = panel.query_one("#case-list", ListView)
+            list_view.index = 1
+            list_view.action_select_cursor()
+            await pilot.pause()
+            assert app.last_selection is not None
+            assert app.last_selection.case_id == case_id
+
+
+@pytest.mark.asyncio
+async def test_ids_that_differ_only_in_punctuation_stay_separate_cases():
+    """A sanitised widget id would fold these three into one."""
+    panel = CaseBenchPanel(AsyncMock())
+    app = _Harness(panel)
+    ids = ["svc.v2", "svc:v2", "svc-v2"]
+    with patch(
+        "nthlayer_bench.widgets.case_bench.fetch_case_bench",
+        new=AsyncMock(return_value=_view(*(_summary(i) for i in ids))),
+    ):
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            await pilot.pause()
+            assert _rows(panel) == ["P1", *ids]
+
+
+# ------------------------------------------------------------------ #
+# A refresh that fails unexpectedly [opensrm-9t7p]                     #
+# ------------------------------------------------------------------ #
+
+@pytest.mark.asyncio
+async def test_an_unexpected_refresh_error_is_shown_and_the_next_refresh_recovers():
+    panel = CaseBenchPanel(AsyncMock(), refresh_seconds=3600)
+    app = _Harness(panel)
+    fetch = AsyncMock(side_effect=[RuntimeError("boom"), _view(_summary("c-1"))])
+    with patch("nthlayer_bench.widgets.case_bench.fetch_case_bench", new=fetch):
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            assert str(panel.query_one("#error", Static).content) != ""
+            await panel._refresh()
+            assert str(panel.query_one("#error", Static).content) == ""
+            assert _rows(panel) == ["P1", "c-1"]
+
+
+@pytest.mark.asyncio
+async def test_a_render_that_fails_midway_is_repaired_by_the_next_refresh():
+    """The rows left on screen, not a memory of the last view, decide whether
+    the list needs rebuilding."""
+    panel = CaseBenchPanel(AsyncMock(), refresh_seconds=3600)
+    app = _Harness(panel)
+    before, after = _view(_summary("c-1")), _view(_summary("c-1"), _summary("c-2"))
+    fetch = AsyncMock(side_effect=[before, after, after])
+    with patch("nthlayer_bench.widgets.case_bench.fetch_case_bench", new=fetch):
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            list_view = panel.query_one("#case-list", ListView)
+            with patch.object(list_view, "extend", side_effect=RuntimeError("boom")):
+                await panel._refresh()
+            assert str(panel.query_one("#error", Static).content) != ""
+            await panel._refresh()
+            assert _rows(panel) == ["P1", "c-1", "c-2"]
+            assert str(panel.query_one("#error", Static).content) == ""
+
+
+@pytest.mark.asyncio
+async def test_a_panel_that_closes_during_a_refresh_does_not_raise():
+    """The operator leaves while core is answering: the panel's widgets are
+    gone when the answer arrives, the error line included."""
+    panel = CaseBenchPanel(AsyncMock(), refresh_seconds=3600)
+    app = _Harness(panel)
+    fetching, answer = asyncio.Event(), asyncio.Event()
+
+    async def slow_fetch(_client):
+        fetching.set()
+        await answer.wait()
+        return _view(_summary("c-1"))
+
+    async with app.run_test() as pilot:
+        with patch(
+            "nthlayer_bench.widgets.case_bench.fetch_case_bench",
+            new=AsyncMock(return_value=CaseBenchView()),
+        ):
+            await pilot.pause()
+        with patch("nthlayer_bench.widgets.case_bench.fetch_case_bench", new=slow_fetch):
+            refresh = asyncio.create_task(panel._refresh())
+            await fetching.wait()
+            await panel.remove()
+            assert not panel.query("#error")
+            answer.set()
+            await refresh
+
+
+# ------------------------------------------------------------------ #
+# The cursor survives a refresh [opensrm-8545]                         #
+# ------------------------------------------------------------------ #
+
+async def _refresh_with_cursor(first: CaseBenchView, cursor: str | None, second: CaseBenchView):
+    """Show *first*, put the cursor on *cursor*, refresh to *second*.
+
+    Returns (what the cursor is on, the rows, were the row widgets kept).
+    """
+    panel = CaseBenchPanel(AsyncMock(), refresh_seconds=3600)
+    app = _Harness(panel)
+    with patch(
+        "nthlayer_bench.widgets.case_bench.fetch_case_bench",
+        new=AsyncMock(side_effect=[first, second]),
+    ):
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            list_view = panel.query_one("#case-list", ListView)
+            if cursor is not None:
+                list_view.index = _rows(panel).index(cursor)
+            await pilot.pause()
+            old = list(list_view.children)
+            await panel._refresh()
+            await pilot.pause()
+            assert str(panel.query_one("#error", Static).content) == ""
+            marked = [i for i, c in enumerate(list_view.children) if c.highlighted]
+            assert marked == ([] if list_view.index is None else [list_view.index])
+            return _highlighted(panel), _rows(panel), list(list_view.children) == old
+
+
+@pytest.mark.asyncio
+async def test_cursor_stays_when_nothing_changed():
+    view = _view(_summary("a"), _summary("b"), _summary("c"))
+    assert await _refresh_with_cursor(view, "b", view) == ("b", ["P1", "a", "b", "c"], True)
+
+
+@pytest.mark.asyncio
+async def test_unchanged_cases_are_updated_in_place():
+    """The same cases with new details: the rows stay, their cases do not."""
+    panel = CaseBenchPanel(AsyncMock(), refresh_seconds=3600)
+    app = _Harness(panel)
+    newer = _summary("a", age=6)
+    with patch(
+        "nthlayer_bench.widgets.case_bench.fetch_case_bench",
+        new=AsyncMock(side_effect=[_view(_summary("a", age=5)), _view(newer)]),
+    ):
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            row = panel.query_one(CaseRow)
+            label = row.query_one(Label)
+            shown = label.content
+            await panel._refresh()
+            assert panel.query_one(CaseRow) is row
+            assert row.summary is newer
+            assert label.content != shown
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("second", "expected"),
+    [
+        # A more urgent case arrives above the cursor.
+        ([("new", "P0"), ("a", "P1"), ("b", "P1"), ("c", "P1")], "b"),
+        # A case above the cursor is resolved.
+        ([("b", "P1"), ("c", "P1")], "b"),
+        # The highlighted case changes priority, so it moves.
+        ([("b", "P0"), ("a", "P1"), ("c", "P1")], "b"),
+        # The highlighted case is resolved: the cursor keeps its place in the
+        # list, which now holds the next case.
+        ([("a", "P1"), ("c", "P1")], "c"),
+        # Its place now holds the next priority's header: the case under it.
+        ([("a", "P1"), ("d", "P2")], "d"),
+        # It was the last one left at that depth: the end of the list.
+        ([("a", "P1")], "a"),
+        # The queue empties.
+        ([], None),
+    ],
+)
+async def test_cursor_follows_its_case_when_the_queue_changes(second, expected):
+    first = _view(_summary("a"), _summary("b"), _summary("c"))
+    then = _view(*(_summary(i, priority=p) for i, p in second))
+    cursor, rows, _ = await _refresh_with_cursor(first, "b", then)
+    assert cursor == expected
+    assert [r for r in rows if r not in ("P0", "P1", "P2")] == [i for i, _ in second]
+
+
+@pytest.mark.asyncio
+async def test_cursor_stays_on_a_priority_header():
+    first = _view(_summary("a"))
+    second = _view(_summary("new", priority="P0"), _summary("a"))
+    cursor, rows, _ = await _refresh_with_cursor(first, "P1", second)
+    assert (cursor, rows) == ("P1", ["P0", "new", "P1", "a"])
+
+
+@pytest.mark.asyncio
+async def test_a_refresh_highlights_nothing_when_nothing_was_highlighted():
+    second = _view(_summary("a"), _summary("b"))
+    cursor, _, _ = await _refresh_with_cursor(_view(_summary("a")), None, second)
+    assert cursor is None
+
+
+@pytest.mark.asyncio
+async def test_a_selection_opens_the_case_the_operator_saw():
+    """Enter is pressed, then a refresh replaces the rows before the message is
+    handled: the case that was under the cursor is the one that opens."""
+    panel = CaseBenchPanel(AsyncMock(), refresh_seconds=3600)
+    app = _Harness(panel)
+    with patch(
+        "nthlayer_bench.widgets.case_bench.fetch_case_bench",
+        new=AsyncMock(side_effect=[
+            _view(_summary("a"), _summary("b")), _view(_summary("b"), _summary("c")),
+        ]),
+    ):
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            list_view = panel.query_one("#case-list", ListView)
+            index = _rows(panel).index("a")
+            selected = ListView.Selected(list_view, list_view.children[index], index)
+            await panel._refresh()
+            panel.on_list_view_selected(selected)
+            await pilot.pause()
+            assert app.last_selection is not None
+            assert app.last_selection.case_id == "a"
