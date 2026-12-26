@@ -1,17 +1,18 @@
 """NthLayer Bench Textual application.
 
-Single-screen TUI that connects to core's HTTP API and displays
-connection status. Foundation for situation board, case bench,
-and case detail screens (Phase 4).
+Owns what every screen shares: the core client, the connection state and
+operator shown in the header, the escalation toasts and the write queue.
 """
 
 from __future__ import annotations
 
 import asyncio
+from enum import Enum
 
 import httpx
 from textual.app import App, ComposeResult
 from textual.containers import Container
+from textual.reactive import reactive
 from textual.widgets import Footer, Header, Static
 
 from nthlayer_common.api_client import CoreAPIClient
@@ -73,8 +74,21 @@ def _compute_next_interval(consecutive_failures: int) -> float:
     return min(interval, RECONNECT_MAX_INTERVAL)
 
 
+class ConnectionState(Enum):
+    """What the last health check said. The value is the operator's text."""
+
+    CHECKING = "Checking core"
+    CONNECTED = "Core connected"
+    DEGRADED = "Core degraded, data may be stale"
+    DISCONNECTED = "Core unreachable"
+
+
 class ConnectionStatus(Static):
-    """Displays connection status to nthlayer-core.
+    """Polls nthlayer-core's /health and holds the resulting ``state``.
+
+    It lives on the app's base screen, which the case queue always covers,
+    so :class:`BenchApp` watches ``state`` and shows it in the header, on
+    every screen [opensrm-8545].
 
     Reconnect attempts use exponential backoff: a single failure
     triggers a 10s retry, two failures 20s, then 40s, then capped at
@@ -85,14 +99,11 @@ class ConnectionStatus(Static):
     interval driven by the result of the previous check).
     """
 
-    CONNECTED = "[green]● Connected[/green]"
-    DISCONNECTED = "[red]● Disconnected[/red] — Core unreachable"
-    DEGRADED = "[yellow]● Degraded[/yellow] — Data may be stale"
+    state: reactive[ConnectionState] = reactive(ConnectionState.CHECKING, init=False)
 
     def __init__(self, core_url: str) -> None:
-        super().__init__(self.DISCONNECTED)
+        super().__init__(ConnectionState.CHECKING.value)
         self.core_url = core_url.rstrip("/")
-        self._connected = False
         # Consecutive failure counter — drives the backoff schedule via
         # _compute_next_interval. Reset to 0 on every successful check
         # (whether 200 or non-200; only network-level failures count).
@@ -108,27 +119,27 @@ class ConnectionStatus(Static):
             async with httpx.AsyncClient(timeout=5.0) as client:
                 resp = await client.get(f"{self.core_url}/health")
                 if resp.status_code == 200:
-                    self._connected = True
-                    self.update(self.CONNECTED)
+                    self.state = ConnectionState.CONNECTED
                     self._consecutive_failures = 0
                 else:
-                    self._connected = False
-                    self.update(self.DEGRADED)
+                    self.state = ConnectionState.DEGRADED
                     # Non-200 still counts as a reachable core — degraded
                     # rather than disconnected. Keep poll cadence at BASE
                     # so operators see the recovery quickly.
                     self._consecutive_failures = 0
         except (httpx.RequestError, OSError):
-            self._connected = False
-            self.update(self.DISCONNECTED)
+            self.state = ConnectionState.DISCONNECTED
             self._consecutive_failures += 1
 
         next_seconds = _compute_next_interval(self._consecutive_failures)
         self.set_timer(next_seconds, self._check_health)
 
+    def watch_state(self, state: ConnectionState) -> None:
+        self.update(state.value)
+
     @property
     def is_connected(self) -> bool:
-        return self._connected
+        return self.state is ConnectionState.CONNECTED
 
 
 class BenchApp(App):
@@ -173,7 +184,8 @@ class BenchApp(App):
         self.identity = identity
         self.operator = identity.recorded
         hashed = " (hashed)" if identity.hashed else ""
-        self.sub_title = f"operator: {identity.name}{hashed}"
+        self._operator_label = f"operator: {identity.name}{hashed}"
+        self.sub_title = self._operator_label
         # CoreAPIClient is async-managed; instantiated lazily so screens
         # share a single client instance per app run.
         self._client: CoreAPIClient | None = None
@@ -245,6 +257,9 @@ class BenchApp(App):
         yield Footer()
 
     def on_mount(self) -> None:
+        # The poller keeps running under the screens pushed below.
+        self.watch(self.query_one(ConnectionStatus), "state", self._show_connection)
+
         # CaseBenchScreen is always the home view — push it first so it
         # sits at the bottom of the screen stack. With --case-id, push
         # CaseDetailScreen on top; pressing escape from there pops back
@@ -273,6 +288,14 @@ class BenchApp(App):
         if self._initial_case_id is not None:
             from nthlayer_bench.screens.case_detail import CaseDetailScreen
             self.push_screen(CaseDetailScreen(self.client, self._initial_case_id))
+
+    def _show_connection(self, state: ConnectionState) -> None:
+        """Put the connection state in the header every screen carries.
+
+        It comes before the operator so a narrow terminal cuts the name, not
+        the warning.
+        """
+        self.sub_title = f"{state.value} · {self._operator_label}"
 
     async def _poll_escalations(self) -> None:
         """Run one escalation poll and dispatch toasts for new events.

@@ -29,7 +29,8 @@ nthlayer-bench -V                                  # print version
 The first cut establishes the connection model and the shell:
 
 - `BenchApp` — Textual app; Header / Footer / status bar / main container.
-- `ConnectionStatus` widget — polls `GET /health` every 5 s.
+- Connection state in the header of every screen — `ConnectionStatus`
+  polls `GET /health` every 5 s, backing off to 60 s while core is down.
   - **CONNECTED** — core returned 200.
   - **DEGRADED** — core returned a non-200 (still reachable, but unhealthy).
   - **DISCONNECTED** — `httpx.RequestError` / `OSError` (network-level failure).

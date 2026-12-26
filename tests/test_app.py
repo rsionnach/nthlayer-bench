@@ -3,17 +3,21 @@
 import contextlib
 import hashlib
 
+import httpx
 import pytest
+from textual.widgets import Header
 from unittest.mock import AsyncMock, patch
 
 from nthlayer_bench.app import (
     BenchApp,
+    ConnectionState,
     ConnectionStatus,
     RECONNECT_BASE_INTERVAL,
     RECONNECT_MAX_INTERVAL,
     _compute_next_interval,
 )
 from nthlayer_bench.sre import OperatorIdentity
+from nthlayer_bench.sre.brief import CoreUnreachableError
 from nthlayer_bench.sre.case_bench import CaseBenchView
 
 
@@ -205,6 +209,83 @@ class TestConnectionStatusBackoffState:
                 # Third → 40s
                 await cs._check_health()
                 set_timer.assert_called_with(40.0, cs._check_health)
+
+
+def _health(result) -> AsyncMock:
+    """An httpx client whose GET /health answers *result*: a status code, or
+    an exception to raise."""
+    client = AsyncMock()
+    client.__aenter__ = AsyncMock(return_value=client)
+    client.__aexit__ = AsyncMock(return_value=False)
+    if isinstance(result, Exception):
+        client.get = AsyncMock(side_effect=result)
+    else:
+        client.get = AsyncMock(return_value=AsyncMock(status_code=result))
+    return client
+
+
+class TestConnectionInHeader:
+    """opensrm-8545: the operator sees the connection state on every screen."""
+
+    @pytest.mark.parametrize(
+        ("result", "state"),
+        [
+            (200, ConnectionState.CONNECTED),
+            (503, ConnectionState.DEGRADED),
+            (httpx.ConnectError("refused"), ConnectionState.DISCONNECTED),
+        ],
+    )
+    async def test_every_screen_header_shows_the_state_and_the_operator(self, result, state):
+        from nthlayer_bench.screens.case_detail import CaseDetailScreen
+        from nthlayer_bench.screens.case_review import CaseReviewScreen
+        from nthlayer_bench.screens.situation_board import SituationBoardScreen
+
+        app = BenchApp(core_url="http://test:8000", identity=OperatorIdentity("alice", "alice"))
+        expected = f"{state.value} · operator: alice"
+        # What the panels show does not matter here: core is down for them.
+        down = AsyncMock(side_effect=CoreUnreachableError({}))
+        with (
+            _empty_case_bench(),
+            patch("nthlayer_bench.app.httpx.AsyncClient", return_value=_health(result)),
+            patch("nthlayer_bench.widgets.case_brief.build_paging_brief", down),
+            patch("nthlayer_bench.widgets.case_review.build_post_incident_review", down),
+            patch("nthlayer_bench.widgets.situation_board.fetch_situation_board", down),
+        ):
+            async with app.run_test() as pilot:
+                await pilot.pause()
+                assert app.screen.query_one(Header).screen_sub_title == expected
+                for screen in (
+                    SituationBoardScreen(AsyncMock()),
+                    CaseDetailScreen(AsyncMock(), "c-1"),
+                    CaseReviewScreen(AsyncMock(), "c-1"),
+                ):
+                    await app.push_screen(screen)
+                    assert app.screen is screen
+                    assert screen.query_one(Header).screen_sub_title == expected
+
+    async def test_the_header_follows_a_change_of_state(self):
+        app = BenchApp(core_url="http://test:8000")
+        with _empty_case_bench(), patch("nthlayer_bench.app.httpx.AsyncClient") as client:
+            client.return_value = _health(200)
+            async with app.run_test() as pilot:
+                await pilot.pause()
+                status = app.screen_stack[0].query_one(ConnectionStatus)
+                assert app.sub_title.startswith(ConnectionState.CONNECTED.value)
+                client.return_value = _health(httpx.ConnectError("refused"))
+                await status._check_health()
+                await pilot.pause()
+                assert app.sub_title.startswith(ConnectionState.DISCONNECTED.value)
+                client.return_value = _health(200)
+                await status._check_health()
+                await pilot.pause()
+                assert app.sub_title.startswith(ConnectionState.CONNECTED.value)
+
+    async def test_before_the_first_answer_the_header_claims_neither(self):
+        app = BenchApp(core_url="http://test:8000")
+        with _empty_case_bench(), patch.object(ConnectionStatus, "_check_health", AsyncMock()):
+            async with app.run_test() as pilot:
+                await pilot.pause()
+                assert app.sub_title.startswith(ConnectionState.CHECKING.value)
 
 
 class TestBenchApp:
