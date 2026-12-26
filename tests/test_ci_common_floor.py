@@ -60,7 +60,11 @@ def test_no_canary_failure_is_swallowed():
 
 
 def test_ruff_runs_blocking_in_the_required_test_job_before_pytest():
-    steps = _jobs(CI)["test"]["steps"]
+    job = _jobs(CI)["test"]
+    # On the job, either key would let a red ruff (or pytest) step pass.
+    assert "continue-on-error" not in job
+    assert "if" not in job
+    steps = job["steps"]
     runs = [step.get("run", "").strip() for step in steps]
     ruff = runs.index("uv run ruff check src/ tests/")
     assert ruff < runs.index("uv run pytest -q")
