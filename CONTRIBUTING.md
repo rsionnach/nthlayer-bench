@@ -24,6 +24,11 @@ curl -LsSf https://astral.sh/uv/install.sh | sh
 git clone https://github.com/rsionnach/nthlayer-common.git
 git clone https://github.com/rsionnach/nthlayer-bench.git
 cd nthlayer-bench
+
+# Put nthlayer-common at the version bench declares, as CI does
+git -C ../nthlayer-common checkout \
+  "$(uv run --no-project --python 3.12 python scripts/common_floor_tag.py)"
+
 uv sync --extra dev                  # creates .venv with test/lint tools
 
 # Run the TUI against a local core
@@ -43,7 +48,9 @@ uv run ruff check src/ tests/
 > **Sibling dependency & Python.** `pyproject.toml` declares
 > `nthlayer-common = { path = "../nthlayer-common", editable = true }`, so
 > `nthlayer-common` must sit next to this repo on disk or `uv sync` fails to
-> resolve it. Requires Python 3.11+ (`uv` will provision it via
+> resolve it. It must be at the tag of the declared floor: on common's `main`,
+> the floor guard in `tests/test_dependency_declarations.py` fails once common
+> has released past the floor. Requires Python 3.11+ (`uv` will provision it via
 > `uv python install` if needed).
 
 A clean clone to a green `uv run pytest -q` should take well under five

@@ -1,8 +1,9 @@
-"""Bench's CI checks core's verbatim floor-tag tests do not cover.
+"""CI checks that core's copied floor-tag tests leave out.
 
 scripts/common_floor_tag.py and tests/test_common_floor_tag.py are core's
 files, copied byte for byte (the front door's canary-watch compares the
-script), so what core's tests miss is pinned here instead [opensrm-nzs2.4]. Decisions: nthlayer docs/superpowers/decisions/
+script), so what core's tests miss is pinned here instead [opensrm-nzs2.4].
+Decisions: nthlayer docs/superpowers/decisions/
 dependency-pinning-and-release-cadence.md and canary-alerting-and-floor-script.md.
 
 - The canary runs the whole suite, narrowed by the floor-equality guard's
@@ -10,7 +11,8 @@ dependency-pinning-and-release-cadence.md and canary-alerting-and-floor-script.m
   not `-k`, `--ignore`, a narrower path or `|| true`, any of which would cut
   the canary's only signal while it stays green.
 - Nothing else switches the canary's pytest step off: no `if:` on it, no
-  continue-on-error on the job or a step.
+  continue-on-error on the job or a step. No env sets PYTEST_ADDOPTS, in
+  either workflow.
 - Ruff and pytest run, blocking, in the required test job: the main ruleset
   requires only the `test (3.x)` checks, so the lint job alone would not block
   a merge.
@@ -31,7 +33,6 @@ from pathlib import Path
 
 import pytest
 import yaml
-from packaging.requirements import Requirement
 
 ROOT = Path(__file__).resolve().parents[1]
 CI = ROOT / ".github" / "workflows" / "ci.yml"
@@ -41,35 +42,33 @@ FLOOR_GUARD = (
 )
 
 
-def _jobs(path: Path) -> dict:
-    return yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]
+def _workflow(path: Path) -> dict:
+    return yaml.safe_load(path.read_text(encoding="utf-8"))
 
 
-def _pytest_runs(job: dict) -> list[list[str]]:
-    return [
-        shlex.split(step["run"]) for step in job["steps"]
-        if "pytest" in step.get("run", "")
-    ]
+def _canary() -> tuple[dict, dict]:
+    """The canary's one job, and that job's one pytest step."""
+    (job,) = _workflow(CANARY)["jobs"].values()
+    (step,) = [s for s in job["steps"] if "pytest" in s.get("run", "")]
+    return job, step
 
 
 def test_the_canary_runs_the_whole_suite_but_the_floor_guard():
-    (job,) = _jobs(CANARY).values()
-    assert _pytest_runs(job) == [
-        ["uv", "run", "pytest", "tests/", "--tb=short", "--deselect", FLOOR_GUARD]
+    _, pytest_step = _canary()
+    assert shlex.split(pytest_step["run"]) == [
+        "uv", "run", "pytest", "tests/", "--tb=short", "--deselect", FLOOR_GUARD
     ]
 
 
 def test_no_canary_failure_is_swallowed():
-    workflow = yaml.safe_load(CANARY.read_text(encoding="utf-8"))
-    (job,) = workflow["jobs"].values()
-    (pytest_step,) = [s for s in job["steps"] if "pytest" in s.get("run", "")]
+    job, pytest_step = _canary()
     assert "if" not in pytest_step
     assert "continue-on-error" not in job
     assert [s for s in job["steps"] if "continue-on-error" in s] == []
 
 
 def test_ruff_and_pytest_block_in_the_required_test_job():
-    job = _jobs(CI)["test"]
+    job = _workflow(CI)["jobs"]["test"]
     runs = [step.get("run", "").strip() for step in job["steps"]]
     assert runs.index("uv run ruff check src/ tests/") < runs.index("uv run pytest -q")
     # On the job or any of its steps, either key would let a red run pass.
@@ -80,7 +79,7 @@ def test_ruff_and_pytest_block_in_the_required_test_job():
 
 @pytest.mark.parametrize("path", [CI, CANARY], ids=["ci", "canary"])
 def test_no_env_narrows_pytest_or_drops_the_sibling(path):
-    workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
+    workflow = _workflow(path)
     parts = [workflow]
     for job in workflow["jobs"].values():
         parts += [job, *job["steps"]]
@@ -98,7 +97,8 @@ def test_no_env_narrows_pytest_or_drops_the_sibling(path):
     ],
 )
 def test_every_job_installs_the_sibling_checkout(path, job_name, python):
-    runs = [step.get("run", "").strip() for step in _jobs(path)[job_name]["steps"]]
+    steps = _workflow(path)["jobs"][job_name]["steps"]
+    runs = [step.get("run", "").strip() for step in steps]
     syncs = [run for run in runs if run.startswith("uv sync")]
     assert syncs == [f"uv sync --extra dev --python {python}"]
 
@@ -110,7 +110,7 @@ def _run_floor_step(job_name: str, tmp_path: Path, dependency: str):
     jobs.<job_id>.steps[*].shell), so nothing here sets pipefail. The step's
     `shell:` or a `defaults:` above it would change that.
     """
-    workflow = yaml.safe_load(CI.read_text(encoding="utf-8"))
+    workflow = _workflow(CI)
     job = workflow["jobs"][job_name]
     (step,) = [s for s in job["steps"] if s.get("id") == "floor"]
     assert "shell" not in step
@@ -135,11 +135,10 @@ def _run_floor_step(job_name: str, tmp_path: Path, dependency: str):
 
 @pytest.mark.parametrize("job_name", ["test", "lint"])
 def test_the_floor_step_hands_the_tag_to_the_checkout(job_name, tmp_path):
-    dependency = "nthlayer-common>=6.7.8,<7.0.0"
-    (floor,) = [s.version for s in Requirement(dependency).specifier if s.operator == ">="]
-    result, output = _run_floor_step(job_name, tmp_path, dependency)
+    # A floor this repo does not declare, so the real pyproject cannot supply it.
+    result, output = _run_floor_step(job_name, tmp_path, "nthlayer-common>=6.7.8,<7.0.0")
     assert result.returncode == 0, result.stderr
-    assert output == f"ref=v{floor}\n"
+    assert output == "ref=v6.7.8\n"
 
 
 @pytest.mark.parametrize("job_name", ["test", "lint"])

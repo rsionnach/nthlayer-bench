@@ -1,5 +1,3 @@
-# Still named Test after the move from test.yml: the main ruleset requires
-# the test (3.x) checks, and the file name does not change them.
 name: Test
 
 # Security note (per the GitHub Actions injection guide): this workflow
@@ -18,6 +16,9 @@ permissions:
   contents: read
 
 jobs:
+  # The main ruleset requires the checks test (3.11), test (3.12) and
+  # test (3.13): this job's id plus its matrix. Renaming the job, or changing
+  # the matrix, needs the ruleset changed too.
   test:
     runs-on: ubuntu-latest
     strategy:

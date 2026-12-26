@@ -16,7 +16,8 @@ name: common-main canary
 
 on:
   schedule:
-    - cron: "47 6 * * *"
+    # Before the front door's canary-watch (05:15 UTC), which reads this run.
+    - cron: "47 3 * * *"
   workflow_dispatch:
 
 permissions:
