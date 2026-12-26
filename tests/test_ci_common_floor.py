@@ -85,7 +85,8 @@ def test_no_env_narrows_pytest_or_drops_the_sibling(path):
     for job in workflow["jobs"].values():
         parts += [job, *job["steps"]]
     names = {name for part in parts for name in part.get("env", {})}
-    assert names.isdisjoint({"PYTEST_ADDOPTS", "UV_NO_SOURCES"})
+    # UV_NO_SOURCES_PACKAGE drops the source of one named package.
+    assert names.isdisjoint({"PYTEST_ADDOPTS", "UV_NO_SOURCES", "UV_NO_SOURCES_PACKAGE"})
 
 
 @pytest.mark.parametrize(
@@ -106,10 +107,15 @@ def _run_floor_step(job_name: str, tmp_path: Path, dependency: str):
     """Run a job's floor step in CI's layout, with the shell GitHub gives it.
 
     A `run:` with no `shell:` is `bash -e {0}` (GitHub Actions workflow syntax,
-    jobs.<job_id>.steps[*].shell), so nothing here sets pipefail.
+    jobs.<job_id>.steps[*].shell), so nothing here sets pipefail. The step's
+    `shell:` or a `defaults:` above it would change that.
     """
-    (step,) = [s for s in _jobs(CI)[job_name]["steps"] if s.get("id") == "floor"]
+    workflow = yaml.safe_load(CI.read_text(encoding="utf-8"))
+    job = workflow["jobs"][job_name]
+    (step,) = [s for s in job["steps"] if s.get("id") == "floor"]
     assert "shell" not in step
+    assert "defaults" not in workflow
+    assert "defaults" not in job
     checkout = tmp_path / "nthlayer-bench"
     (checkout / "scripts").mkdir(parents=True)
     shutil.copy(ROOT / "scripts" / "common_floor_tag.py", checkout / "scripts")
