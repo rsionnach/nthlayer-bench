@@ -95,6 +95,12 @@ operator work.
     and making it a runtime dependency of three wheels — more surface than the
     duplication costs [opensrm-p3bm].
 
+    CI checks nthlayer-common out at the floor's tag (`ci.yml`,
+    `scripts/common_floor_tag.py`, core's script copied byte for byte), so
+    raise the floor when bench needs a newer common, not after every common
+    release; the common-main canary (`common-main-canary.yml`, daily, never
+    on a pull request) shows what a raise would meet [opensrm-nzs2.4].
+
     A commit that only raises the floor (and relocks) is typed `chore(deps):`,
     not `fix:`. `chore` is hidden in `release-please-config.json`, so the bump
     alone cuts no release and ships with this repo's next real change; a

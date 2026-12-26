@@ -15,7 +15,7 @@ The guarded set is DISCOVERED from project.dependencies, never hand-listed. A
 hand-maintained roster can fall behind pyproject, and a roster that empties
 turns every parametrised assertion below into `1 skipped, exit 0` — the same
 class of bug this file exists to catch, one coordinate over.
-test_at_least_one_sibling_is_guarded is the non-vacuity floor.
+The module-scope assert under SIBLINGS is the non-vacuity floor.
 """
 from __future__ import annotations
 
@@ -84,22 +84,18 @@ def _siblings() -> dict[str, Requirement]:
     }
 
 
-# Evaluated at collection time. If it is ever empty the parametrised tests below
-# skip rather than fail, which test_at_least_one_sibling_is_guarded prevents.
+# Evaluated at collection time. Non-vacuity floor for every parametrised test
+# here: an empty parametrise list SKIPS and exits 0, so without the assert the
+# file could go quiet instead of red. At module scope, so an empty roster is a
+# collection ERROR rather than one failing test beside a row of skips. It
+# replaced test_at_least_one_sibling_is_guarded, which a module-scope assert
+# makes unreachable [opensrm-nzs2.4].
 SIBLINGS = sorted(_siblings())
-
-
-def test_at_least_one_sibling_is_guarded():
-    """Non-vacuity floor for every parametrised test here.
-
-    An empty parametrise list reports `1 skipped` and exits 0 (measured), so
-    without this the file could go quiet instead of red.
-    """
-    assert SIBLINGS, (
-        f"no dependency under '{SIBLING_PREFIX}' or named '{FRONT_DOOR}' "
-        f"found in {PYPROJECT.name}; "
-        f"every check in this file would silently skip"
-    )
+assert SIBLINGS, (
+    f"no dependency under '{SIBLING_PREFIX}' or named '{FRONT_DOOR}' "
+    f"found in {PYPROJECT.name}; "
+    f"every check in this file would silently skip"
+)
 
 
 def test_no_sibling_is_declared_twice():
@@ -151,20 +147,21 @@ def test_declared_floor_is_the_version_under_test(name):
     The installed version is the only version under test, so it is the only
     floor that admits nothing untested.
 
-    Consequence, intended: the floor must be deliberately bumped when the
-    sibling advances. That friction is the point — the declaration drifted
-    silently for four minor releases precisely because nothing demanded the
-    edit. Loosen this only on purpose, and record why. In particular do NOT
-    relax it to a major-or-minor comparison: `>=2.1.0` while 2.1.2 is tested is
-    the same hole as `>=1.5.0`, one coordinate smaller.
+    Consequence, intended: testing against a newer sibling takes a deliberate
+    floor bump. That friction is the point — the declaration drifted silently
+    for four minor releases precisely because nothing demanded the edit.
+    Loosen this only on purpose, and record why. In particular do NOT relax it
+    to a major-or-minor comparison: `>=2.1.0` while 2.1.2 is tested is the same
+    hole as `>=1.5.0`, one coordinate smaller.
 
-    Where the red actually appears, which is not where you would guess:
-    .github/workflows/test.yml checks out rsionnach/nthlayer-common with no
-    `ref`, so CI builds against that repo's floating main. This test therefore
-    goes red on every lane of the version matrix when common's version-bump
-    commit lands on ITS main — before any PyPI release, triggered by a commit in
-    another repository. If you are debugging that failure from inside this repo,
-    the change you are looking for is not here.
+    Where it runs: .github/workflows/ci.yml checks nthlayer-common out at the
+    tag the floor names (scripts/common_floor_tag.py), so in CI this holds by
+    construction and a common release cannot turn it red. It is red locally
+    when the sibling checkout has moved past the floor: check the sibling out
+    at the floor's tag, unless bench needs the newer common, which is the only
+    reason to raise the floor (CLAUDE.md hard rule 11). The common-main canary
+    deselects it, since against main it fails whenever common has released
+    past the floor [opensrm-nzs2.4].
     """
     specifier = _siblings()[name].specifier
     installed = version(name)
@@ -179,10 +176,11 @@ def test_declared_floor_is_the_version_under_test(name):
         f"{name} floor is declared '>={floors[0]}' but the version installed "
         f"and tested against is {installed}. Everything between them is "
         f"published as supported and has never been run here — the shape of "
-        f"opensrm-p3bm. Confirm nthlayer-common's CHANGELOG carries no break "
-        f"for this repo, THEN bump the floor to {installed} — or pin the "
-        f"sibling back to {floors[0]}. Widening the published range to make "
-        f"this pass is how the bug got here."
+        f"opensrm-p3bm. Check the sibling out at the floor "
+        f"(git checkout v{floors[0]}). Only if this repo needs the newer "
+        f"{name}: confirm its CHANGELOG carries no break here, THEN bump the "
+        f"floor to {installed}. Widening the published range to make this "
+        f"pass is how the bug got here."
     )
 
 

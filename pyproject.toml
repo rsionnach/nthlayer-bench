@@ -15,9 +15,9 @@ dependencies = [
     # tests/test_dependency_declarations.py and
     # tests/smoke/test_resolved_dependencies.py; see CLAUDE.md hard rule 11
     # for why both are needed [opensrm-p3bm].
-    # WHY 6.0.0 (opensrm-wb6v.4): the version this repo is now built and tested
-    # against (rule 11: the floor is the installed sibling). Bump it on
-    # every nthlayer-common minor release: the floor guard fails until you do.
+    # CI checks common out at this floor's tag (scripts/common_floor_tag.py), so
+    # a common release changes nothing here until the floor is raised; the
+    # common-main canary shows what a raise would meet [opensrm-nzs2.4].
     "nthlayer-common>=6.0.0,<7.0.0",
     "textual>=1.0",
     "httpx>=0.27",
@@ -29,6 +29,9 @@ dev = [
     # Imported directly by the two dependency guards, so declared rather than
     # leaned on as pytest's transitive dep [opensrm-p3bm].
     "packaging>=22",
+    # Imported directly by the CI tests, which read the workflow files
+    # (tests/test_common_floor_tag.py, tests/test_ci_common_floor.py).
+    "pyyaml>=6.0",
     "pytest-asyncio>=0.23",
     "ruff>=0.8",
 ]
