@@ -37,6 +37,7 @@ from nthlayer_bench.sre.case_bench import (
     CoreUnreachableError,
     fetch_case_bench,
 )
+from nthlayer_bench.sre.text import printable
 
 logger = logging.getLogger(__name__)
 
@@ -73,6 +74,18 @@ class CaseRow(ListItem):
         self._label.update(_format_row(summary))
 
 
+@dataclass(frozen=True)
+class _Place:
+    """Where the operator was in the list before a rebuild."""
+
+    index: int | None
+    """The cursor's position; None when nothing was highlighted."""
+    key: tuple[str, str] | None
+    """The ``row_key`` of the cursor's row."""
+    cursor_in_view: bool
+    scroll_y: float
+
+
 class CaseBenchPanel(Vertical):
     """Right-pane widget showing the live operator queue."""
 
@@ -106,6 +119,10 @@ class CaseBenchPanel(Vertical):
 
         summary: CaseSummary
 
+    class CoreAnswered(Message):
+        """Fired when core answered a fetch, so the app need not wait for its
+        next health check to see that core is back."""
+
     def __init__(self, client: CoreAPIClient, *, refresh_seconds: float = REFRESH_SECONDS) -> None:
         super().__init__()
         self._client = client
@@ -114,6 +131,11 @@ class CaseBenchPanel(Vertical):
         # Skip-if-locked guard against reentrant refresh — same rationale
         # as the brief and review panels.
         self._refresh_lock = asyncio.Lock()
+        # Set while the list is being rebuilt. A rebuild that fails leaves it
+        # for the next one, which finds no cursor in the emptied list.
+        self._place: _Place | None = None
+        # Set after a rebuild until the new rows are laid out and scrolled.
+        self._scroll_owed: _Place | None = None
 
     def compose(self) -> ComposeResult:
         yield Static("Active cases", id="title", markup=False)
@@ -122,6 +144,8 @@ class CaseBenchPanel(Vertical):
         yield ListView(id="case-list")
 
     def on_mount(self) -> None:
+        list_view = self.query_one("#case-list", ListView)
+        self.watch(list_view, "virtual_size", lambda: self._on_layout(list_view), init=False)
         self._timer = self.set_interval(self._refresh_seconds, self._refresh)
         # Immediate first refresh; don't make the operator wait 5s to see
         # the queue. set_interval fires on the *next* tick.
@@ -145,7 +169,9 @@ class CaseBenchPanel(Vertical):
                 logger.exception("case_queue_refresh_failed")
                 # The panel's own widgets are gone if it was closing.
                 with contextlib.suppress(NoMatches):
-                    self._render_error(f"Refresh failed ({type(exc).__name__}) — retrying.")
+                    # The log goes nowhere in a default run: say what it was.
+                    detail = f"{type(exc).__name__}: {exc}"[:200]
+                    self._render_error(f"Refresh failed ({detail}) — retrying.")
 
     async def _do_refresh(self) -> None:
         try:
@@ -156,6 +182,7 @@ class CaseBenchPanel(Vertical):
         except CaseBenchError as exc:
             self._render_error(f"Bench unavailable: {exc}")
             return
+        self.post_message(self.CoreAnswered())
         await self._render_view(view)
 
     async def _render_view(self, view: CaseBenchView) -> None:
@@ -174,8 +201,9 @@ class CaseBenchPanel(Vertical):
         """Bring the list up to date without moving the operator's cursor.
 
         The same cases in the same order are updated in place. Any other
-        change rebuilds the list and puts the cursor back on its row
-        [opensrm-8545].
+        change rebuilds the list and puts the cursor back on its row, and
+        the view back where it was if the operator had scrolled away from
+        the cursor [opensrm-8545].
         """
         list_view = self.query_one("#case-list", ListView)
         rows: list[PriorityHeader | CaseRow] = []
@@ -191,19 +219,47 @@ class CaseBenchPanel(Vertical):
                     shown.show(row.summary)
             return
 
-        cursor = list_view.index
+        if self._place is None:
+            self._place = _current_place(list_view)
+        place = self._place
         with self.app.batch_update():
             await list_view.clear()
             await list_view.extend(rows)
-            if cursor is not None and rows:
-                list_view.index = _restored_cursor(old_keys[cursor], cursor, new_keys)
-        # ListView scrolls to the new index before the new rows are laid out,
-        # so on a list that grew it stops at the old list's end.
-        self.call_after_refresh(_scroll_to_cursor, list_view)
+            if place.index is not None and rows:
+                list_view.index = _restored_cursor(place.key, place.index, new_keys)
+        self._place = None
+        self._scroll_owed = place
+        list_view.call_after_refresh(self._restore_scroll, list_view)
+
+    def _on_layout(self, list_view: ListView) -> None:
+        if self._scroll_owed is not None:
+            list_view.call_after_refresh(self._restore_scroll, list_view)
+
+    def _restore_scroll(self, list_view: ListView) -> None:
+        """Put the view back after a rebuild.
+
+        A list that grew cannot scroll past its old end until the new rows
+        are laid out. Under an open case that may be long after the next
+        refresh, so the scroll stays owed until then.
+        """
+        place = self._scroll_owed
+        if place is None:
+            return
+        # A row not laid out yet has an empty region.
+        end = list_view.children[-1].virtual_region if list_view.children else None
+        if end is None or (end and end.bottom <= list_view.virtual_size.height):
+            self._scroll_owed = None
+        cursor = list_view.highlighted_child
+        if place.cursor_in_view and cursor is not None:
+            list_view.scroll_to_widget(cursor, animate=False, immediate=True)
+        else:
+            # Not immediate: ListView has queued its own scroll to the cursor,
+            # and this one must come after it.
+            list_view.scroll_to(y=place.scroll_y, animate=False)
 
     def _render_error(self, message: str) -> None:
         self.query_one("#status", Static).update("")
-        self.query_one("#error", Static).update(message)
+        self.query_one("#error", Static).update(printable(message))
 
     def on_list_view_selected(self, event: ListView.Selected) -> None:
         """Translate the ListView selection into a CaseSelected message.
@@ -219,14 +275,22 @@ class CaseBenchPanel(Vertical):
             self.post_message(self.CaseSelected(summary=event.item.summary))
 
 
-def _scroll_to_cursor(list_view: ListView) -> None:
+def _current_place(list_view: ListView) -> _Place:
     row = list_view.highlighted_child
-    if row is not None:
-        list_view.scroll_to_widget(row, animate=False, immediate=True)
+    top = list_view.scroll_y
+    if row is None:
+        return _Place(index=None, key=None, cursor_in_view=False, scroll_y=top)
+    region = row.virtual_region
+    return _Place(
+        index=list_view.index,
+        key=row.row_key,
+        cursor_in_view=region.bottom > top and region.y < top + list_view.size.height,
+        scroll_y=top,
+    )
 
 
 def _restored_cursor(
-    key: tuple[str, str], old_index: int, new_keys: list[tuple[str, str]]
+    key: tuple[str, str] | None, old_index: int, new_keys: list[tuple[str, str]]
 ) -> int:
     """Where the cursor belongs after a rebuild (``new_keys`` is not empty).
 
@@ -243,4 +307,4 @@ def _restored_cursor(
 def _format_row(case: CaseSummary) -> str:
     age = f"{case.age_minutes}m" if case.age_minutes is not None else "—"
     briefing = f" — {case.briefing}" if case.briefing else ""
-    return f"  {case.case_id}  {case.service}  [{case.state}]  age={age}{briefing}"
+    return printable(f"  {case.case_id}  {case.service}  [{case.state}]  age={age}{briefing}")

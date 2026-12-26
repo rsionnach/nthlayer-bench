@@ -6,7 +6,7 @@ import hashlib
 import httpx
 import pytest
 from textual.widgets import Header
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from nthlayer_bench.app import (
     BenchApp,
@@ -19,6 +19,7 @@ from nthlayer_bench.app import (
 from nthlayer_bench.sre import OperatorIdentity
 from nthlayer_bench.sre.brief import CoreUnreachableError
 from nthlayer_bench.sre.case_bench import CaseBenchView
+from nthlayer_bench.widgets.case_bench import CaseBenchPanel
 
 
 @contextlib.contextmanager
@@ -224,6 +225,10 @@ def _health(result) -> AsyncMock:
     return client
 
 
+def _refuse():
+    raise httpx.ConnectError("refused")
+
+
 class TestConnectionInHeader:
     """opensrm-8545: the operator sees the connection state on every screen."""
 
@@ -279,6 +284,56 @@ class TestConnectionInHeader:
                 await status._check_health()
                 await pilot.pause()
                 assert app.sub_title.startswith(ConnectionState.CONNECTED.value)
+
+    def test_the_states_differ_in_what_a_narrow_header_still_shows(self):
+        """At 40 columns the title leaves room for four characters."""
+        assert len({state.value[:4] for state in ConnectionState}) == len(ConnectionState)
+
+    async def test_an_answer_to_the_queue_ends_the_wait_for_the_next_health_check(self):
+        """The backoff reaches 60 s; the queue below polls every 5."""
+        app = BenchApp(core_url="http://test:8000")
+        with _empty_case_bench(), patch("nthlayer_bench.app.httpx.AsyncClient") as client:
+            client.return_value = _health(httpx.ConnectError("refused"))
+            async with app.run_test() as pilot:
+                await pilot.pause()
+                status = app.screen_stack[0].query_one(ConnectionStatus)
+                await status._check_health()
+                assert status.state is ConnectionState.DISCONNECTED
+                client.return_value = healthy = _health(200)
+                panel = app.screen.query_one(CaseBenchPanel)
+                await panel._refresh()
+                await pilot.pause()
+                assert status.state is ConnectionState.CONNECTED
+                # Connected: a further answer asks for no extra check.
+                await panel._refresh()
+                await pilot.pause()
+                assert healthy.get.await_count == 1
+
+    async def test_a_check_in_flight_is_not_doubled(self):
+        """Each check starts the timer for the next: two would poll twice."""
+        status = ConnectionStatus("http://test:8000")
+        status.set_reactive(ConnectionStatus.state, ConnectionState.DISCONNECTED)
+        with patch.object(status, "call_later") as call_later:
+            status.check_now()
+            call_later.assert_not_called()
+            status._timer = timer = MagicMock()
+            status.check_now()
+            status.check_now()
+            timer.stop.assert_called_once()
+            call_later.assert_called_once_with(status._check_health)
+
+            # The timer of a check that is now running has already fired.
+            status._timer = MagicMock()
+            call_later.reset_mock()
+            client = _health(httpx.ConnectError("refused"))
+            client.get.side_effect = lambda _url: status.check_now() or _refuse()
+            with (
+                patch("nthlayer_bench.app.httpx.AsyncClient", return_value=client),
+                patch.object(status, "set_timer"),
+            ):
+                await status._check_health()
+            client.get.assert_awaited_once()
+            call_later.assert_not_called()
 
     async def test_before_the_first_answer_the_header_claims_neither(self):
         app = BenchApp(core_url="http://test:8000")

@@ -13,6 +13,7 @@ import httpx
 from textual.app import App, ComposeResult
 from textual.containers import Container
 from textual.reactive import reactive
+from textual.timer import Timer
 from textual.widgets import Footer, Header, Static
 
 from nthlayer_common.api_client import CoreAPIClient
@@ -75,12 +76,16 @@ def _compute_next_interval(consecutive_failures: int) -> float:
 
 
 class ConnectionState(Enum):
-    """What the last health check said. The value is the operator's text."""
+    """What the last health check said. The value is the operator's text.
+
+    The first four characters tell the states apart: a 40-column header
+    shows no more.
+    """
 
     CHECKING = "Checking core"
-    CONNECTED = "Core connected"
-    DEGRADED = "Core degraded, data may be stale"
-    DISCONNECTED = "Core unreachable"
+    CONNECTED = "Connected to core"
+    DEGRADED = "Degraded core, data may be stale"
+    DISCONNECTED = "No connection to core"
 
 
 class ConnectionStatus(Static):
@@ -108,13 +113,24 @@ class ConnectionStatus(Static):
         # _compute_next_interval. Reset to 0 on every successful check
         # (whether 200 or non-200; only network-level failures count).
         self._consecutive_failures = 0
+        # The wait for the next check; None while a check is running.
+        self._timer: Timer | None = None
 
     def on_mount(self) -> None:
         # Check immediately on mount; subsequent checks reschedule
         # themselves at the end of _check_health based on the result.
         self.call_later(self._check_health)
 
+    def check_now(self) -> None:
+        """Core answered another request: if the last check could not reach
+        it, end the backoff wait. A check already running is left alone."""
+        if self.state is ConnectionState.DISCONNECTED and self._timer is not None:
+            self._timer.stop()
+            self._timer = None
+            self.call_later(self._check_health)
+
     async def _check_health(self) -> None:
+        self._timer = None
         try:
             async with httpx.AsyncClient(timeout=5.0) as client:
                 resp = await client.get(f"{self.core_url}/health")
@@ -132,7 +148,7 @@ class ConnectionStatus(Static):
             self._consecutive_failures += 1
 
         next_seconds = _compute_next_interval(self._consecutive_failures)
-        self.set_timer(next_seconds, self._check_health)
+        self._timer = self.set_timer(next_seconds, self._check_health)
 
     def watch_state(self, state: ConnectionState) -> None:
         self.update(state.value)
@@ -258,7 +274,8 @@ class BenchApp(App):
 
     def on_mount(self) -> None:
         # The poller keeps running under the screens pushed below.
-        self.watch(self.query_one(ConnectionStatus), "state", self._show_connection)
+        self._connection = self.query_one(ConnectionStatus)
+        self.watch(self._connection, "state", self._show_connection)
 
         # CaseBenchScreen is always the home view — push it first so it
         # sits at the bottom of the screen stack. With --case-id, push
@@ -296,6 +313,9 @@ class BenchApp(App):
         the warning.
         """
         self.sub_title = f"{state.value} · {self._operator_label}"
+
+    def on_case_bench_panel_core_answered(self) -> None:
+        self._connection.check_now()
 
     async def _poll_escalations(self) -> None:
         """Run one escalation poll and dispatch toasts for new events.
