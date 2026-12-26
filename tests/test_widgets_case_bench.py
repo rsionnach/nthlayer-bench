@@ -12,6 +12,7 @@ from textual.geometry import Region, Size
 from textual.screen import Screen
 from textual.widgets import Label, ListView, Static
 
+from nthlayer_bench.app import BenchApp, ConnectionStatus
 from nthlayer_bench.sre.case_bench import (
     CaseBenchError,
     CaseBenchView,
@@ -618,6 +619,39 @@ def test_the_scroll_is_owed_until_the_new_rows_are_laid_out(last_row, laid_out_h
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("arriving", [1, 30, 40])
+async def test_cursor_row_is_on_screen_when_the_operator_closes_a_case(arriving):
+    """The queue changed under the open case, sometimes to as many rows as
+    before, so that the list's height says nothing about its layout."""
+    old = [_summary(f"c{i:03}") for i in range(62)]
+    new = [_summary(f"b{i:03}") for i in range(arriving)] + old[: 62 - min(arriving, 30)]
+    app = BenchApp()
+    with patch(
+        "nthlayer_bench.widgets.case_bench.fetch_case_bench",
+        new=AsyncMock(side_effect=[_view(*old), _view(*new)]),
+    ), patch.object(ConnectionStatus, "_check_health", AsyncMock()), patch.object(
+        BenchApp, "_poll_escalations", AsyncMock()
+    ):
+        async with app.run_test(size=(80, 24)) as pilot:
+            await pilot.pause()
+            queue = app.screen
+            panel = queue.query_one(CaseBenchPanel)
+            list_view = panel.query_one("#case-list", ListView)
+            list_view.index = _rows(panel).index("c002")
+            await app.push_screen(Screen())
+            await panel._refresh()
+            await pilot.pause()
+            await app.pop_screen()
+            await pilot.pause()
+            await pilot.pause()
+            assert app.screen is queue
+            assert _highlighted(panel) == "c002"
+            assert list_view.region.contains_region(list_view.highlighted_child.region)
+            # Nothing is left to move the view later.
+            assert panel._scroll_owed is None
+
+
+@pytest.mark.asyncio
 async def test_a_list_scrolled_away_from_the_cursor_stays_where_it_is():
     """The operator pages down to read, which leaves the cursor behind."""
     cases = [_summary(f"c{i:03}") for i in range(80)]
@@ -643,8 +677,15 @@ async def test_a_list_scrolled_away_from_the_cursor_stays_where_it_is():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("answers", [True, False])
-async def test_the_panel_says_when_core_answered(answers):
+@pytest.mark.parametrize(
+    ("result", "answers"),
+    [
+        (CaseBenchView(), True),
+        (CaseBenchError("core answered 500"), True),  # an error is an answer too
+        (CoreUnreachableError({}), False),
+    ],
+)
+async def test_the_panel_says_when_core_answered(result, answers):
     """The app uses it to notice at once that core is back."""
     answered = []
 
@@ -653,7 +694,6 @@ async def test_the_panel_says_when_core_answered(answers):
             answered.append(message)
 
     panel = CaseBenchPanel(AsyncMock(), refresh_seconds=3600)
-    result = CaseBenchView() if answers else CoreUnreachableError({})
     with patch(
         "nthlayer_bench.widgets.case_bench.fetch_case_bench",
         new=AsyncMock(side_effect=[result]),

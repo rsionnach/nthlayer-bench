@@ -120,8 +120,8 @@ class CaseBenchPanel(Vertical):
         summary: CaseSummary
 
     class CoreAnswered(Message):
-        """Fired when core answered a fetch, so the app need not wait for its
-        next health check to see that core is back."""
+        """Fired when core answered a fetch, if only with an error, so the
+        app need not wait for its next health check to see core is back."""
 
     def __init__(self, client: CoreAPIClient, *, refresh_seconds: float = REFRESH_SECONDS) -> None:
         super().__init__()
@@ -145,7 +145,9 @@ class CaseBenchPanel(Vertical):
 
     def on_mount(self) -> None:
         list_view = self.query_one("#case-list", ListView)
-        self.watch(list_view, "virtual_size", lambda: self._on_layout(list_view), init=False)
+        self.screen.screen_layout_refresh_signal.subscribe(
+            self, lambda _screen: self._on_layout(list_view)
+        )
         self._timer = self.set_interval(self._refresh_seconds, self._refresh)
         # Immediate first refresh; don't make the operator wait 5s to see
         # the queue. set_interval fires on the *next* tick.
@@ -180,6 +182,8 @@ class CaseBenchPanel(Vertical):
             self._render_error("Core unreachable — retrying.")
             return
         except CaseBenchError as exc:
+            # Raised only for a status core sent, so core did answer.
+            self.post_message(self.CoreAnswered())
             self._render_error(f"Bench unavailable: {exc}")
             return
         self.post_message(self.CoreAnswered())

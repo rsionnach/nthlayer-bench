@@ -396,7 +396,10 @@ Priority-grouped list of active cases. Operator home view.
 - Text from core goes through `sre/text.py`'s `printable` before it is
   shown in the queue: an id or a briefing may hold escape sequences.
   The case keeps the id as sent.
-- Each answered fetch posts `CoreAnswered`; while the header says there
+- The scroll after a rebuild waits until the new rows are laid out
+  (`screen_layout_refresh_signal`): an after-refresh callback can run
+  before that, most often under an open case.
+- Each fetch core answers, if only with an error, posts `CoreAnswered`; while the header says there
   is no connection, the app then checks `/health` at once instead of
   waiting out the backoff (up to 60 s).
 - An unexpected exception in a refresh is logged and shown inline, and
