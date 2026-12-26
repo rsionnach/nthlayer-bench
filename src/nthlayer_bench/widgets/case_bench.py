@@ -197,6 +197,9 @@ class CaseBenchPanel(Vertical):
             await list_view.extend(rows)
             if cursor is not None and rows:
                 list_view.index = _restored_cursor(old_keys[cursor], cursor, new_keys)
+        # ListView scrolls to the new index before the new rows are laid out,
+        # so on a list that grew it stops at the old list's end.
+        self.call_after_refresh(_scroll_to_cursor, list_view)
 
     def _render_error(self, message: str) -> None:
         self.query_one("#status", Static).update("")
@@ -214,6 +217,12 @@ class CaseBenchPanel(Vertical):
         """
         if isinstance(event.item, CaseRow):
             self.post_message(self.CaseSelected(summary=event.item.summary))
+
+
+def _scroll_to_cursor(list_view: ListView) -> None:
+    row = list_view.highlighted_child
+    if row is not None:
+        list_view.scroll_to_widget(row, animate=False, immediate=True)
 
 
 def _restored_cursor(

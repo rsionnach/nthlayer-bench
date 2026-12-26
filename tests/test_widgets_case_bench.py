@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 from textual.app import App, ComposeResult
+from textual.screen import Screen
 from textual.widgets import Label, ListView, Static
 
 from nthlayer_bench.sre.case_bench import (
@@ -538,6 +539,43 @@ async def test_a_refresh_highlights_nothing_when_nothing_was_highlighted():
     second = _view(_summary("a"), _summary("b"))
     cursor, _, _ = await _refresh_with_cursor(_view(_summary("a")), None, second)
     assert cursor is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("covered", [False, True], ids=["queue", "case-open"])
+@pytest.mark.parametrize(
+    ("cases", "cursor", "arriving"),
+    [(20, 19, 1), (80, 79, 1), (80, 40, 40), (80, 0, 40)],
+)
+async def test_cursor_row_stays_on_screen_when_a_scrolled_list_grows(
+    cases, cursor, arriving, covered
+):
+    """More rows than the terminal shows, and more urgent cases arrive above,
+    also while an open case covers the queue (it polls on underneath)."""
+    old = [_summary(f"c{i:03}") for i in range(cases)]
+    new = [_summary(f"n{i:03}", priority="P0") for i in range(arriving)]
+    panel = CaseBenchPanel(AsyncMock(), refresh_seconds=3600)
+    app = _Harness(panel)
+    with patch(
+        "nthlayer_bench.widgets.case_bench.fetch_case_bench",
+        new=AsyncMock(side_effect=[_view(*old), _view(*new, *old)]),
+    ):
+        async with app.run_test(size=(80, 24)) as pilot:
+            await pilot.pause()
+            list_view = panel.query_one("#case-list", ListView)
+            list_view.index = _rows(panel).index(f"c{cursor:03}")
+            await pilot.pause()
+            assert list_view.max_scroll_y > 0
+            assert list_view.region.contains_region(list_view.highlighted_child.region)
+            if covered:
+                await app.push_screen(Screen())
+            await panel._refresh()
+            await pilot.pause()
+            if covered:
+                await app.pop_screen()
+                await pilot.pause()
+            assert _highlighted(panel) == f"c{cursor:03}"
+            assert list_view.region.contains_region(list_view.highlighted_child.region)
 
 
 @pytest.mark.asyncio
