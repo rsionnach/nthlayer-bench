@@ -11,7 +11,7 @@ dependency-pinning-and-release-cadence.md and canary-alerting-and-floor-script.m
   the canary's only signal while it stays green.
 - Nothing else switches the canary's pytest step off: no `if:` on it, no
   continue-on-error on the job or a step, no PYTEST_ADDOPTS in any env.
-- Ruff runs, blocking, in the required test job: the main ruleset requires
+- Ruff and pytest run, blocking, in the required test job: the main ruleset requires
   only the `test (3.x)` checks, so the lint job alone would not block a merge.
 """
 
@@ -59,14 +59,11 @@ def test_no_canary_failure_is_swallowed():
     assert [e for e in envs if "PYTEST_ADDOPTS" in e.get("env", {})] == []
 
 
-def test_ruff_runs_blocking_in_the_required_test_job_before_pytest():
+def test_ruff_and_pytest_block_in_the_required_test_job():
     job = _jobs(CI)["test"]
-    # On the job, either key would let a red ruff (or pytest) step pass.
-    assert "continue-on-error" not in job
-    assert "if" not in job
-    steps = job["steps"]
-    runs = [step.get("run", "").strip() for step in steps]
-    ruff = runs.index("uv run ruff check src/ tests/")
-    assert ruff < runs.index("uv run pytest -q")
-    assert "continue-on-error" not in steps[ruff]
-    assert "if" not in steps[ruff]
+    runs = [step.get("run", "").strip() for step in job["steps"]]
+    assert runs.index("uv run ruff check src/ tests/") < runs.index("uv run pytest -q")
+    # On the job or any of its steps, either key would let a red run pass.
+    for part in (job, *job["steps"]):
+        assert "continue-on-error" not in part
+        assert "if" not in part
