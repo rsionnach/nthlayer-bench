@@ -13,6 +13,7 @@ import pytest
 from nthlayer_common.api_client import APIResult, CoreAPIClient
 
 from core_read import core_read, outcome_child, read_all
+from threshold_fixtures import breach_verdict
 from nthlayer_common.verdicts.models import VALID_VERDICT_TYPES, Override
 from nthlayer_common.verdicts.serialise import to_dict
 
@@ -24,6 +25,7 @@ from nthlayer_bench.sre.post_incident import (
     PostIncidentReview,
     VerdictAccuracy,
     _build_accuracy,
+    _role,
     build_post_incident_review,
     render_post_incident_review,
 )
@@ -583,7 +585,7 @@ async def test_a_row_typed_outcome_resolution_anywhere_is_not_a_decision():
     by_verdict_type = {
         "id": "out-via-verdict-type",
         "created_at": "2026-04-28T11:00:00Z",
-        "subject": {"type": "operator_note"},
+        "subject": {"type": "custom"},
         "judgment": {"action": "approve", "confidence": 1.0, "reasoning": "r"},
         "metadata": {"custom": {}},
         "verdict_type": "outcome_resolution",
@@ -640,14 +642,27 @@ async def test_an_approval_is_named_wherever_the_review_lists_it():
 
 
 @pytest.mark.asyncio
-async def test_a_verdict_without_a_subject_is_named_by_its_type():
-    """Core requires only an id, a type and a created_at (post_verdict)."""
-    bare = {"id": "vrd-bare", "type": "quality_breach", "created_at": "2026-04-28T10:00:00Z"}
-    client = _make_client(case=_case(), anchor=_anchor(), descendants=[bare])
+async def test_a_breach_is_named_by_its_type_not_by_what_it_judged():
+    """measure's breach (threshold_fixtures) has subject.type ``evaluation``."""
+    breach = breach_verdict("audit_backlog_lower_bound", verdict_id="vrd-anchor-001")
+    client = _make_client(case=_case(), anchor=breach, descendants=[])
 
     review = await build_post_incident_review(client, "case-123")
 
-    assert [e.role for e in review.timeline if e.verdict_id == "vrd-bare"] == ["quality_breach"]
+    listed = [*review.timeline, *review.accuracy]
+    assert [r.role for r in listed] == ["quality_breach"] * 2
+
+
+@pytest.mark.parametrize("row, role", [
+    # core requires only an id, a type and a created_at (post_verdict)
+    ({"type": "quality_breach"}, "quality_breach"),
+    ({"type": "quality_breach", "subject": None}, "quality_breach"),
+    # not rows core accepts: what an older store may still hold
+    ({"subject": {"type": "triage"}}, "triage"),
+    ({}, ""),
+])
+def test_a_role_is_read_from_a_sparse_row(row, role):
+    assert _role(row) == role
 
 
 @pytest.mark.asyncio

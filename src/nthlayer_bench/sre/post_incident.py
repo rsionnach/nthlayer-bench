@@ -178,13 +178,10 @@ def _verdict_summary(v: dict) -> str:
 
 
 def _role(v: dict) -> str:
-    """What ``v`` is: its ``subject.type``, or its own ``type`` where the
-    subject says nothing or only ``custom``, as an operator note's and an
-    approval's do."""
-    subject_type = (v.get("subject") or {}).get("type")
-    if subject_type and subject_type != "custom":
-        return subject_type
-    return v.get("type", "")
+    """What ``v`` is: its own ``type``. ``subject.type`` is what it is about,
+    which for a breach is ``evaluation`` and for a note ``custom``; it is
+    read only from a row with no type."""
+    return v.get("type") or (v.get("subject") or {}).get("type", "")
 
 
 def _is_outcome_resolution(v: dict) -> bool:

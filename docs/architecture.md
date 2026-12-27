@@ -490,8 +490,8 @@ Migrated from `nthlayer-respond/feat/opensrm-0rg-cli`
   writes its children with common's `to_dict`, `subject.type` `custom`),
   `subject.type` and `verdict_type`; such rows get no accuracy row.
   Neither do operator notes, which decide nothing. An entry's role is its
-  `subject.type`, or its own `type` where the subject says only `custom`
-  (a note, an approval) [opensrm-wawm.1].
+  own `type`; its `subject.type` says only what it is about (`evaluation`
+  for a breach, `custom` for a note or an approval) [opensrm-wawm.1].
 - `worked`/`to_improve` classification: confirmed → worked,
   overridden → to_improve; `partial`/`superseded`/`expired`/None
   silently skipped (surface only clear signals).
