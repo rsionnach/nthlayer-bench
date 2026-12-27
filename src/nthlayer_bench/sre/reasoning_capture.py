@@ -8,19 +8,17 @@ on each refresh so all operators viewing the case see the trail.
 
 Verdict shape:
 
-- ``subject.type = "custom"`` — ``operator_note`` is not in
-  ``VALID_SUBJECT_TYPES`` (the model's enum), so the role lives on
-  the typed ``verdict_type`` column instead. ``custom`` is the
-  validated subject type for verdicts whose role-shape is
-  producer-specific rather than one of the canonical agent roles.
-- ``verdict_type = "operator_note"`` — RBAC §10's typed taxonomy
-  (in ``VALID_VERDICT_TYPES``); core stores it on the typed column
-  for query-time filtering. Reads use dual-path detection
-  (``subject.type`` OR ``verdict_type``) so legacy producers that
-  encoded the role on ``subject.type`` are also recognised.
-- ``parent_ids = [case.underlying_verdict]`` — every note hangs off
-  the case anchor (parallel siblings rather than a serial chain) so
-  they show up cleanly via ``get_descendants``.
+- ``subject.type = "custom"`` — ``operator_note`` is not in the model's
+  ``VALID_SUBJECT_TYPES``.
+- ``verdict_type = "operator_note"`` — RBAC §10's typed taxonomy. On the
+  wire, sent and read back, it is the top-level ``type`` (common's
+  ``to_dict``); there is no ``verdict_type`` key [opensrm-rnlg].
+- ``relations`` — ``annotates`` the case's ``underlying_verdict``
+  (verdict-wire-shape.md, decision 3) [opensrm-fl8y].
+- ``parent_ids = [case.underlying_verdict]`` — the same verdict again, as
+  a lineage link: notes are read back with ``get_descendants``, which
+  walks ``parent_ids`` only. Drop it once core can be asked for verdicts
+  by relation [opensrm-62qy].
 - ``service`` — copied from the case so per-service queries surface
   the notes alongside other service-tagged verdicts.
 - ``judgment.action = "flag"``, ``judgment.confidence = 1.0`` —
@@ -38,7 +36,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from nthlayer_common.api_client import APIResult, CoreAPIClient
-from nthlayer_common.verdicts import Verdict, create as verdict_create
+from nthlayer_common.verdicts import Relation, Verdict, create as verdict_create
 from nthlayer_common.verdicts.serialise import to_dict
 
 from nthlayer_bench.sre.brief import (
@@ -133,13 +131,11 @@ async def fetch_operator_notes(
 
 
 def _is_operator_note(verdict: dict) -> bool:
-    """Detect operator-note verdicts robustly across producers — match
-    on either the legacy role-string ``subject.type`` or the typed
-    ``verdict_type`` column. Mirrors :func:`_is_outcome_resolution`'s
-    dual-path detection in post_incident.py."""
-    if (verdict.get("subject") or {}).get("type") == "operator_note":
-        return True
-    return verdict.get("verdict_type") == "operator_note"
+    """Whether ``verdict``, as core returns it, is an operator note. A row that
+    carries the type only on ``subject.type`` counts too."""
+    return "operator_note" in (
+        verdict.get("type"), (verdict.get("subject") or {}).get("type")
+    )
 
 
 def _to_operator_note(verdict: dict, case_id: str) -> OperatorNote:
@@ -217,6 +213,7 @@ def build_operator_note_verdict(
     # opensrm-saun.1.2: typed column. Operator notes ride the canonical
     # operator_note verdict type from RBAC §10.
     verdict.verdict_type = "operator_note"
+    verdict.relations = [Relation(kind="annotates", id=anchor_id, target_kind="verdict")]
     verdict.parent_ids = [anchor_id]
     verdict.service = service
     return verdict

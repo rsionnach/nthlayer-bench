@@ -164,11 +164,10 @@ src/nthlayer_bench/
   `operator_note_from_verdict(verdict, case_id) -> OperatorNote`.
   OperatorNote(verdict_id, case_id, author, text, created_at).
   DEFAULT_AUTHOR="operator". Verdict shape: `subject.type="custom"`,
-  `verdict_type="operator_note"`,
-  `parent_ids=[case.underlying_verdict]`, `judgment.action="flag"`,
-  `confidence=1.0`, `metadata.custom.author`. `_is_operator_note()`
-  dual-path detection: `subject.type` OR `verdict_type` (supports
-  legacy producers). submit normalises empty/whitespace author →
+  `verdict_type="operator_note"` (`type` on the wire), an `annotates`
+  relation to `case.underlying_verdict` and the same id in `parent_ids`,
+  `judgment.action="flag"`, `confidence=1.0`, `metadata.custom.author`.
+  `_is_operator_note()` reads `type`, or `subject.type`. submit normalises empty/whitespace author →
   DEFAULT_AUTHOR. ReasoningCaptureError(BriefError). Spec:
   opensrm-81rn.4.
 - `remediation_reject.py` — `load_reject_target(client, case_id) ->
@@ -490,6 +489,9 @@ Migrated from `nthlayer-respond/feat/opensrm-0rg-cli`
 - `_is_outcome_resolution()` checks the top-level `type` (core 4.2.0+
   writes its children with common's `to_dict`, `subject.type` `custom`),
   `subject.type` and `verdict_type`; such rows get no accuracy row.
+  Neither do operator notes, which decide nothing. An entry's role is its
+  `subject.type`, or its own `type` where the subject says only `custom`
+  (a note, an approval) [opensrm-wawm.1].
 - `worked`/`to_improve` classification: confirmed → worked,
   overridden → to_improve; `partial`/`superseded`/`expired`/None
   silently skipped (surface only clear signals).
@@ -530,12 +532,19 @@ persisted to core as `operator_note` verdicts.
   (parallel sibling to triage/correlation verdicts — not chained
   serially).
 - Verdict shape: `subject.type="custom"` (operator_note not in
-  VALID_SUBJECT_TYPES), `verdict_type="operator_note"` (typed column
-  for filtering), `judgment.action="flag"`, `confidence=1.0`,
-  `metadata.custom.author`.
-- Dual-path detection in `_is_operator_note()`: matches `subject.type`
-  OR `verdict_type` — supports legacy producers that stored role on
-  subject.type before typed column existed.
+  VALID_SUBJECT_TYPES), `verdict_type="operator_note"`,
+  `judgment.action="flag"`, `confidence=1.0`, `metadata.custom.author`.
+- Core returns the type as the top-level `type`; it has no
+  `verdict_type` key, and looking for one hid every note until
+  opensrm-rnlg. `_is_operator_note()` also takes a row with the type only
+  on `subject.type`.
+- The note names the case verdict twice: an `annotates` relation says what
+  it is about (verdict-wire-shape.md, decision 3), and `parent_ids` is how
+  it is read back, since core's descendants route walks nothing else
+  [opensrm-fl8y]. `parent_ids` goes when core can be asked for verdicts by
+  relation [opensrm-62qy].
+- Text typed while a note is being sent stays in the input
+  [opensrm-2ton].
 - Empty/whitespace author normalised to `DEFAULT_AUTHOR="operator"` at
   submit boundary — prevents round-trip mismatch (submit writes `""`,
   fetch reads `"unknown"`).

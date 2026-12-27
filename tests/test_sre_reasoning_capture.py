@@ -1,10 +1,12 @@
 """Tests for ``nthlayer_bench.sre.reasoning_capture``."""
 from __future__ import annotations
 
+from datetime import datetime
 from unittest.mock import AsyncMock
 
 import pytest
 from nthlayer_common.api_client import APIResult, CoreAPIClient
+from nthlayer_common.verdicts.serialise import to_dict
 
 from nthlayer_bench.sre.reasoning_capture import (
     AnchorVerdictMissingError,
@@ -12,6 +14,7 @@ from nthlayer_bench.sre.reasoning_capture import (
     CoreUnreachableError,
     OperatorNote,
     ReasoningCaptureError,
+    build_operator_note_verdict,
     fetch_operator_notes,
     submit_operator_note,
 )
@@ -36,29 +39,15 @@ def _operator_note_verdict(
     verdict_id: str,
     text: str,
     author: str = "alice",
-    created_at: str = "2026-04-30T10:00:00Z",
-    subject_type: str = "custom",
-    verdict_type: str | None = "operator_note",
+    created_at: str = "2026-04-30T10:00:00+00:00",
 ) -> dict:
-    """Build an operator_note verdict in the wire shape core returns.
-
-    Production shape uses ``subject.type="custom"`` (since
-    ``operator_note`` isn't in VALID_SUBJECT_TYPES) and tags the role
-    on ``verdict_type``. The defaults match production. Override
-    ``subject_type``/``verdict_type`` to exercise the dual-path
-    detection (legacy ``subject.type="operator_note"`` producers, or
-    ``verdict_type``-only payloads)."""
-    payload = {
-        "id": verdict_id,
-        "service": "fraud-detect",
-        "created_at": created_at,
-        "subject": {"type": subject_type, "ref": "case-123", "summary": text[:80]},
-        "judgment": {"action": "flag", "confidence": 1.0, "reasoning": text},
-        "metadata": {"custom": {"author": author}},
-    }
-    if verdict_type is not None:
-        payload["verdict_type"] = verdict_type
-    return payload
+    """A note as core returns it: what bench posts (``to_dict`` of
+    ``build_operator_note_verdict``), stored and read back as sent
+    (nthlayer-core server.py, ``post_verdict``)."""
+    verdict = build_operator_note_verdict(_case(), text, author=author)
+    verdict.id = verdict_id
+    verdict.timestamp = datetime.fromisoformat(created_at)
+    return to_dict(verdict)
 
 
 def _other_verdict(
@@ -118,12 +107,12 @@ async def test_fetch_returns_notes_in_chronological_order():
     earlier = _operator_note_verdict(
         verdict_id="vrd-note-1",
         text="initial assessment",
-        created_at="2026-04-30T10:00:00Z",
+        created_at="2026-04-30T10:00:00+00:00",
     )
     later = _operator_note_verdict(
         verdict_id="vrd-note-2",
         text="updated after lunch",
-        created_at="2026-04-30T13:00:00Z",
+        created_at="2026-04-30T13:00:00+00:00",
     )
     client = _make_client(
         case=_case(),
@@ -156,42 +145,16 @@ async def test_fetch_filters_to_operator_notes_only():
 
 
 @pytest.mark.asyncio
-async def test_fetch_detects_legacy_operator_note_via_subject_type():
-    """Legacy producers may have stored the role on
-    ``subject.type="operator_note"`` directly (before the typed
-    verdict_type column existed). Pin the dual-path detection so we
-    don't silently hide migrated notes."""
-    legacy = _operator_note_verdict(
-        verdict_id="vrd-legacy",
-        text="legacy shape",
-        subject_type="operator_note",
-        verdict_type=None,  # only subject.type carries the role
-    )
+async def test_fetch_lists_a_note_whose_type_is_on_the_subject():
+    """A row that carries the type only on ``subject.type`` is still a note."""
+    legacy = _operator_note_verdict(verdict_id="vrd-legacy", text="legacy shape")
+    legacy["type"] = "evaluation"
+    legacy["subject"]["type"] = "operator_note"
     client = _make_client(case=_case(), descendants=[legacy])
 
     notes = await fetch_operator_notes(client, "case-123")
 
-    assert len(notes) == 1
-    assert notes[0].verdict_id == "vrd-legacy"
-
-
-@pytest.mark.asyncio
-async def test_fetch_detects_operator_note_via_verdict_type_only():
-    """Verdicts that tag only ``verdict_type`` (subject.type set to
-    something neutral like ``custom``) are still recognised — this is
-    the production shape since operator_note isn't a valid subject.type."""
-    typed = _operator_note_verdict(
-        verdict_id="vrd-typed",
-        text="typed-only",
-        subject_type="custom",
-        verdict_type="operator_note",
-    )
-    client = _make_client(case=_case(), descendants=[typed])
-
-    notes = await fetch_operator_notes(client, "case-123")
-
-    assert len(notes) == 1
-    assert notes[0].verdict_id == "vrd-typed"
+    assert [n.verdict_id for n in notes] == ["vrd-legacy"]
 
 
 @pytest.mark.asyncio
@@ -200,7 +163,7 @@ async def test_fetch_extracts_author_text_and_timestamp():
         verdict_id="vrd-1",
         text="investigated, looks like the deploy",
         author="alice@nthlayer.com",
-        created_at="2026-04-30T10:00:00Z",
+        created_at="2026-04-30T10:00:00+00:00",
     )
     client = _make_client(case=_case(), descendants=[note])
 
@@ -209,7 +172,7 @@ async def test_fetch_extracts_author_text_and_timestamp():
 
     assert n.author == "alice@nthlayer.com"
     assert n.text == "investigated, looks like the deploy"
-    assert n.created_at == "2026-04-30T10:00:00Z"
+    assert n.created_at == "2026-04-30T10:00:00+00:00"
     assert n.case_id == "case-123"
 
 
@@ -281,6 +244,11 @@ async def test_submit_constructs_operator_note_verdict():
     assert payload["type"] == "operator_note"
     assert payload["judgment"]["reasoning"] == "investigated, looks like the deploy"
     assert payload["metadata"]["custom"]["author"] == "alice@nthlayer.com"
+    # The relation says what the note is about; core's descendants route, by
+    # which notes are read back, walks parent_ids only.
+    assert payload["relations"] == [
+        {"kind": "annotates", "id": "vrd-anchor-001", "target_kind": "verdict"}
+    ]
     assert payload["parent_ids"] == ["vrd-anchor-001"]
     assert payload["service"] == "fraud-detect"
     assert payload["producer"]["system"] == "nthlayer-bench"
