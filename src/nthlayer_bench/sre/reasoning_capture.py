@@ -70,7 +70,7 @@ class ReasoningCaptureError(BriefError):
 class NoteNotConfirmedError(CoreUnreachableError):
     """The note was sent and core did not confirm it: it may or may not hold
     it. ``verdict`` is what was sent. Sending it again under the same id is
-    safe, since core refuses a second copy with 409."""
+    safe, since core keeps one copy per id."""
 
     def __init__(self, message: object, verdict: Verdict) -> None:
         super().__init__(message)

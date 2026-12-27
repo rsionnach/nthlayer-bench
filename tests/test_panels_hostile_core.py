@@ -119,6 +119,20 @@ async def test_a_dropped_connection_is_shown_and_the_next_refresh_recovers(name,
 
 
 @pytest.mark.parametrize("name", PANELS)
+async def test_an_error_core_words_itself_is_shown_without_its_escapes(name):
+    """The client passes on core's ``error``, or a gateway's page, as sent."""
+    refused = AsyncMock(return_value=APIResult(ok=False, status_code=500, error=ESCAPES))
+    client = MagicMock(get_case=refused, get_cases=refused, get_verdicts=refused,
+                       get_assessments=refused)
+    panel = PANELS[name](client)
+    async with _Harness(panel).run_test() as pilot:
+        await pilot.pause()
+        await panel._refresh()
+        assert "[2J" in _error(panel)
+        assert _controls(_error(panel)) == []
+
+
+@pytest.mark.parametrize("name", PANELS)
 async def test_a_panel_that_closes_while_core_drops_the_connection_does_not_raise(name):
     panel = PANELS[name](_core())
     async with _Harness(panel).run_test() as pilot:
@@ -171,7 +185,8 @@ async def test_no_screen_passes_an_escape_sequence_to_the_terminal():
         _verdict("v-2", "correlation", judgment={"reasoning": e, "confidence": 0.5}),
         _verdict("v-3", "remediation", judgment={"reasoning": e},
                  metadata={"custom": {"proposed_action": e, "target": e}}),
-        _verdict("v-4", "operator_note", judgment={"reasoning": e}, producer={"system": e}),
+        _verdict("v-4", "operator_note", judgment={"reasoning": e},
+                 metadata={"custom": {"author": e}}),
     ]
     client = _core(*chain, service=e, briefing=e)
     app = BenchApp()
@@ -192,7 +207,7 @@ async def test_no_screen_passes_an_escape_sequence_to_the_terminal():
 
 async def test_a_line_break_from_core_cannot_forge_a_line_of_the_board():
     forged = "x\n- forged"
-    client = _core(_verdict("v-0", "quality_breach",
+    client = _core(_verdict("v-0", "quality_breach", service=forged,
                             subject={"type": "quality_breach", "summary": forged}))
     client.get_assessments = AsyncMock(return_value=_ok(
         [{"id": "asm-1", "kind": "portfolio_status", "created_at": forged,
@@ -202,8 +217,9 @@ async def test_a_line_break_from_core_cannot_forge_a_line_of_the_board():
         await pilot.pause()
         await panel._refresh()
         body = str(panel.query_one("#body", Static).content)
-        assert body.count("- forged") == 2, "not all of the forged text is on the board"
-        assert "- forged" not in body.split("\n")
+        assert body.count("- forged") == 3, "not all of the forged text is on the board"
+        assert "## Portfolio" in body.split("\n")
+        assert not [line for line in body.split("\n") if line.startswith("- forged")]
 
 
 async def test_a_line_break_in_a_verdict_cannot_forge_a_line_of_the_review():
@@ -213,7 +229,29 @@ async def test_a_line_break_in_a_verdict_cannot_forge_a_line_of_the_review():
         await pilot.pause()
         await panel._refresh()
         lines = str(panel.query_one("#body", Static).content).split("\n")
+        assert "## Timeline" in lines
         assert "## Overrides" not in lines
+
+
+async def test_a_line_break_in_a_note_cannot_forge_another_note():
+    forged = f"x\n[{AT}] someone: forged"
+    panel = ReasoningCapturePanel(
+        _core(None, _verdict("v-1", "operator_note", judgment={"reasoning": forged})), "c-1")
+    async with _Harness(panel).run_test() as pilot:
+        await pilot.pause()
+        await panel._refresh()
+        (line,) = [str(label.content) for label in panel.query(".note-line")]
+        assert "forged" in line
+        assert "\n" not in line
+
+
+async def test_the_brief_keeps_the_paragraphs_of_an_agents_reasoning():
+    panel = CaseBriefPanel(
+        _core(None, _verdict("v-1", "triage", judgment={"reasoning": "one\n\ntwo"})), "c-1")
+    async with _Harness(panel).run_test() as pilot:
+        await pilot.pause()
+        await panel._refresh()
+        assert str(panel.query_one("#summary", Static).content).endswith("one\n\ntwo")
 
 
 # ------------------------------------------------------------------ #
@@ -236,13 +274,15 @@ def _toasts(app) -> list[tuple[str, str, str]]:
 async def test_a_toast_is_plain_text(quiet_app):
     async with quiet_app.run_test() as pilot:
         await pilot.pause()
-        quiet_app.notify(f"[/red]{ESCAPES}\nsecond line", title=ESCAPES, severity="error")
+        quiet_app.notify(f"[/red]{ESCAPES}\nsecond line", title=ESCAPES, severity="error", timeout=77)
         await pilot.pause()  # a toast that parsed "[/red]" would end the app
         ((title, message, severity),) = _toasts(quiet_app)
         assert _controls(title) == _controls(message) == []
         assert message.endswith("\nsecond line")
         assert severity == "error"
-        assert not next(iter(quiet_app._notifications)).markup
+        (toast,) = quiet_app._notifications
+        assert not toast.markup
+        assert toast.timeout == 77
 
 
 async def test_the_answer_to_ctrl_c_has_no_markup_in_it(quiet_app):
@@ -265,7 +305,22 @@ async def test_the_word_on_a_saved_screenshot_has_no_markup_in_it(quiet_app):
         assert "[" not in message
 
 
-async def test_failing_breach_alerts_are_announced_once_until_core_answers(quiet_app, monkeypatch):
+@pytest.mark.parametrize(("path", "name", "toasts"), [
+    (None, "screenshot", 1),  # delivered through a browser: Textual's own words
+    (Path("/tmp/a.txt"), "report", 0),
+])
+async def test_only_a_screenshot_saved_to_a_file_is_reworded(quiet_app, path, name, toasts):
+    async with quiet_app.run_test() as pilot:
+        await pilot.pause()
+        quiet_app.post_message(events.DeliveryComplete("key", path, name))
+        await pilot.pause()
+        messages = [message for _, message, _ in _toasts(quiet_app)]
+        assert len(messages) == toasts
+        assert not [m for m in messages if "None" in m]
+
+
+async def test_failing_breach_alerts_are_announced_once_until_core_answers(
+        quiet_app, monkeypatch, caplog):
     async with quiet_app.run_test() as pilot:
         await pilot.pause()
         dropped = httpx.ReadError("dropped")
@@ -278,6 +333,7 @@ async def test_failing_breach_alerts_are_announced_once_until_core_answers(quiet
             await quiet_app._poll_escalations()
         await pilot.pause()
         assert [severity for _, _, severity in _toasts(quiet_app)] == ["error", "error"]
+        assert len([r for r in caplog.records if r.exc_info and r.exc_info[1] is dropped]) == 4
 
 
 async def test_a_failing_drain_does_not_end_the_app(quiet_app, caplog):
@@ -395,6 +451,12 @@ async def test_a_dropped_approval_can_be_retried(detail, caplog):
     assert screen._claim_decision()
 
 
+# How core answers a verdict it already holds, sent again unchanged: server.py,
+# post_verdict (PUT_DUPLICATE) since 5.2.0, and 409 before that.
+@pytest.mark.parametrize("held", [
+    APIResult(ok=True, status_code=200, data={"id": "vrd-1", "duplicate": True}),
+    APIResult(ok=False, status_code=409, error="duplicate"),
+])
 @pytest.mark.parametrize("lost", [
     {"side_effect": httpx.ReadError("dropped")},
     {"return_value": APIResult(ok=False, status_code=0, error="connection_failed")},  # timed out
@@ -402,7 +464,7 @@ async def test_a_dropped_approval_can_be_retried(detail, caplog):
     # What the client returns when its retry of that 504 is rate limited.
     {"return_value": APIResult(ok=False, status_code=429, error="slow down")},
 ])
-async def test_a_note_core_did_not_confirm_is_sent_again_under_its_first_id(detail, lost):
+async def test_a_note_core_did_not_confirm_is_sent_again_under_its_first_id(detail, lost, held):
     app, screen, pilot = detail
     panel = screen.query_one(ReasoningCapturePanel)
     note = panel.query_one("#note-input")
@@ -412,8 +474,7 @@ async def test_a_note_core_did_not_confirm_is_sent_again_under_its_first_id(deta
     await panel._do_submit(note, "send me")
     assert (note.value, _error(panel)) == ("", "")
     assert len(app.write_queue) == 1
-    app._client.submit_verdict = AsyncMock(  # core had stored it
-        return_value=APIResult(ok=False, status_code=409, error="duplicate"))
+    app._client.submit_verdict = AsyncMock(return_value=held)
     await app._drain_write_queue()
     assert len(app.write_queue) == 0
     ((first,), _), ((again,), _) = submit.call_args, app._client.submit_verdict.call_args
@@ -434,7 +495,7 @@ async def test_a_note_core_keeps_failing_to_store_says_why(detail):
     assert "500" in app.write_queue.last_error
 
 
-async def test_a_note_whose_case_could_not_be_read_stays_until_it_is_dealt_with(detail):
+async def test_a_note_whose_case_could_not_be_read_stays_until_it_is_dealt_with(detail, caplog):
     _, screen, pilot = detail
     panel = screen.query_one(ReasoningCapturePanel)
     note = panel.query_one("#note-input")
@@ -443,6 +504,7 @@ async def test_a_note_whose_case_could_not_be_read_stays_until_it_is_dealt_with(
                AsyncMock(side_effect=httpx.ReadError("dropped"))):
         await panel._do_submit(note, "keep me")
     assert note.value == "keep me"
+    assert any(r.exc_info and r.exc_info[0] is httpx.ReadError for r in caplog.records)
     assert "ReadError" in _error(panel)
     assert str(panel.query_one("#status", Static).content) == ""
     assert panel._submit_in_flight is False

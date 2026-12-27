@@ -285,3 +285,16 @@ async def test_a_kept_note_holds_why_and_logs_it_once(caplog, answer, reason):
     client.submit_verdict = AsyncMock(return_value=APIResult(ok=True, status_code=201))
     await q.drain(client)
     assert q.last_error == ""
+
+
+async def test_the_reason_given_is_the_oldest_notes():
+    q = WriteQueue()
+    q.enqueue(_verdict("a"), "case-1")
+    q.enqueue(_verdict("b"), "case-1")
+    client = AsyncMock(spec=CoreAPIClient)
+    client.submit_verdict.side_effect = [
+        APIResult(ok=False, status_code=500, error="first"),
+        APIResult(ok=False, status_code=503, error="second"),
+    ]
+    await q.drain(client)
+    assert "first" in q.last_error
