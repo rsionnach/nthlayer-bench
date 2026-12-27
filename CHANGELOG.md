@@ -6,6 +6,14 @@ across the ecosystem under the v1.5 epic plan; we did not reconstruct phase-by-p
 git history because that history did not exist as commits at the time the work
 was being done. This narrative is the honest substitute.
 
+## [1.12.2](https://github.com/rsionnach/nthlayer-bench/compare/v1.12.1...v1.12.2) (2026-12-27)
+
+
+### Bug Fixes
+
+* case queue takes any case id, keeps the cursor · opensrm-9t7p ([0c2b707](https://github.com/rsionnach/nthlayer-bench/commit/0c2b70768edb7a0d4c73ede3bd8abea77cac008f))
+* show the connection state on every screen · opensrm-8545 ([8b3fee0](https://github.com/rsionnach/nthlayer-bench/commit/8b3fee01b63cd0ff9f29b1c0b16bb7f6a294c1ed))
+
 ## [1.12.1](https://github.com/rsionnach/nthlayer-bench/compare/v1.12.0...v1.12.1) (2026-12-20)
 
 
