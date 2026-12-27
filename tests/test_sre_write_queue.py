@@ -298,3 +298,64 @@ async def test_the_reason_given_is_the_oldest_notes():
     ]
     await q.drain(client)
     assert "first" in q.last_error
+
+
+def _queued(q: WriteQueue) -> list[str]:
+    """What is queued, by the word each ``_verdict`` was made from."""
+    return [note.verdict.judgment.reasoning.split()[-1] for note in q.pending()]
+
+
+@pytest.mark.parametrize("status", [0, 429, 502, 503, 504])
+@pytest.mark.asyncio
+async def test_a_pass_stops_at_the_first_sign_that_core_cannot_answer(status):
+    """common's client has already retried for 7 s by then (_TRANSIENT_CODES,
+    or no connection), and would do so again for every note behind this one."""
+    q = WriteQueue()
+    for vid in ("a", "b", "c"):
+        q.enqueue(_verdict(vid), "case-1")
+    client = AsyncMock(spec=CoreAPIClient)
+    client.submit_verdict.side_effect = [
+        APIResult(ok=True, status_code=201),
+        APIResult(ok=False, status_code=status, error="down"),
+    ]
+
+    result = await q.drain(client)
+
+    assert client.submit_verdict.await_count == 2
+    assert (result.submitted, result.remaining) == (1, 2)
+    assert _queued(q) == ["b", "c"]
+    assert q.last_error
+
+
+@pytest.mark.parametrize("status", [400, 422, 500])
+@pytest.mark.asyncio
+async def test_a_note_core_will_not_take_does_not_hold_up_the_rest(status):
+    q = WriteQueue()
+    for vid in ("refused", "b"):
+        q.enqueue(_verdict(vid), "case-1")
+    client = AsyncMock(spec=CoreAPIClient)
+    client.submit_verdict.side_effect = [
+        APIResult(ok=False, status_code=status, error="no"),
+        APIResult(ok=True, status_code=201),
+    ]
+
+    result = await q.drain(client)
+
+    assert (result.submitted, result.remaining) == (1, 1)
+    assert _queued(q) == ["refused"]
+
+
+@pytest.mark.asyncio
+async def test_a_note_queued_during_a_pass_that_stops_is_kept():
+    q = WriteQueue()
+    q.enqueue(_verdict("a"), "case-1")
+
+    async def down(_verdict_dict):
+        if len(q) == 1:
+            q.enqueue(_verdict("late"), "case-1")
+        return APIResult(ok=False, status_code=0, error="connection_failed")
+
+    client = AsyncMock(spec=CoreAPIClient)
+    client.submit_verdict.side_effect = down
+    await q.drain(client)
+    assert _queued(q) == ["a", "late"]

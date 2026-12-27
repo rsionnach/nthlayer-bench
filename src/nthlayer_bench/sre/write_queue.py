@@ -43,6 +43,11 @@ from nthlayer_bench.sre.thresholds import describe_exception, short_reason
 logger = logging.getLogger(__name__)
 
 
+# No connection, or a status the client retries (_TRANSIENT_CODES in common's
+# api_client): about core, not about one note. A 500 may be about the note.
+_CORE_CANNOT_ANSWER = frozenset({0, 429, 502, 503, 504})
+
+
 @dataclass
 class PendingNote:
     """One queued operator note awaiting submission."""
@@ -113,6 +118,10 @@ class WriteQueue:
         409-duplicate entries from the queue; keeps transient failures
         for the next drain cycle.
 
+        Stops at the first answer that says core cannot take any note now
+        [opensrm-055e]. The client has retried for seconds by then, and
+        would again for each note behind it, holding up the next pass.
+
         Skip-if-locked: a concurrent drain (slow core + 5s tick)
         returns an immediate empty result rather than racing the
         original drain on the same queue.
@@ -128,7 +137,7 @@ class WriteQueue:
             duplicates = 0
             still_pending: list[PendingNote] = []
 
-            for item in self._pending:
+            for tried, item in enumerate(self._pending, start=1):
                 try:
                     result = await submit_operator_note_verdict(client, item.verdict)
                 except Exception as exc:  # noqa: BLE001 — never let drain crash
@@ -150,9 +159,7 @@ class WriteQueue:
                     continue
                 # Anything else (status=0 / 5xx / 4xx other than 409):
                 # keep queued for the next drain. v1.5 doesn't try to
-                # distinguish permanent 4xx from transient 5xx — the
-                # operator can manually clear the input if a sticky
-                # error builds up.
+                # distinguish permanent 4xx from transient 5xx.
                 if result.status_code == 0:
                     reason = "core unreachable"
                 else:
@@ -160,6 +167,10 @@ class WriteQueue:
                     reason = short_reason(f"status={result.status_code}: {result.error}")
                 self._kept(item, reason)
                 still_pending.append(item)
+                if result.status_code in _CORE_CANNOT_ANSWER:
+                    # Notes queued while this one was being sent included.
+                    still_pending.extend(self._pending[tried:])
+                    break
 
             self._pending = still_pending
             return DrainResult(
