@@ -328,7 +328,9 @@ async def test_a_pass_stops_at_the_first_sign_that_core_cannot_answer(status):
 
 
 @pytest.mark.parametrize("answer", [
-    *(APIResult(ok=False, status_code=status, error="no") for status in (400, 422, 500)),
+    APIResult(ok=False, status_code=400, error="no"),
+    APIResult(ok=False, status_code=422, error="no"),
+    APIResult(ok=False, status_code=500, error="no"),
     RuntimeError("boom"),
 ], ids=["400", "422", "500", "raises"])
 @pytest.mark.asyncio
