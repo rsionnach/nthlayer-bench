@@ -13,7 +13,9 @@ import pytest
 from nthlayer_common.api_client import APIResult, CoreAPIClient
 
 from core_read import core_read, outcome_child, read_all
+from threshold_fixtures import breach_verdict
 from nthlayer_common.verdicts.models import VALID_VERDICT_TYPES, Override
+from nthlayer_common.verdicts.serialise import to_dict
 
 from nthlayer_bench.sre.post_incident import (
     CORE_LACKS_DERIVED_NOTE,
@@ -23,9 +25,12 @@ from nthlayer_bench.sre.post_incident import (
     PostIncidentReview,
     VerdictAccuracy,
     _build_accuracy,
+    _role,
     build_post_incident_review,
     render_post_incident_review,
 )
+from nthlayer_bench.sre.reasoning_capture import build_operator_note_verdict
+from nthlayer_bench.sre.remediation_approve import ApproveTarget, build_approval_verdict
 
 
 # ------------------------------------------------------------------ #
@@ -580,7 +585,7 @@ async def test_a_row_typed_outcome_resolution_anywhere_is_not_a_decision():
     by_verdict_type = {
         "id": "out-via-verdict-type",
         "created_at": "2026-04-28T11:00:00Z",
-        "subject": {"type": "operator_note"},
+        "subject": {"type": "custom"},
         "judgment": {"action": "approve", "confidence": 1.0, "reasoning": "r"},
         "metadata": {"custom": {}},
         "verdict_type": "outcome_resolution",
@@ -594,6 +599,73 @@ async def test_a_row_typed_outcome_resolution_anywhere_is_not_a_decision():
     review = await build_post_incident_review(client, "case-123")
 
     assert {r.verdict_id for r in review.accuracy} == {"vrd-anchor-001", "vrd-triage-001"}
+
+
+@pytest.mark.parametrize("subject_type", ["custom", "evaluation"])
+@pytest.mark.asyncio
+async def test_an_operator_note_is_never_scored(subject_type):
+    """A note decides nothing, so it has no outcome to wait for. Bench writes
+    ``custom``; ``evaluation`` shows that the subject type does not matter, as
+    it does not to the notes panel (is_operator_note)."""
+    note = to_dict(build_operator_note_verdict(_case(), "looks like the deploy"))
+    note["subject"]["type"] = subject_type
+    client = _make_client(case=_case(), anchor=_anchor(), descendants=[note])
+
+    review = await build_post_incident_review(client, "case-123")
+
+    assert {r.verdict_id for r in review.accuracy} == {"vrd-anchor-001"}
+
+
+@pytest.mark.asyncio
+async def test_an_operator_note_is_named_in_the_timeline():
+    """A note's subject.type is ``custom``: its own type says what it is."""
+    note = to_dict(build_operator_note_verdict(_case(), "looks like the deploy"))
+    note["id"] = "vrd-note-001"
+    client = _make_client(case=_case(), anchor=_anchor(), descendants=[note])
+
+    review = await build_post_incident_review(client, "case-123")
+
+    assert [e.role for e in review.timeline if e.verdict_id == "vrd-note-001"] == ["operator_note"]
+
+
+@pytest.mark.asyncio
+async def test_an_approval_is_named_wherever_the_review_lists_it():
+    """An approval's subject.type is ``custom`` too. It is a decision, so
+    unlike a note it keeps its accuracy row."""
+    target = ApproveTarget("case-123", "vrd-anchor-001", "rollback", "payment-api", "svc")
+    approval = build_approval_verdict(target, "go", now=datetime(2026, 4, 28, 12, tzinfo=UTC))
+    client = _make_client(case=_case(), anchor=_anchor(), descendants=[approval])
+
+    review = await build_post_incident_review(client, "case-123")
+
+    listed = [*review.timeline, *review.accuracy]
+    assert [r.role for r in listed if r.verdict_id == approval["id"]] == ["approval"] * 2
+
+
+@pytest.mark.asyncio
+async def test_a_breach_is_named_by_its_type_not_by_what_it_judged():
+    """measure's breach (threshold_fixtures) has subject.type ``evaluation``."""
+    breach = breach_verdict("audit_backlog_lower_bound", verdict_id="vrd-anchor-001")
+    client = _make_client(case=_case(), anchor=breach, descendants=[])
+
+    review = await build_post_incident_review(client, "case-123")
+
+    listed = [*review.timeline, *review.accuracy]
+    assert [r.role for r in listed] == ["quality_breach"] * 2
+
+
+@pytest.mark.parametrize("row, role", [
+    # core requires only an id, a type and a created_at (post_verdict)
+    ({"type": "quality_breach"}, "quality_breach"),
+    ({"type": "quality_breach", "subject": None}, "quality_breach"),
+    # a blank type: core checked only that one was sent until opensrm-h45f
+    ({"type": "", "subject": {"type": "triage"}}, "triage"),
+    # defensive: no core has stored a row without a type
+    ({}, ""),
+    ({"subject": None}, ""),
+])
+def test_a_role_is_read_from_a_sparse_row(row, role):
+    assert _role(row) == role
 
 
 @pytest.mark.asyncio

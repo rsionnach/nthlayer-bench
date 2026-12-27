@@ -28,6 +28,7 @@ from nthlayer_bench.sre.brief import (
     CaseNotFoundError,
     CoreUnreachableError,
 )
+from nthlayer_bench.sre.reasoning_capture import is_operator_note
 from nthlayer_bench.sre.thresholds import one_line
 
 ReviewState = Literal["in_progress", "resolved"]
@@ -40,7 +41,7 @@ class TimelineEntry:
     verdict_id: str
     timestamp: str            # ISO 8601 from verdict.created_at
     actor: str                # producer.system, e.g. "nthlayer-respond"
-    role: str                 # subject.type, e.g. "triage"
+    role: str                 # what the verdict is, e.g. "triage" (_role)
     summary: str              # subject.summary or judgment.reasoning fallback
     confidence: float | None  # judgment.confidence, may be None
 
@@ -57,7 +58,7 @@ class VerdictAccuracy:
     """
 
     verdict_id: str
-    role: str                  # original verdict's subject.type
+    role: str                  # as TimelineEntry.role
     confidence: float | None   # original verdict's judgment.confidence
     outcome_status: str | None  # confirmed | overridden | partial | superseded | expired
     # Populated only when the outcome in effect is an override carrying an
@@ -176,6 +177,13 @@ def _verdict_summary(v: dict) -> str:
     return subject.get("summary") or judgment.get("reasoning", "")
 
 
+def _role(v: dict) -> str:
+    """What ``v`` is: its own ``type``. ``subject.type`` is what it is about,
+    which for a breach is ``evaluation`` and for a note ``custom``; it is
+    read only from a row with no type."""
+    return v.get("type") or (v.get("subject") or {}).get("type", "")
+
+
 def _is_outcome_resolution(v: dict) -> bool:
     """Whether ``v`` is an outcome child rather than a decision.
 
@@ -210,22 +218,21 @@ def _lacks_derived(chain: list[dict]) -> bool:
 
 
 def _verdict_to_entry(v: dict) -> TimelineEntry:
-    subject = v.get("subject") or {}
     judgment = v.get("judgment") or {}
     producer = v.get("producer") or {}
     return TimelineEntry(
         verdict_id=v.get("id", ""),
         timestamp=v.get("created_at", ""),
         actor=producer.get("system", "unknown"),
-        role=subject.get("type", ""),
+        role=_role(v),
         summary=_verdict_summary(v),
         confidence=judgment.get("confidence"),
     )
 
 
 def _build_accuracy(chain: list[dict]) -> list[VerdictAccuracy]:
-    """For each decision in the chain (outcome children are skipped), its
-    outcome as core reads it.
+    """For each decision in the chain, its outcome as core reads it. Outcome
+    children and operator notes decide nothing, so they are skipped.
 
     Core returns every verdict with its outcome in effect, read from its
     outcome children, and names the child in ``derived.outcome_in_effect_id``
@@ -241,7 +248,7 @@ def _build_accuracy(chain: list[dict]) -> list[VerdictAccuracy]:
     """
     accuracy: list[VerdictAccuracy] = []
     for v in chain:
-        if _is_outcome_resolution(v):
+        if _is_outcome_resolution(v) or is_operator_note(v):
             continue
         original_id = v.get("id", "")
         if not original_id:
@@ -271,7 +278,7 @@ def _build_accuracy(chain: list[dict]) -> list[VerdictAccuracy]:
         accuracy.append(
             VerdictAccuracy(
                 verdict_id=original_id,
-                role=(v.get("subject") or {}).get("type", ""),
+                role=_role(v),
                 confidence=judgment.get("confidence"),
                 outcome_status=outcome_status,
                 override_by=override_by,

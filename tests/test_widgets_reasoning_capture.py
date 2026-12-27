@@ -14,6 +14,7 @@ from nthlayer_bench.sre.reasoning_capture import (
     OperatorNote,
     ReasoningCaptureError,
 )
+from nthlayer_bench.sre.write_queue import WriteQueue
 from nthlayer_bench.widgets.reasoning_capture import ReasoningCapturePanel
 
 
@@ -105,7 +106,7 @@ async def test_widget_submits_note_via_input_and_clears_on_success():
             await pilot.pause()
 
             input_widget = panel.query_one("#note-input", Input)
-            input_widget.value = "investigated, looks like the deploy"
+            input_widget.value = " investigated, looks like the deploy "
             await input_widget.action_submit()
             await pilot.pause()
             await pilot.pause()
@@ -119,6 +120,45 @@ async def test_widget_submits_note_via_input_and_clears_on_success():
 
             # Input cleared after success.
             assert input_widget.value == ""
+
+
+@pytest.mark.parametrize("typed", ["a second note", "first note, and more", ""])
+@pytest.mark.parametrize("outcome", ["stored", "queued"])
+@pytest.mark.asyncio
+async def test_text_typed_during_a_submit_is_kept(outcome, typed):
+    """The input stays editable while core answers, which can take minutes."""
+    queue = WriteQueue()
+    panel = ReasoningCapturePanel(AsyncMock(), "case-123", write_queue=queue)
+    answer = asyncio.Event()
+
+    async def submit(*_args, **_kwargs):
+        await answer.wait()
+        if outcome == "queued":
+            raise CoreUnreachableError("down")
+        return _note("vrd-new", "first note")
+
+    with patch(
+        "nthlayer_bench.widgets.reasoning_capture.submit_operator_note", new=submit
+    ), patch(
+        "nthlayer_bench.widgets.reasoning_capture.fetch_case",
+        new=AsyncMock(return_value={"id": "case-123", "underlying_verdict": "vrd-a"}),
+    ), patch(
+        "nthlayer_bench.widgets.reasoning_capture.fetch_operator_notes",
+        new=AsyncMock(return_value=[]),
+    ):
+        async with _Harness(panel).run_test() as pilot:
+            await pilot.pause()
+            note = panel.query_one("#note-input", Input)
+            note.value = "first note"
+            await note.action_submit()
+            await pilot.pause()
+            note.value = typed
+            answer.set()
+            await pilot.pause()
+            await pilot.pause()
+            assert not panel._submit_in_flight
+            assert len(queue) == (1 if outcome == "queued" else 0)
+            assert note.value == typed
 
 
 @pytest.mark.asyncio
@@ -299,7 +339,6 @@ async def test_widget_enqueues_note_when_core_unreachable_during_submit():
     core-unreachable, the panel builds a verdict from the cached case
     and enqueues it on the app's write queue."""
     from nthlayer_bench.sre.reasoning_capture import CoreUnreachableError
-    from nthlayer_bench.sre.write_queue import WriteQueue
 
     queue = WriteQueue()
     panel = ReasoningCapturePanel(
@@ -358,7 +397,6 @@ async def test_widget_keeps_input_when_no_cached_case_yet():
     verdict offline — fall back to inline error + keep input (legacy
     Bead 7 behaviour)."""
     from nthlayer_bench.sre.reasoning_capture import CoreUnreachableError
-    from nthlayer_bench.sre.write_queue import WriteQueue
 
     queue = WriteQueue()
     panel = ReasoningCapturePanel(AsyncMock(), "case-123", write_queue=queue)
@@ -398,7 +436,6 @@ async def test_widget_renders_pending_count_in_status():
     refresh after an enqueue. Pin the rendering so the operator
     always knows whether they have outstanding writes."""
     from nthlayer_bench.sre.reasoning_capture import CoreUnreachableError
-    from nthlayer_bench.sre.write_queue import WriteQueue
 
     queue = WriteQueue()
     panel = ReasoningCapturePanel(AsyncMock(), "case-123", write_queue=queue)

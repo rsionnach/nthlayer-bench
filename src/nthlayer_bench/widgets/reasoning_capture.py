@@ -205,7 +205,7 @@ class ReasoningCapturePanel(PollingPanel, Vertical):
                 sent = exc.verdict if isinstance(exc, NoteNotConfirmedError) else None
                 queued = self._enqueue_for_retry(text, sent, error, status)
                 if queued:
-                    input_widget.value = ""
+                    self._clear_submitted(input_widget, text)
                     self._refresh_pending_status()
                 # If we couldn't queue (no cached case yet), the inline
                 # error above stays; operator can retry manually.
@@ -224,11 +224,11 @@ class ReasoningCapturePanel(PollingPanel, Vertical):
                 )
                 status.update("")
                 return
-            # Success: clear the input. Refresh fires below outside the
+            # Success. Refresh fires below outside the
             # finally so the in-flight flag is cleared first — otherwise
             # the immediate refresh's lock check would race with the
             # next operator submit.
-            input_widget.value = ""
+            self._clear_submitted(input_widget, text)
             status.update("")
             success = True
         finally:
@@ -238,6 +238,13 @@ class ReasoningCapturePanel(PollingPanel, Vertical):
             self._submit_in_flight = False
         if success:
             await self._refresh()
+
+    @staticmethod
+    def _clear_submitted(input_widget: Input, text: str) -> None:
+        """Empty the input, unless the operator typed something else while
+        the note was being sent [opensrm-2ton]."""
+        if input_widget.value.strip() == text:
+            input_widget.value = ""
 
     def _enqueue_for_retry(
         self, text: str, sent: Verdict | None, error: CoreText, status: CoreText
