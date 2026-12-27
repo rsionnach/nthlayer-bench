@@ -606,6 +606,83 @@ async def test_the_list_opens_at_the_newest_note_and_stays_where_it_is_put():
             assert box.scroll_offset.y == box.max_scroll_y  # at the end: followed
 
 
+@pytest.mark.parametrize("keys, follows", [
+    ([], True),
+    (["down"], True),
+    (["up", "down", "down"], True),
+    (["pageup", "pagedown", "pagedown"], True),
+    (["end"], True),
+    (["up"], False),
+    (["home"], False),
+])
+@pytest.mark.asyncio
+async def test_the_list_follows_new_notes_only_from_its_end(keys, follows):
+    notes = [_note(f"vrd-{i}", f"n{i}") for i in range(40)]
+    panel = ReasoningCapturePanel(AsyncMock(), "case-123")
+    with _core_notes(notes):
+        async with _Harness(panel).run_test(size=(80, 24)) as pilot:
+            await pilot.pause()
+            await panel._refresh()
+            await pilot.pause()
+            box = panel.query_one("#notes-list")
+            box.focus()
+            await pilot.press(*keys)
+            await pilot.wait_for_animation()
+            await pilot.pause()
+            before = box.scroll_offset.y
+            notes.append(_note("vrd-new", "new"))
+            await panel._refresh()
+            await pilot.pause()
+            assert (box.scroll_offset.y == box.max_scroll_y) is follows
+            assert follows or box.scroll_offset.y == before
+
+
+@pytest.mark.parametrize("count", [0, 2])
+@pytest.mark.asyncio
+async def test_a_short_list_starts_at_the_top_and_leaves_the_input_in_place(count):
+    notes = [_note(f"vrd-{i}", f"n{i}") for i in range(count)]
+    panel = ReasoningCapturePanel(AsyncMock(), "case-123")
+    with _core_notes(notes):
+        async with _Harness(panel).run_test(size=(80, 24)) as pilot:
+            await pilot.pause()
+            await panel._refresh()
+            await pilot.pause()
+            box = panel.query_one("#notes-box")
+            assert panel.query(".note-line").first().region.y == box.region.y
+            at = panel.query_one("#note-input").region.y
+            assert at == box.region.bottom
+
+            notes.extend(_note(f"vrd-x{i}", f"x{i}") for i in range(40))
+            await panel._refresh()
+            await pilot.pause()
+            assert panel.query_one("#note-input").region.y == at
+            notes_list = panel.query_one("#notes-list")
+            assert notes_list.scroll_offset.y == notes_list.max_scroll_y > 0
+
+
+@pytest.mark.asyncio
+async def test_a_long_unsaved_note_is_shown_short_and_comes_back_whole():
+    panel = ReasoningCapturePanel(AsyncMock(), "case-123")
+    panel._unsaved = ["n" * 80, "x" * 500]
+    with _core_notes([]), patch(
+        "nthlayer_bench.widgets.reasoning_capture.submit_operator_note", new=AsyncMock()
+    ):
+        async with _Harness(panel).run_test(size=(36, 24)) as pilot:
+            await pilot.pause()
+            await panel._refresh()
+            await pilot.pause()
+            shown = str(panel.query_one("#error").content)
+            assert "n" * 80 in shown and "x" * 79 + "…" in shown
+            assert panel.query_one("#notes-list").region.height > 0
+            assert panel.query_one("#error").region.bottom <= panel.region.bottom
+            note = panel.query_one("#note-input", Input)
+            for text in ("another", "n" * 80):
+                note.value = text
+                await note.action_submit()
+                await pilot.pause()
+            assert note.value == "x" * 500
+
+
 @pytest.mark.asyncio
 async def test_the_list_follows_what_core_holds():
     notes: list[OperatorNote] = []

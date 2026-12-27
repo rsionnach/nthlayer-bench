@@ -32,6 +32,7 @@ from nthlayer_bench.sre.reasoning_capture import (
     fetch_case,
     fetch_operator_notes,
     submit_operator_note,
+    summarise,
 )
 from nthlayer_bench.sre.thresholds import describe_exception, one_line
 from nthlayer_bench.sre.write_queue import WriteQueue
@@ -52,8 +53,13 @@ class ReasoningCapturePanel(PollingPanel, Vertical):
         text-style: bold;
         padding-bottom: 1;
     }
-    ReasoningCapturePanel #notes-list {
+    ReasoningCapturePanel #notes-box {
         height: 1fr;
+    }
+    ReasoningCapturePanel #notes-list {
+        /* No taller than its notes: an anchored list draws them at its end. */
+        height: auto;
+        max-height: 100%;
     }
     ReasoningCapturePanel #notes-list .note-line {
         padding-bottom: 1;
@@ -110,10 +116,8 @@ class ReasoningCapturePanel(PollingPanel, Vertical):
 
     def compose(self) -> ComposeResult:
         yield Static("Reasoning", id="notes-title", markup=False)
-        notes_list = VerticalScroll(id="notes-list")
-        # Show the newest note, at the end, until the reader scrolls away.
-        notes_list.anchor()
-        yield notes_list
+        with Vertical(id="notes-box"):
+            yield VerticalScroll(id="notes-list")
         self._note_input = Input(placeholder="Add a note (Enter to submit)…", id="note-input")
         yield self._note_input
         yield CoreText(id="status")
@@ -153,6 +157,10 @@ class ReasoningCapturePanel(PollingPanel, Vertical):
         # it [opensrm-mya5]. A queued note can land between two others; above
         # the reader, it moves the text by one note, which is left at that.
         labels = list(notes_list.query(Label))
+        # Follow the newest note, unless the reader has scrolled away. Asked
+        # each time, because Down at the end drops Textual's anchor for good.
+        if notes_list.scroll_target_y >= notes_list.max_scroll_y:
+            notes_list.anchor()
         for label, old, new in zip(labels, self._lines, lines):
             if new != old:
                 label.update(new)
@@ -309,7 +317,10 @@ class ReasoningCapturePanel(PollingPanel, Vertical):
         error.update(self._with_unsaved(message))
 
     def _with_unsaved(self, message: str) -> str:
-        lines = [message, *(f"This note was not saved: {note}" for note in self._unsaved)]
+        """``message``, and the start of each note that was not saved: enough
+        to know it by, and a long one does not push the list off the screen."""
+        unsaved = [f"This note was not saved: {summarise(note)}" for note in self._unsaved]
+        lines = [message, *unsaved]
         return "\n".join(line for line in lines if line)
 
     def on_input_changed(self, event: Input.Changed) -> None:

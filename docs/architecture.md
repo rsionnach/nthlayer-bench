@@ -314,14 +314,16 @@ src/nthlayer_bench/
   case_id, author, own (OperatorIdentity|None: names the operator's
   own notes via `note_author_label`, opensrm-ss3b), refresh_seconds,
   write_queue (WriteQueue|None).
-  compose: Static #notes-title, VerticalScroll #notes-list, Input
+  compose: Static #notes-title, Vertical #notes-box (holds VerticalScroll
+  #notes-list, no taller than its notes), Input
   #note-input, CoreText #status, CoreText #error. Each refresh calls
   `fetch_case()` (populates `_cached_case`) +
   `fetch_operator_notes()`.
   `_render_notes` mounts a Label per new note (markup=False, one line
   each) and changes the others in place, so a refresh does not move the
-  reader [opensrm-mya5]. The list is anchored:
-  it shows the newest note until the reader scrolls away. "(no notes yet)"
+  reader [opensrm-mya5]. A list at
+  its end is anchored before each update, so it follows the newest note
+  until the reader scrolls away. "(no notes yet)"
   when empty. `_render_error` updates `#error`
   without clearing input or notes list. `on_input_submitted`: guards
   empty/whitespace, `_submit_in_flight` bool guard against

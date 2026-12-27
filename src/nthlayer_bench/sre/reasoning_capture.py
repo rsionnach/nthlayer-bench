@@ -86,6 +86,7 @@ __all__ = [
     "fetch_operator_notes",
     "is_operator_note",
     "submit_operator_note",
+    "summarise",
     "build_operator_note_verdict",
     "submit_operator_note_verdict",
     "operator_note_from_verdict",
@@ -207,7 +208,7 @@ def build_operator_note_verdict(
         subject={
             "type": "custom",
             "ref": case_id,
-            "summary": _summarise(stripped),
+            "summary": summarise(stripped),
         },
         judgment={
             "action": "flag",
@@ -300,9 +301,9 @@ async def submit_operator_note(
     )
 
 
-def _summarise(text: str, *, max_len: int = 80) -> str:
+def summarise(text: str, *, max_len: int = 80) -> str:
     """First 80 chars of the note as a one-line summary. Carries enough
-    signal for log lines and timeline entries without inlining a full
+    signal for log lines, timeline entries and errors without inlining a full
     paragraph."""
     if len(text) <= max_len:
         return text
