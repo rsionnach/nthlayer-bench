@@ -37,7 +37,7 @@ class PollingPanel:
         self._logged_failure = ""
 
     def on_mount(self) -> None:
-        self._timer = self.set_interval(self._refresh_seconds, self.refresh_soon)
+        self._timer = self.set_interval(self._refresh_seconds, self._refresh)
         # The interval first fires a whole period from now; do not make the
         # operator wait for it.
         self.call_later(self.refresh_soon)
@@ -48,9 +48,10 @@ class PollingPanel:
             self._timer = None
 
     def refresh_soon(self) -> None:
-        """Refresh without waiting for it. In a worker: awaited in the panel's
-        own message loop, a slow read would hold up every key and message until
-        core answered [opensrm-is3o]. Closing the panel cancels it."""
+        """Refresh now, without waiting for it. In a worker: awaited in the
+        panel's own message loop, a slow read would hold up its keys, and
+        leaving its screen, until core answered [opensrm-is3o]. (The timer
+        runs its callback in a task of its own.) Closing the panel cancels it."""
         self.run_worker(self._refresh(), group="refresh")
 
     async def _do_refresh(self) -> None:
@@ -66,9 +67,10 @@ class PollingPanel:
             try:
                 await self._do_refresh()
             except Exception as exc:
-                # An exception leaving a worker ends the app, and the
-                # same data would end it again on every relaunch. Say so here
-                # and let the next tick try again [opensrm-9t7p, opensrm-6ec6].
+                # An exception leaving a timer callback or a worker ends the
+                # app, and the same data would end it again on every relaunch.
+                # Say so here and let the next tick try again [opensrm-9t7p,
+                # opensrm-6ec6].
                 failure = describe_exception(exc)
                 if failure != self._logged_failure:
                     logger.exception("panel_refresh_failed panel=%s", type(self).__name__)

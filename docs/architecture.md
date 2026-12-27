@@ -311,8 +311,8 @@ src/nthlayer_bench/
 
 - `polling.py` — `PollingPanel`, the mixin every panel below lists before
   its widget class: refresh on mount and every 5s (REFRESH_SECONDS),
-  in a worker (`refresh_soon`, so a slow read holds up no key,
-  opensrm-is3o), skip-if-locked, timer stopped on unmount. An unexpected exception in
+  `refresh_soon` for one outside the timer (in a worker, so a slow read
+  holds up no key, opensrm-is3o), skip-if-locked, timer stopped on unmount. An unexpected exception in
   `_do_refresh` is logged (once while it lasts) and shown through `_render_error`, and the next
   tick tries again [opensrm-6ec6].
 - `core_text.py` — `CoreText`, the Static for text from core: no markup,
