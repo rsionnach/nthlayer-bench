@@ -657,8 +657,9 @@ async def test_a_breach_is_named_by_its_type_not_by_what_it_judged():
     # core requires only an id, a type and a created_at (post_verdict)
     ({"type": "quality_breach"}, "quality_breach"),
     ({"type": "quality_breach", "subject": None}, "quality_breach"),
-    # not rows core accepts: what an older store may still hold
-    ({"subject": {"type": "triage"}}, "triage"),
+    # a blank type: core checked only that one was sent until opensrm-h45f
+    ({"type": "", "subject": {"type": "triage"}}, "triage"),
+    # defensive: no core has stored a row without a type
     ({}, ""),
     ({"subject": None}, ""),
 ])

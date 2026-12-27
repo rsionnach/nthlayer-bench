@@ -134,9 +134,13 @@ async def test_fetch_filters_to_operator_notes_only():
     correlation = _other_verdict(
         verdict_id="vrd-correlation", subject_type="correlation"
     )
+    # The outcome child a core before opensrm-5lo1 stored has no subject.
+    old_outcome = {"id": "out-1", "type": "outcome_resolution", "service": "fraud-detect",
+                   "created_at": "2026-04-30T11:00:00Z", "parent_ids": ["vrd-triage"],
+                   "outcome_status": "confirmed"}
     client = _make_client(
         case=_case(),
-        descendants=[note, triage, correlation],
+        descendants=[note, triage, correlation, old_outcome],
     )
 
     notes = await fetch_operator_notes(client, "case-123")
