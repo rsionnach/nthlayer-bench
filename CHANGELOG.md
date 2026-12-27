@@ -6,6 +6,20 @@ across the ecosystem under the v1.5 epic plan; we did not reconstruct phase-by-p
 git history because that history did not exist as commits at the time the work
 was being done. This narrative is the honest substitute.
 
+## [1.12.5](https://github.com/rsionnach/nthlayer-bench/compare/v1.12.4...v1.12.5) (2026-12-27)
+
+
+### Bug Fixes
+
+* opensrm-055e stop a drain when core cannot take any note ([14925cf](https://github.com/rsionnach/nthlayer-bench/commit/14925cf451319901c5786aa00859d1ae1d94728e))
+* opensrm-o5j3 follow the newest note from the end of the list ([1a2d0c8](https://github.com/rsionnach/nthlayer-bench/commit/1a2d0c80215dc693166e213220693a9d3d7cdfab))
+* opensrm-o5j3 hold a refused note until it is saved ([4f74539](https://github.com/rsionnach/nthlayer-bench/commit/4f7453961162eed2cd7145bc4a94cf1f25a0307a))
+* opensrm-o5j3 keep following when Down is pressed at the end ([e88dda6](https://github.com/rsionnach/nthlayer-bench/commit/e88dda6d4e047f34d41b4a93cd27ff1255e5cdbf))
+* opensrm-o5j3 keep the note list and unsaved notes in place ([19b041a](https://github.com/rsionnach/nthlayer-bench/commit/19b041ad8f58c7848c17890d8012690c76ef4114))
+* opensrm-o5j3 put the cursor after a note that is put back ([96198d9](https://github.com/rsionnach/nthlayer-bench/commit/96198d988ecefb9ff518b8098173d96ad83bd96e))
+* opensrm-o5j3 say what is missing when a note's case is gone ([4dde105](https://github.com/rsionnach/nthlayer-bench/commit/4dde105754cac28be809da340208ced25540ca03))
+* opensrm-o5j3.1 require textual 6, and test the declared floors ([eff57fc](https://github.com/rsionnach/nthlayer-bench/commit/eff57fcce5835f550f3f7e47cedb5f2f2a3a4f34))
+
 ## [1.12.4](https://github.com/rsionnach/nthlayer-bench/compare/v1.12.3...v1.12.4) (2026-12-27)
 
 
