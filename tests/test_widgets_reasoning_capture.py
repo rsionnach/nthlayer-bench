@@ -637,6 +637,61 @@ async def test_the_list_follows_new_notes_only_from_its_end(keys, follows):
             assert follows or box.scroll_offset.y == before
 
 
+@pytest.mark.parametrize("keys", [["down"], ["pagedown"], ["up", "down", "down"]])
+@pytest.mark.asyncio
+async def test_down_at_the_end_still_follows_when_the_list_then_shrinks(keys):
+    """A wrapped error or a smaller terminal moves the end before the next note."""
+    notes = [_note(f"vrd-{i}", f"n{i}") for i in range(40)]
+    panel = ReasoningCapturePanel(AsyncMock(), "case-123")
+    with _core_notes(notes):
+        async with _Harness(panel).run_test(size=(80, 24)) as pilot:
+            await pilot.pause()
+            await panel._refresh()
+            await pilot.pause()
+            box = panel.query_one("#notes-list")
+            box.focus()
+            await pilot.press(*keys)
+            await pilot.wait_for_animation()
+            await pilot.resize_terminal(80, 15)
+            await pilot.pause()
+            notes.append(_note("vrd-new", "new"))
+            await panel._refresh()
+            await pilot.pause()
+            assert box.scroll_offset.y == box.max_scroll_y
+
+
+@pytest.mark.parametrize("keys", [["down"], ["pagedown"]])
+@pytest.mark.asyncio
+async def test_down_scrolls_a_list_that_is_not_at_its_end(keys):
+    panel = ReasoningCapturePanel(AsyncMock(), "case-123")
+    with _core_notes([_note(f"vrd-{i}", f"n{i}") for i in range(40)]):
+        async with _Harness(panel).run_test(size=(80, 24)) as pilot:
+            await pilot.pause()
+            await panel._refresh()
+            await pilot.pause()
+            box = panel.query_one("#notes-list")
+            box.focus()
+            await pilot.press("home")
+            await pilot.wait_for_animation()
+            await pilot.press(*keys)
+            await pilot.wait_for_animation()
+            assert box.scroll_offset.y > 0
+
+
+@pytest.mark.asyncio
+async def test_many_unsaved_notes_leave_room_for_the_list():
+    panel = ReasoningCapturePanel(AsyncMock(), "case-123")
+    panel._unsaved = [f"{i}" + "x" * 150 for i in range(6)]
+    with _core_notes([]):
+        async with _Harness(panel).run_test(size=(36, 24)) as pilot:
+            await pilot.pause()
+            await panel._refresh()
+            await pilot.pause()
+            assert "4 more" in str(panel.query_one("#error").content)
+            assert panel.query_one("#notes-box").region.height >= 3
+            assert panel.query_one("#error").region.bottom <= panel.region.bottom
+
+
 @pytest.mark.parametrize("count", [0, 2])
 @pytest.mark.asyncio
 async def test_a_short_list_starts_at_the_top_and_leaves_the_input_in_place(count):
@@ -743,6 +798,7 @@ async def test_a_refused_note_is_kept_or_shown(failure, typed, left, said):
                 assert note.cursor_position == len(left)
             assert said in message
             assert ("Note kept" in message) == (left.strip() == "first note")
+            assert str(panel.query_one("#status").content) == ""  # not "Submitting…"
 
 
 @pytest.mark.asyncio
@@ -790,6 +846,7 @@ async def test_an_unsaved_note_outlives_the_text_typed_over_it():
             # Each comes back once the input is free, oldest first.
             await send("third", "third")
             assert (note.value, note.cursor_position) == ("first", len("first"))
+            assert str(panel.query_one("#status").content) == ""  # not "Submitting…"
             assert "first" not in error() and "second" in error()
             refused.clear()
             await send("first", "")

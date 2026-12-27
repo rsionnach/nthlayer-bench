@@ -42,6 +42,19 @@ from nthlayer_bench.widgets.polling import REFRESH_SECONDS, PollingPanel
 logger = logging.getLogger(__name__)
 
 
+class _NotesList(VerticalScroll):
+    """Down at the end does nothing. Textual would take it as scrolling away,
+    and stop following new notes."""
+
+    def action_scroll_down(self) -> None:
+        if self.scroll_y < self.max_scroll_y:
+            super().action_scroll_down()
+
+    def action_page_down(self) -> None:
+        if self.scroll_y < self.max_scroll_y:
+            super().action_page_down()
+
+
 class ReasoningCapturePanel(PollingPanel, Vertical):
     """Compact reasoning-capture panel for the case-detail left pane."""
 
@@ -117,7 +130,7 @@ class ReasoningCapturePanel(PollingPanel, Vertical):
     def compose(self) -> ComposeResult:
         yield Static("Reasoning", id="notes-title", markup=False)
         with Vertical(id="notes-box"):
-            yield VerticalScroll(id="notes-list")
+            yield _NotesList(id="notes-list")
         self._note_input = Input(placeholder="Add a note (Enter to submit)…", id="note-input")
         yield self._note_input
         yield CoreText(id="status")
@@ -158,7 +171,7 @@ class ReasoningCapturePanel(PollingPanel, Vertical):
         # the reader, it moves the text by one note, which is left at that.
         labels = list(notes_list.query(Label))
         # Follow the newest note, unless the reader has scrolled away. Asked
-        # each time, because Down at the end drops Textual's anchor for good.
+        # each time, because Textual 6's mouse wheel drops the anchor as well.
         if notes_list.scroll_target_y >= notes_list.max_scroll_y:
             notes_list.anchor()
         for label, old, new in zip(labels, self._lines, lines):
@@ -317,10 +330,12 @@ class ReasoningCapturePanel(PollingPanel, Vertical):
         error.update(self._with_unsaved(message))
 
     def _with_unsaved(self, message: str) -> str:
-        """``message``, and the start of each note that was not saved: enough
-        to know it by, and a long one does not push the list off the screen."""
-        unsaved = [f"This note was not saved: {summarise(note)}" for note in self._unsaved]
-        lines = [message, *unsaved]
+        """``message``, and the notes that were not saved: the start of the
+        first two and a count, so that they leave room for the list."""
+        lines = [message]
+        lines += [f"This note was not saved: {summarise(note)}" for note in self._unsaved[:2]]
+        if len(self._unsaved) > 2:
+            lines.append(f"Not saved either: {len(self._unsaved) - 2} more")
         return "\n".join(line for line in lines if line)
 
     def on_input_changed(self, event: Input.Changed) -> None:

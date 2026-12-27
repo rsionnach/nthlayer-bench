@@ -565,7 +565,8 @@ persisted to core as `operator_note` verdicts.
   presses.
 - On submit failure the note is never lost [opensrm-ga2a]: it stays in the
   input or goes back into one emptied meanwhile. If the operator has typed
-  something else there, it is shown below every error (`_unsaved`) and goes
+  something else there, it is shown below every error (`_unsaved`; the
+  first two and a count) and goes
   back into the input once the next note is stored or queued.
 - One malformed note does not hide the others: a field of the wrong type
   reads as missing.

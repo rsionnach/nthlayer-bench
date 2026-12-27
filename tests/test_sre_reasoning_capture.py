@@ -212,7 +212,7 @@ async def test_one_malformed_note_does_not_hide_the_others(field, value):
     notes = await fetch_operator_notes(client, "case-123")
 
     assert [n.verdict_id for n in notes] == ["vrd-odd", "vrd-good"]
-    assert all(isinstance(n.text, str) for n in notes)
+    assert notes[0].text == ("" if field == "judgment" else "odd")
 
 
 @pytest.mark.asyncio
