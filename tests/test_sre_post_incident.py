@@ -660,6 +660,7 @@ async def test_a_breach_is_named_by_its_type_not_by_what_it_judged():
     # not rows core accepts: what an older store may still hold
     ({"subject": {"type": "triage"}}, "triage"),
     ({}, ""),
+    ({"subject": None}, ""),
 ])
 def test_a_role_is_read_from_a_sparse_row(row, role):
     assert _role(row) == role
