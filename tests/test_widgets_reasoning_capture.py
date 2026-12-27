@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 from textual.app import App, ComposeResult
+from textual.events import MouseScrollDown
 from textual.widgets import Input, Static
 
 from nthlayer_bench.sre.reasoning_capture import (
@@ -637,6 +638,44 @@ async def test_the_list_follows_new_notes_only_from_its_end(keys, follows):
             assert follows or box.scroll_offset.y == before
 
 
+@pytest.mark.asyncio
+async def test_the_wheel_at_the_end_still_follows_new_notes():
+    """On Textual 6 the wheel drops the anchor; CI runs this on that floor."""
+    notes = [_note(f"vrd-{i}", f"n{i}") for i in range(40)]
+    panel = ReasoningCapturePanel(AsyncMock(), "case-123")
+    with _core_notes(notes):
+        async with _Harness(panel).run_test(size=(80, 24)) as pilot:
+            await pilot.pause()
+            await panel._refresh()
+            await pilot.pause()
+            box = panel.query_one("#notes-list")
+            for _ in range(3):
+                box.post_message(MouseScrollDown(box, 1, 1, 0, 1, 0, False, False, False))
+            await pilot.pause()
+            await pilot.wait_for_animation()
+            for i in range(2):
+                notes.append(_note(f"vrd-new{i}", "new"))
+                await panel._refresh()
+                await pilot.pause()
+            assert box.scroll_offset.y == box.max_scroll_y
+
+
+@pytest.mark.asyncio
+async def test_a_refresh_does_not_stop_a_reader_who_is_leaving_the_end():
+    panel = ReasoningCapturePanel(AsyncMock(), "case-123")
+    with _core_notes([_note(f"vrd-{i}", f"n{i}") for i in range(40)]):
+        async with _Harness(panel).run_test(size=(80, 24)) as pilot:
+            await pilot.pause()
+            await panel._refresh()
+            await pilot.pause()
+            box = panel.query_one("#notes-list")
+            box.scroll_to(y=0, duration=0.3, immediate=True)
+            assert box.scroll_y == box.max_scroll_y  # on its way, not yet moved
+            await panel._refresh()
+            await pilot.wait_for_animation()
+            assert box.scroll_offset.y == 0
+
+
 @pytest.mark.parametrize("keys", [["down"], ["pagedown"], ["up", "down", "down"]])
 @pytest.mark.asyncio
 async def test_down_at_the_end_still_follows_when_the_list_then_shrinks(keys):
@@ -874,3 +913,25 @@ async def test_an_unsaved_note_typed_again_is_not_unsaved_twice():
             await note.action_submit()
             await pilot.pause()
             assert (note.value, str(panel.query_one("#error").content)) == ("", "")
+
+
+@pytest.mark.asyncio
+async def test_a_note_that_cannot_be_queued_is_kept():
+    """Its verdict cannot be built: the case names no verdict to attach it to."""
+    queue = WriteQueue()
+    panel = ReasoningCapturePanel(AsyncMock(), "case-123", write_queue=queue)
+    with _core_notes([]), patch(
+        "nthlayer_bench.widgets.reasoning_capture.submit_operator_note",
+        new=AsyncMock(side_effect=CoreUnreachableError("down")),
+    ):
+        async with _Harness(panel).run_test() as pilot:
+            await pilot.pause()
+            await panel._refresh()
+            panel._cached_case = {"id": "case-123"}
+            note = panel.query_one("#note-input", Input)
+            note.value = "a note"
+            await note.action_submit()
+            await pilot.pause()
+            assert (note.value, len(queue)) == ("a note", 0)
+            assert "Note kept" in str(panel.query_one("#error").content)
+            assert str(panel.query_one("#status").content) == ""

@@ -77,6 +77,19 @@ def test_ruff_and_pytest_block_in_the_required_test_job():
         assert "if" not in part
 
 
+def test_the_required_job_also_runs_the_suite_on_the_declared_floors():
+    """Last, since it replaces the locked versions. `--no-sync`, or uv would put
+    them back; the count, or a floor the pattern missed would not be tested."""
+    step = _workflow(CI)["jobs"]["test"]["steps"][-1]
+    assert step["run"].splitlines() == [
+        """floors="$(grep -oE '"(textual|httpx)>=[0-9.]+"' pyproject.toml """
+        """| tr -d '"' | sed 's/>=/==/')\"""",
+        '[ "$(wc -l <<<"$floors")" -eq 2 ]',
+        "uv pip install $floors",
+        "uv run --no-sync pytest -q",
+    ]
+
+
 @pytest.mark.parametrize("path", [CI, CANARY], ids=["ci", "canary"])
 def test_no_env_narrows_pytest_or_drops_the_sibling(path):
     workflow = _workflow(path)

@@ -327,15 +327,18 @@ async def test_a_pass_stops_at_the_first_sign_that_core_cannot_answer(status):
     assert q.last_error
 
 
-@pytest.mark.parametrize("status", [400, 422, 500])
+@pytest.mark.parametrize("answer", [
+    *(APIResult(ok=False, status_code=status, error="no") for status in (400, 422, 500)),
+    RuntimeError("boom"),
+], ids=["400", "422", "500", "raises"])
 @pytest.mark.asyncio
-async def test_a_note_core_will_not_take_does_not_hold_up_the_rest(status):
+async def test_a_note_core_will_not_take_does_not_hold_up_the_rest(answer):
     q = WriteQueue()
     for vid in ("refused", "b"):
         q.enqueue(_verdict(vid), "case-1")
     client = AsyncMock(spec=CoreAPIClient)
     client.submit_verdict.side_effect = [
-        APIResult(ok=False, status_code=status, error="no"),
+        answer,
         APIResult(ok=True, status_code=201),
     ]
 
