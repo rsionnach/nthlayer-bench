@@ -6,6 +6,20 @@ across the ecosystem under the v1.5 epic plan; we did not reconstruct phase-by-p
 git history because that history did not exist as commits at the time the work
 was being done. This narrative is the honest substitute.
 
+## [1.12.3](https://github.com/rsionnach/nthlayer-bench/compare/v1.12.2...v1.12.3) (2026-12-27)
+
+
+### Bug Fixes
+
+* opensrm-1jqk log a lasting failure once, say alerts are back ([608222a](https://github.com/rsionnach/nthlayer-bench/commit/608222a6bd8d0a0ad8bee9d6923b33e11a5c4c0f))
+* opensrm-1jqk stay up on unexpected errors, escape core text ([9fe69c7](https://github.com/rsionnach/nthlayer-bench/commit/9fe69c752115b45904f2b45192e9b4459b3bc95a))
+* opensrm-1jqk survive day-long outages, never send a note twice ([9b27a4e](https://github.com/rsionnach/nthlayer-bench/commit/9b27a4e19971929cd0be242662bdbb464acd3f95))
+* opensrm-6ec6 drop a submit error whose note is already gone ([a82764c](https://github.com/rsionnach/nthlayer-bench/commit/a82764c2a46819ee743e5c0aefad00391dbb3d0d))
+* opensrm-6ec6 keep the unsent-note warning, alert once per outage ([74be879](https://github.com/rsionnach/nthlayer-bench/commit/74be879b0293ad9e1c2768a1d67e2cb28b3c4c76))
+* opensrm-6ec6 put the status first in a queued note's reason ([4a62b16](https://github.com/rsionnach/nthlayer-bench/commit/4a62b16d7caa0d49947f4113ce57b745d716b938))
+* opensrm-6ec6 say why a queued note is still waiting ([7e100df](https://github.com/rsionnach/nthlayer-bench/commit/7e100dfb72aa7020746ff78c44f641d763a430c3))
+* opensrm-6ec6 treat a 5xx answer to a note as not confirmed ([fd5920c](https://github.com/rsionnach/nthlayer-bench/commit/fd5920c929f9bc629239372d77152114e5852a53))
+
 ## [1.12.2](https://github.com/rsionnach/nthlayer-bench/compare/v1.12.1...v1.12.2) (2026-12-27)
 
 
