@@ -150,7 +150,8 @@ class ReasoningCapturePanel(PollingPanel, Vertical):
         notes_list = self.query_one("#notes-list", VerticalScroll)
         lines = [_format_note_line(note, self._own) for note in notes] or ["(no notes yet)"]
         # Changed in place: rebuilding the list would move whoever is reading
-        # it [opensrm-mya5]. A queued note can land between two others.
+        # it [opensrm-mya5]. A queued note can land between two others; above
+        # the reader, it moves the text by one note, which is left at that.
         labels = list(notes_list.query(Label))
         for label, old, new in zip(labels, self._lines, lines):
             if new != old:
@@ -253,6 +254,7 @@ class ReasoningCapturePanel(PollingPanel, Vertical):
             return
         input_widget.value = self._unsaved.pop(0) if self._unsaved else ""
         if input_widget.value:
+            input_widget.cursor_position = len(input_widget.value)
             self._show_submit_error(error, "This earlier note was not saved — try again.")
 
     def _enqueue_for_retry(
@@ -290,6 +292,7 @@ class ReasoningCapturePanel(PollingPanel, Vertical):
         status.update("")
         if not self._note_input.value.strip():
             self._note_input.value = text
+            self._note_input.cursor_position = len(text)
         message = f"Submit failed: {why}."
         if self._note_input.value.strip() == text:
             message += " Note kept — try again."

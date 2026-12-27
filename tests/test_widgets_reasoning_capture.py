@@ -662,6 +662,8 @@ async def test_a_refused_note_is_kept_or_shown(failure, typed, left, said):
             await pilot.pause()
             message = str(panel.query_one("#error").content)
             assert note.value == left
+            if note.value != typed:  # put back: typing goes on at its end
+                assert note.cursor_position == len(left)
             assert said in message
             assert ("Note kept" in message) == (left.strip() == "first note")
 
@@ -710,7 +712,7 @@ async def test_an_unsaved_note_outlives_the_text_typed_over_it():
 
             # Each comes back once the input is free, oldest first.
             await send("third", "third")
-            assert note.value == "first"
+            assert (note.value, note.cursor_position) == ("first", len("first"))
             assert "first" not in error() and "second" in error()
             refused.clear()
             await send("first", "")
