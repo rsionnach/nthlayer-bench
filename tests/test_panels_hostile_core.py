@@ -496,7 +496,7 @@ async def test_a_note_core_did_not_confirm_is_sent_again_under_its_first_id(deta
     note.value = "send me"
     submit = panel._client.submit_verdict = AsyncMock(**lost)
     panel._cached_case = None  # not needed: the verdict was built and sent
-    await panel._do_submit(note, "send me")
+    await panel._do_submit("send me")
     assert (note.value, _error(panel)) == ("", "")
     assert len(app.write_queue) == 1
     app._client.submit_verdict = AsyncMock(return_value=held)
@@ -513,7 +513,7 @@ async def test_a_note_core_keeps_failing_to_store_says_why(detail):
     note.value = "send me"
     app._client.submit_verdict = AsyncMock(
         return_value=APIResult(ok=False, status_code=500, error="internal_error"))
-    await panel._do_submit(note, "send me")
+    await panel._do_submit("send me")
     await app._drain_write_queue()
     await panel._refresh()
     assert app.write_queue.last_error in str(panel.query_one("#status", Static).content)
@@ -527,7 +527,7 @@ async def test_a_note_whose_case_could_not_be_read_stays_until_it_is_dealt_with(
     note.value = "keep me"
     with patch("nthlayer_bench.widgets.reasoning_capture.submit_operator_note",
                AsyncMock(side_effect=httpx.ReadError("dropped"))):
-        await panel._do_submit(note, "keep me")
+        await panel._do_submit("keep me")
     assert note.value == "keep me"
     assert any(r.exc_info and r.exc_info[0] is httpx.ReadError for r in caplog.records)
     assert "ReadError" in _error(panel)
@@ -546,7 +546,8 @@ async def test_a_note_whose_case_could_not_be_read_stays_until_it_is_dealt_with(
     assert _error(panel) == ""
 
 
-async def test_a_dropped_note_the_operator_already_deleted_leaves_no_lasting_error(detail):
+async def test_a_dropped_note_the_operator_already_deleted_is_put_back(detail):
+    """So that "Note kept" is true for as long as it is shown."""
     _, screen, pilot = detail
     panel = screen.query_one(ReasoningCapturePanel)
     note = panel.query_one("#note-input")
@@ -559,9 +560,13 @@ async def test_a_dropped_note_the_operator_already_deleted_leaves_no_lasting_err
         raise httpx.ReadError("dropped")
 
     with patch("nthlayer_bench.widgets.reasoning_capture.submit_operator_note", drop):
-        await panel._do_submit(note, "never mind")
-    assert "ReadError" in _error(panel)
+        await panel._do_submit("never mind")
     await panel._refresh()
+    await pilot.pause()
+    assert note.value == "never mind"
+    assert "ReadError" in _error(panel)
+    note.value = ""
+    await pilot.pause()
     assert _error(panel) == ""
 
 
@@ -576,5 +581,5 @@ async def test_a_panel_closed_during_a_submit_does_not_raise(detail):
         raise httpx.ReadError("dropped")
 
     with patch("nthlayer_bench.widgets.reasoning_capture.submit_operator_note", drop):
-        await panel._do_submit(note, "keep me")
+        await panel._do_submit("keep me")
     assert panel._submit_in_flight is False

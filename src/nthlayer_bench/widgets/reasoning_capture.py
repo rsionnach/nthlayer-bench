@@ -4,8 +4,8 @@ Mounts in the case-detail screen's left context pane. Renders the
 chronological note feed and an input field for new notes; submitting
 posts an ``operator_note`` verdict to core via ``submit_operator_note``.
 
-Bench's first write path. On submit failure the typed text stays in the
-input so the operator can retry — never silently lose operator work.
+Bench's first write path. A note that was not saved is kept while the
+case is open: see ``_submit_failed`` for where.
 """
 from __future__ import annotations
 
@@ -32,6 +32,7 @@ from nthlayer_bench.sre.reasoning_capture import (
     fetch_case,
     fetch_operator_notes,
     submit_operator_note,
+    summarise,
 )
 from nthlayer_bench.sre.thresholds import describe_exception, one_line
 from nthlayer_bench.sre.write_queue import WriteQueue
@@ -39,6 +40,19 @@ from nthlayer_bench.widgets.core_text import CoreText
 from nthlayer_bench.widgets.polling import REFRESH_SECONDS, PollingPanel
 
 logger = logging.getLogger(__name__)
+
+
+class _NotesList(VerticalScroll):
+    """Down at the end does nothing. Textual would take it as scrolling away,
+    and stop following new notes."""
+
+    def action_scroll_down(self) -> None:
+        if self.scroll_y < self.max_scroll_y:
+            super().action_scroll_down()
+
+    def action_page_down(self) -> None:
+        if self.scroll_y < self.max_scroll_y:
+            super().action_page_down()
 
 
 class ReasoningCapturePanel(PollingPanel, Vertical):
@@ -52,8 +66,13 @@ class ReasoningCapturePanel(PollingPanel, Vertical):
         text-style: bold;
         padding-bottom: 1;
     }
-    ReasoningCapturePanel #notes-list {
+    ReasoningCapturePanel #notes-box {
         height: 1fr;
+    }
+    ReasoningCapturePanel #notes-list {
+        /* No taller than its notes: an anchored list draws them at its end. */
+        height: auto;
+        max-height: 100%;
     }
     ReasoningCapturePanel #notes-list .note-line {
         padding-bottom: 1;
@@ -89,9 +108,14 @@ class ReasoningCapturePanel(PollingPanel, Vertical):
         # In-flight write guard: operator double-clicking the submit
         # binding must not trigger two POSTs for the same text.
         self._submit_in_flight = False
-        # Why the last submit failed, while its note is still in the input;
-        # each refresh shows it again. "" otherwise.
+        # Why the last submit failed; each refresh shows it again, until the
+        # next submit or an emptied input. "" otherwise.
         self._submit_error = ""
+        # Notes that were not saved and are not in the input either: shown
+        # with every error until they are back there [opensrm-ga2a].
+        self._unsaved: list[str] = []
+        # The lines on screen, so that a refresh touches only what changed.
+        self._lines: list[str] = []
         # Most-recent successful case fetch. Cached so the panel can
         # build operator-note verdicts for the offline write queue
         # without a fresh fetch (which would itself fail when core is
@@ -105,7 +129,8 @@ class ReasoningCapturePanel(PollingPanel, Vertical):
 
     def compose(self) -> ComposeResult:
         yield Static("Reasoning", id="notes-title", markup=False)
-        yield VerticalScroll(id="notes-list")
+        with Vertical(id="notes-box"):
+            yield _NotesList(id="notes-list")
         self._note_input = Input(placeholder="Add a note (Enter to submit)…", id="note-input")
         yield self._note_input
         yield CoreText(id="status")
@@ -138,24 +163,33 @@ class ReasoningCapturePanel(PollingPanel, Vertical):
         self._refresh_pending_status()
 
     async def _render_notes(self, notes: list[OperatorNote]) -> None:
-        self.query_one("#error", CoreText).update(self._submit_error)
+        self._render_error(self._submit_error)
         notes_list = self.query_one("#notes-list", VerticalScroll)
-        await notes_list.remove_children()
-        if not notes:
-            await notes_list.mount(
-                Label("(no notes yet)", classes="note-line", markup=False)
-            )
-            return
-        for note in notes:
-            await notes_list.mount(
-                Label(_format_note_line(note, self._own), classes="note-line", markup=False)
-            )
+        lines = [_format_note_line(note, self._own) for note in notes] or ["(no notes yet)"]
+        labels = list(notes_list.query(Label))
+        # Follow the newest note, unless the reader has scrolled away. Asked
+        # each time: Textual 6's mouse wheel at the end drops the anchor, which
+        # _NotesList prevents only for the keys.
+        if notes_list.scroll_target_y >= notes_list.max_scroll_y:
+            notes_list.anchor()
+        # Changed in place: rebuilding the list would move whoever is reading
+        # it [opensrm-mya5]. A queued note can land between two others; above
+        # the reader, it moves the text by one note, which is left at that.
+        for label, old, new in zip(labels, self._lines, lines):
+            if new != old:
+                label.update(new)
+        for label in labels[len(lines):]:
+            await label.remove()
+        await notes_list.mount_all(
+            Label(line, classes="note-line", markup=False) for line in lines[len(labels):]
+        )
+        self._lines = lines
 
     def _render_error(self, message: str) -> None:
         # Don't clear the input — the operator may have just typed
         # something they want to keep. Don't clear the notes list either:
         # stale notes are more useful than a blank pane during a glitch.
-        self.query_one("#error", CoreText).update(message)
+        self.query_one("#error", CoreText).update(self._with_unsaved(message))
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
         """Operator pressed enter in the note input — submit the note.
@@ -179,12 +213,13 @@ class ReasoningCapturePanel(PollingPanel, Vertical):
         # Async submission off the event handler — Textual handlers
         # complete synchronously, so spawn a task for the network round
         # trip. Errors are caught inside _do_submit; nothing escapes.
-        asyncio.create_task(self._do_submit(event.input, text))
+        asyncio.create_task(self._do_submit(text))
 
-    async def _do_submit(self, input_widget: Input, text: str) -> None:
+    async def _do_submit(self, text: str) -> None:
         status = self.query_one("#status", CoreText)
         error = self.query_one("#error", CoreText)
         status.update("Submitting…")
+        self._unsaved = [note for note in self._unsaved if note != text]
         self._show_submit_error(error, "")
         success = False
         try:
@@ -192,9 +227,13 @@ class ReasoningCapturePanel(PollingPanel, Vertical):
                 await submit_operator_note(
                     self._client, self._case_id, text, author=self._author
                 )
-            except (CaseNotFoundError, AnchorVerdictMissingError) as exc:
-                self._show_submit_error(error, f"Submit failed: {exc}")
-                status.update("")
+            except CaseNotFoundError:
+                why = f"case {self._case_id!r} not found"
+                self._submit_failed(why, text, error, status, again=False)
+                return
+            except AnchorVerdictMissingError as exc:
+                why = f"anchor verdict {exc} not found"
+                self._submit_failed(why, text, error, status, again=False)
                 return
             except CoreUnreachableError as exc:
                 # Bead 9b: instead of leaving the operator to retry by
@@ -205,30 +244,27 @@ class ReasoningCapturePanel(PollingPanel, Vertical):
                 sent = exc.verdict if isinstance(exc, NoteNotConfirmedError) else None
                 queued = self._enqueue_for_retry(text, sent, error, status)
                 if queued:
-                    self._clear_submitted(input_widget, text)
+                    self._clear_submitted(text)
+                    self._restore_unsaved(error)
                     self._refresh_pending_status()
                 # If we couldn't queue (no cached case yet), the inline
                 # error above stays; operator can retry manually.
                 return
             except ReasoningCaptureError as exc:
-                self._show_submit_error(error, f"Submit failed: {exc}. Note kept — try again.")
-                status.update("")
+                self._submit_failed(str(exc), text, error, status)
                 return
             except Exception as exc:
                 # The read of the case failed, before anything was sent
                 # [opensrm-6ec6].
                 logger.exception("note_submit_failed")
-                self._show_submit_error(
-                    error,
-                    f"Submit failed ({describe_exception(exc)}). Note kept — try again.",
-                )
-                status.update("")
+                self._submit_failed(describe_exception(exc), text, error, status)
                 return
             # Success. Refresh fires below outside the
             # finally so the in-flight flag is cleared first — otherwise
             # the immediate refresh's lock check would race with the
             # next operator submit.
-            self._clear_submitted(input_widget, text)
+            self._clear_submitted(text)
+            self._restore_unsaved(error)
             status.update("")
             success = True
         finally:
@@ -239,12 +275,21 @@ class ReasoningCapturePanel(PollingPanel, Vertical):
         if success:
             await self._refresh()
 
-    @staticmethod
-    def _clear_submitted(input_widget: Input, text: str) -> None:
+    def _clear_submitted(self, text: str) -> None:
         """Empty the input, unless the operator typed something else while
         the note was being sent [opensrm-2ton]."""
-        if input_widget.value.strip() == text:
-            input_widget.value = ""
+        if self._note_input.value.strip() == text:
+            self._note_input.value = ""
+
+    def _restore_unsaved(self, error: CoreText) -> None:
+        """Put the oldest note that was not saved back in a free input."""
+        if self._unsaved and not self._note_input.value.strip():
+            self._fill_input(self._unsaved.pop(0))
+            self._show_submit_error(error, "This earlier note was not saved — try again.")
+
+    def _fill_input(self, text: str) -> None:
+        self._note_input.value = text
+        self._note_input.cursor_position = len(text)
 
     def _enqueue_for_retry(
         self, text: str, sent: Verdict | None, error: CoreText, status: CoreText
@@ -255,18 +300,14 @@ class ReasoningCapturePanel(PollingPanel, Vertical):
         raised).
         """
         if self._write_queue is None or (sent is None and self._cached_case is None):
-            self._show_submit_error(
-                error, "Submit failed: core unreachable. Note kept — try again."
-            )
-            status.update("")
+            self._submit_failed("core unreachable", text, error, status)
             return False
         try:
             verdict = sent or build_operator_note_verdict(
                 self._cached_case, text, author=self._author
             )
         except (ValueError, AnchorVerdictMissingError) as exc:
-            self._show_submit_error(error, f"Submit failed: {exc}")
-            status.update("")
+            self._submit_failed(str(exc), text, error, status)
             return False
         self._write_queue.enqueue(verdict, self._case_id)
         # Status update is delegated to _refresh_pending_status() — the
@@ -276,18 +317,44 @@ class ReasoningCapturePanel(PollingPanel, Vertical):
         self._show_submit_error(error, "")
         return True
 
+    def _submit_failed(
+        self, why: str, text: str, error: CoreText, status: CoreText, *, again: bool = True
+    ) -> None:
+        """Say why the note was not saved, and keep it while the case is open
+        [opensrm-ga2a]: it stays in the input, goes back into one emptied
+        meanwhile, or, when the operator has typed something else there, is
+        shown below the error. ``again`` is whether trying again can help."""
+        status.update("")
+        if not self._note_input.value.strip():
+            self._fill_input(text)
+        message = f"Submit failed: {why}."
+        if self._note_input.value.strip() == text:
+            message += " Note kept — try again." if again else " Note kept."
+        else:
+            self._unsaved.append(text)
+        self._show_submit_error(error, message)
+
     def _show_submit_error(self, error: CoreText, message: str) -> None:
-        """Say how the last submit failed; "" when it did not. It stays while
-        its note is in the input. If the operator emptied the input during the
-        submit, it is shown but not kept, and the next refresh wipes it.
+        """Say how the last submit failed, or that an earlier note is back in
+        the input; "" for neither.
 
         ``error`` is passed in, and the input held, because the panel may have
         closed since the submit began: a query would find neither."""
-        self._submit_error = message if self._note_input.value else ""
-        error.update(message)
+        self._submit_error = message
+        error.update(self._with_unsaved(message))
+
+    def _with_unsaved(self, message: str) -> str:
+        """``message``, and the notes that were not saved: the start of the
+        first two and a count, so that they leave room for the list."""
+        lines = [message]
+        lines += [f"This note was not saved: {summarise(note)}" for note in self._unsaved[:2]]
+        if len(self._unsaved) > 2:
+            lines.append(f"Not saved either: {len(self._unsaved) - 2} more")
+        return "\n".join(line for line in lines if line)
 
     def on_input_changed(self, event: Input.Changed) -> None:
-        if not event.value and self._submit_error:
+        # The input as it is now: a failed submit may have refilled it since.
+        if not self._note_input.value and self._submit_error:
             self._show_submit_error(self.query_one("#error", CoreText), "")
 
     def _refresh_pending_status(self) -> None:

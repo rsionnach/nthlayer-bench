@@ -12,7 +12,8 @@ Two shapes come from nthlayer-workers' measure module (opensrm-g32d):
   threshold (workers ``measure/thresholds/phase.py::breach_readout``).
 
 The helpers that make any text from core safe to show live here too:
-``one_line``, ``plain_text``, ``short_reason`` and ``describe_exception``, used across the bench.
+``one_line``, ``plain_text``, ``short_reason``, ``describe_exception`` and
+``safe_dict``, used across the bench.
 
 Pure: no I/O and no Textual. Spec: OPENSRM-CORE-v2 §5.5.6 (E3: a bound
 that cannot be measured MUST be reported as not evaluable, never shown as
@@ -279,6 +280,12 @@ def _str(value: object) -> str:
 # ------------------------------------------------------------------ #
 # Formatting                                                           #
 # ------------------------------------------------------------------ #
+
+def safe_dict(value: object) -> dict:
+    """``value`` if it is a dict, else ``{}``. Core stores most of a verdict as
+    sent, and one malformed row must not hide the others [opensrm-ga2a]."""
+    return value if isinstance(value, dict) else {}
+
 
 def one_line(value: object) -> str:
     """``value`` as display text on a single line: a str as is, anything

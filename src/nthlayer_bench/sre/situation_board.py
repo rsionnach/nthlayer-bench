@@ -45,6 +45,7 @@ from nthlayer_bench.sre.thresholds import (
     evaluation_detail_lines,
     latest_evaluations,
     one_line,
+    safe_dict,
     parse_breaching_bounds,
 )
 
@@ -234,18 +235,11 @@ async def _fetch_recent_breaches(
     return [_to_breach_event(v) for v in valid_rows]
 
 
-def _safe_dict(value: object) -> dict:
-    """Return ``value`` if it's a dict, otherwise ``{}``. Used to keep
-    nested-field access in :func:`_to_breach_event` from raising on
-    malformed payloads (subject/judgment/metadata as a non-dict)."""
-    return value if isinstance(value, dict) else {}
-
-
 def _to_breach_event(verdict: dict) -> BreachEvent:
-    subject = _safe_dict(verdict.get("subject"))
-    judgment = _safe_dict(verdict.get("judgment"))
-    metadata = _safe_dict(verdict.get("metadata"))
-    custom = _safe_dict(metadata.get("custom"))
+    subject = safe_dict(verdict.get("subject"))
+    judgment = safe_dict(verdict.get("judgment"))
+    metadata = safe_dict(verdict.get("metadata"))
+    custom = safe_dict(metadata.get("custom"))
     summary = subject.get("summary") or judgment.get("reasoning", "")
     severity = custom.get("severity")
     return BreachEvent(
