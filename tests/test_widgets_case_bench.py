@@ -649,8 +649,9 @@ async def test_a_layout_from_before_the_rebuild_does_not_settle_the_scroll():
             await _settle(pilot)
             with app.batch_update():  # holds the next layout back
                 panel.call_later(panel._refresh)  # as the timer does
-                while _rows(panel) != ["P1", "a", "b"]:
-                    await asyncio.sleep(0.01)
+                async with asyncio.timeout(10):
+                    while _rows(panel) != ["P1", "a", "b"]:
+                        await asyncio.sleep(0.01)
                 await asyncio.sleep(0.1)
                 assert panel._scroll_owed is not None
             await _settle(pilot)
@@ -690,7 +691,11 @@ async def test_cursor_row_is_on_screen_when_the_operator_closes_a_case(arriving)
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("cursor", "scroll"), [("c001", 34), ("c059", 5)], ids=["down", "up"])
+@pytest.mark.parametrize(
+    ("cursor", "scroll"),
+    [("c001", 34), ("c059", 5), (None, 34)],
+    ids=["down", "up", "no-cursor"],
+)
 async def test_a_list_scrolled_away_from_the_cursor_stays_where_it_is(cursor, scroll):
     """The operator scrolls to read, which leaves the cursor behind."""
     cases = [_summary(f"c{i:03}") for i in range(80)]
@@ -703,7 +708,8 @@ async def test_a_list_scrolled_away_from_the_cursor_stays_where_it_is(cursor, sc
         async with app.run_test(size=(80, 24)) as pilot:
             await pilot.pause()
             list_view = panel.query_one("#case-list", ListView)
-            list_view.index = _rows(panel).index(cursor)
+            if cursor is not None:
+                list_view.index = _rows(panel).index(cursor)
             await pilot.pause()
             list_view.scroll_to(y=scroll, animate=False, immediate=True)
             await pilot.pause()
