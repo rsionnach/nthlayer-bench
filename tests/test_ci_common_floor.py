@@ -81,6 +81,8 @@ def test_the_required_job_also_runs_the_suite_on_the_declared_floors():
     """Last, since it replaces the locked versions. `--no-sync`, or uv would put
     them back; the count, or a floor the pattern missed would not be tested."""
     step = _workflow(CI)["jobs"]["test"]["steps"][-1]
+    # No `shell:`: the default stops at the first command that fails.
+    assert set(step) == {"name", "working-directory", "run"}
     assert step["run"].splitlines() == [
         """floors="$(grep -oE '"(textual|httpx)>=[0-9.]+"' pyproject.toml """
         """| tr -d '"' | sed 's/>=/==/')\"""",
