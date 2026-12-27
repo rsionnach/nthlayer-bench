@@ -22,6 +22,7 @@ from textual.widgets import Static
 from nthlayer_bench import widgets
 from nthlayer_bench.app import BenchApp, ConnectionState, ConnectionStatus
 from nthlayer_bench.screens.case_detail import CaseDetailScreen
+from nthlayer_bench.sre.escalation import EscalationMonitor
 from nthlayer_bench.sre.remediation_approve import ApproveOutcome, load_approve_target
 from nthlayer_bench.sre.remediation_reject import RejectOutcome, load_reject_target
 from nthlayer_bench.widgets import (
@@ -32,6 +33,7 @@ from nthlayer_bench.widgets import (
     SituationBoardPanel,
 )
 
+REAL_POLL = EscalationMonitor.poll
 AT = "2026-12-27T01:00:00Z"
 # "[/red]" closes a tag nothing opened: read as markup, it raises.
 ESCAPES = "\x1b[2J \x9b2J \x1b]0;t\x07 \u202e [/red]"
@@ -241,15 +243,27 @@ async def test_a_toast_is_plain_text(quiet_app):
         assert not next(iter(quiet_app._notifications)).markup
 
 
-async def test_failing_breach_alerts_are_announced_once_until_they_recover(quiet_app):
+async def test_the_answer_to_ctrl_c_has_no_markup_in_it(quiet_app):
+    async with quiet_app.run_test() as pilot:
+        await pilot.pause()
+        await pilot.press("ctrl+c")
+        await pilot.pause()
+        ((_, message, _),) = _toasts(quiet_app)
+        assert "quit" in message
+        assert "[" not in message
+
+
+async def test_failing_breach_alerts_are_announced_once_until_core_answers(quiet_app, monkeypatch):
     async with quiet_app.run_test() as pilot:
         await pilot.pause()
         dropped = httpx.ReadError("dropped")
+        unreachable = APIResult(ok=False, status_code=0, error="connection_failed")
+        quiet_app._client.get_verdicts = AsyncMock(
+            side_effect=[dropped, dropped, unreachable, dropped, _ok([]), dropped])
         # conftest.py stubs poll for every test but the monitor's own.
-        with patch.object(quiet_app._escalation_monitor, "poll",
-                          AsyncMock(side_effect=[dropped, dropped, [], dropped])):
-            for _ in range(4):
-                await quiet_app._poll_escalations()
+        monkeypatch.setattr(EscalationMonitor, "poll", REAL_POLL)
+        for _ in range(6):
+            await quiet_app._poll_escalations()
         await pilot.pause()
         assert [severity for _, _, severity in _toasts(quiet_app)] == ["error", "error"]
 
@@ -327,23 +341,25 @@ def _core_with_a_proposal() -> MagicMock:
     # Saying that core did not confirm the override would be wrong here.
     (True, RejectOutcome.CASE_NOT_RESOLVED),
 ])
-async def test_a_dropped_reject_can_be_retried(detail, override_recorded, outcome):
+@pytest.mark.parametrize("exc", [httpx.ReadError("dropped"), ValueError("bad body")])
+async def test_a_dropped_reject_can_be_retried(detail, caplog, exc, override_recorded, outcome):
     app, screen, pilot = detail
     target = await load_reject_target(_core_with_a_proposal(), "c-1")
     target = replace(target, override_recorded=override_recorded)
     body = None if override_recorded else {"id": "override-v-3"}
-    dropped = AsyncMock(side_effect=httpx.ReadError("dropped"))
+    dropped = AsyncMock(side_effect=exc)
     screen._client = MagicMock(apply_override=dropped, resolve_case=dropped)
     assert screen._claim_decision()
     await screen._write(target, body)
     await pilot.pause()
     assert screen.last_reject_outcome is outcome
     assert screen._pending_reject == (target, body)
+    assert any(r.exc_info and r.exc_info[1] is exc for r in caplog.records)
     assert [severity for _, _, severity in _toasts(app)] == ["error"]
     assert screen._claim_decision()
 
 
-async def test_a_dropped_approval_can_be_retried(detail):
+async def test_a_dropped_approval_can_be_retried(detail, caplog):
     app, screen, pilot = detail
     target = await load_approve_target(_core_with_a_proposal(), "c-1")
     verdict = {"id": "approval-v-3"}
@@ -353,6 +369,7 @@ async def test_a_dropped_approval_can_be_retried(detail):
     await pilot.pause()
     assert screen.last_approve_outcome is ApproveOutcome.UNREACHABLE
     assert screen._pending_approval == (target, verdict)
+    assert any(r.exc_info and r.exc_info[0] is httpx.ReadError for r in caplog.records)
     assert [severity for _, _, severity in _toasts(app)] == ["error"]
     assert screen._claim_decision()
 
@@ -369,3 +386,14 @@ async def test_a_dropped_note_keeps_the_text_and_says_so(detail):
     assert "ReadError" in _error(panel)
     assert str(panel.query_one("#status", Static).content) == ""
     assert panel._submit_in_flight is False
+    # The advice outlives a refresh, and an outage shown over it, but not its note.
+    await panel._refresh()
+    assert "ReadError" in _error(panel)
+    panel._render_error("Core unreachable")
+    await panel._refresh()
+    assert "ReadError" in _error(panel)
+    note.value = ""
+    await pilot.pause()
+    assert _error(panel) == ""
+    await panel._refresh()
+    assert _error(panel) == ""

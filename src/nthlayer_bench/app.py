@@ -224,7 +224,7 @@ class BenchApp(App):
         # poll is still awaiting; without the lock both would observe
         # the same _seen_ids snapshot and dispatch the same toast twice.
         self._escalation_lock = asyncio.Lock()
-        # True from a poll that failed unexpectedly until one that does not.
+        # True from a poll that failed unexpectedly until one core answers.
         self._escalations_failing = False
         # Write queue for operator notes that couldn't be submitted
         # because core was unreachable. The drain timer below replays
@@ -335,6 +335,13 @@ class BenchApp(App):
             timeout=timeout, markup=False,
         )
 
+    def action_help_quit(self) -> None:
+        """Textual's answer to ctrl+c, without the markup it puts in."""
+        for key, active in self.active_bindings.items():
+            if active.binding.action in ("quit", "app.quit"):
+                self.notify(f"Press {key} to quit the app", title="Do you want to quit?")
+                return
+
     def _show_connection(self, state: ConnectionState) -> None:
         """Put the connection state in the header every screen carries.
 
@@ -377,7 +384,8 @@ class BenchApp(App):
                     )
                 self._escalations_failing = True
             else:
-                self._escalations_failing = False
+                if self._escalation_monitor.last_poll_answered:
+                    self._escalations_failing = False
 
     async def _drain_write_queue(self) -> None:
         """Try to replay any queued operator-note submissions.

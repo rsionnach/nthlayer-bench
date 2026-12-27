@@ -87,6 +87,7 @@ class ReasoningCapturePanel(PollingPanel, Vertical):
         # In-flight write guard: operator double-clicking the submit
         # binding must not trigger two POSTs for the same text.
         self._submit_in_flight = False
+        self._submit_error = ""
         # Most-recent successful case fetch. Cached so the panel can
         # build operator-note verdicts for the offline write queue
         # without a fresh fetch (which would itself fail when core is
@@ -132,7 +133,7 @@ class ReasoningCapturePanel(PollingPanel, Vertical):
         self._refresh_pending_status()
 
     async def _render_notes(self, notes: list[OperatorNote]) -> None:
-        self.query_one("#error", Static).update("")
+        self.query_one("#error", Static).update(self._submit_error)
         notes_list = self.query_one("#notes-list", VerticalScroll)
         await notes_list.remove_children()
         if not notes:
@@ -179,7 +180,7 @@ class ReasoningCapturePanel(PollingPanel, Vertical):
         status = self.query_one("#status", Static)
         error = self.query_one("#error", Static)
         status.update("Submitting…")
-        error.update("")
+        self._show_submit_error(error, "")
         success = False
         try:
             try:
@@ -187,7 +188,7 @@ class ReasoningCapturePanel(PollingPanel, Vertical):
                     self._client, self._case_id, text, author=self._author
                 )
             except (CaseNotFoundError, AnchorVerdictMissingError) as exc:
-                error.update(f"Submit failed: {exc}")
+                self._show_submit_error(error, f"Submit failed: {exc}")
                 status.update("")
                 return
             except CoreUnreachableError:
@@ -203,7 +204,7 @@ class ReasoningCapturePanel(PollingPanel, Vertical):
                 # error above stays; operator can retry manually.
                 return
             except ReasoningCaptureError as exc:
-                error.update(f"Submit failed: {exc}. Note kept — try again.")
+                self._show_submit_error(error, f"Submit failed: {exc}. Note kept — try again.")
                 status.update("")
                 return
             except Exception as exc:
@@ -212,9 +213,10 @@ class ReasoningCapturePanel(PollingPanel, Vertical):
                 # note, so it is not queued: the operator can see whether it
                 # is in the feed before sending it again [opensrm-6ec6].
                 logger.exception("note_submit_failed")
-                error.update(
+                self._show_submit_error(
+                    error,
                     f"Submit not confirmed ({describe_exception(exc)}). Note kept — "
-                    "check the list above before trying again."
+                    "check the list above before trying again.",
                 )
                 status.update("")
                 return
@@ -241,8 +243,8 @@ class ReasoningCapturePanel(PollingPanel, Vertical):
         couldn't build (no cached case yet, or build raised).
         """
         if self._write_queue is None or self._cached_case is None:
-            error.update(
-                "Submit failed: core unreachable. Note kept — try again."
+            self._show_submit_error(
+                error, "Submit failed: core unreachable. Note kept — try again."
             )
             status.update("")
             return False
@@ -251,7 +253,7 @@ class ReasoningCapturePanel(PollingPanel, Vertical):
                 self._cached_case, text, author=self._author
             )
         except (ValueError, AnchorVerdictMissingError) as exc:
-            error.update(f"Submit failed: {exc}")
+            self._show_submit_error(error, f"Submit failed: {exc}")
             status.update("")
             return False
         self._write_queue.enqueue(verdict, self._case_id)
@@ -259,8 +261,18 @@ class ReasoningCapturePanel(PollingPanel, Vertical):
         # caller (_do_submit) invokes it after this returns True. That
         # keeps "Pending submission(s): N" the single source of operator-
         # visible queue state; we don't write a competing message here.
-        error.update("")
+        self._show_submit_error(error, "")
         return True
+
+    def _show_submit_error(self, error: Static, message: str) -> None:
+        """Say how the last submit failed; "" when it did not. It stays while
+        its note is in the input, so a refresh does not wipe it."""
+        self._submit_error = message
+        error.update(message)
+
+    def on_input_changed(self, event: Input.Changed) -> None:
+        if not event.value and self._submit_error:
+            self._show_submit_error(self.query_one("#error", Static), "")
 
     def _refresh_pending_status(self) -> None:
         """Update the status line with the current queued-write count.
