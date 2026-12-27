@@ -136,20 +136,25 @@ def is_operator_note(verdict: dict) -> bool:
     ``type``. A row that says so on ``subject.type`` counts too, whatever its
     type is. That is defensive: no known producer writes one."""
     return "operator_note" in (
-        verdict.get("type"), (verdict.get("subject") or {}).get("type")
+        verdict.get("type"), _mapping(verdict.get("subject")).get("type")
     )
 
 
+def _mapping(value: object) -> dict:
+    """``value`` if it is a mapping. Core stores most of a verdict as sent, and
+    one malformed note must not hide the others [opensrm-ga2a]."""
+    return value if isinstance(value, dict) else {}
+
+
 def _to_operator_note(verdict: dict, case_id: str) -> OperatorNote:
-    judgment = verdict.get("judgment") or {}
-    metadata = verdict.get("metadata") or {}
-    custom = metadata.get("custom") or {}
+    text = _mapping(verdict.get("judgment")).get("reasoning")
+    custom = _mapping(_mapping(verdict.get("metadata")).get("custom"))
     author = custom.get("author")
     return OperatorNote(
         verdict_id=verdict.get("id", ""),
         case_id=case_id,
         author=author if isinstance(author, str) and author else UNKNOWN_AUTHOR,
-        text=judgment.get("reasoning", ""),
+        text="" if text is None else str(text),
         created_at=verdict.get("created_at", ""),
     )
 

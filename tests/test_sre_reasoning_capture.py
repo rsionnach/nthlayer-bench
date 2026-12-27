@@ -196,6 +196,25 @@ async def test_fetch_falls_back_to_unknown_author_when_missing():
     assert notes[0].author == "unknown"
 
 
+@pytest.mark.parametrize("field, value", [
+    ("judgment", "text"), ("judgment", None), ("judgment", {"reasoning": None}),
+    ("metadata", ["a"]), ("metadata", {"custom": "x"}), ("subject", "s"), ("subject", None),
+])
+@pytest.mark.asyncio
+async def test_one_malformed_note_does_not_hide_the_others(field, value):
+    """Core stores every field but id, type and created_at as sent."""
+    odd = _operator_note_verdict(verdict_id="vrd-odd", text="odd")
+    odd[field] = value
+    good = _operator_note_verdict(verdict_id="vrd-good", text="good",
+                                  created_at="2026-04-30T11:00:00+00:00")
+    client = _make_client(case=_case(), descendants=[odd, good])
+
+    notes = await fetch_operator_notes(client, "case-123")
+
+    assert [n.verdict_id for n in notes] == ["vrd-odd", "vrd-good"]
+    assert all(isinstance(n.text, str) for n in notes)
+
+
 @pytest.mark.asyncio
 async def test_fetch_no_notes_returns_empty_list():
     client = _make_client(case=_case(), descendants=[])

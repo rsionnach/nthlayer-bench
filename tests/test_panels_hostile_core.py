@@ -546,7 +546,8 @@ async def test_a_note_whose_case_could_not_be_read_stays_until_it_is_dealt_with(
     assert _error(panel) == ""
 
 
-async def test_a_dropped_note_the_operator_already_deleted_leaves_no_lasting_error(detail):
+async def test_a_dropped_note_the_operator_already_deleted_is_put_back(detail):
+    """So that "Note kept" is true for as long as it is shown."""
     _, screen, pilot = detail
     panel = screen.query_one(ReasoningCapturePanel)
     note = panel.query_one("#note-input")
@@ -560,8 +561,12 @@ async def test_a_dropped_note_the_operator_already_deleted_leaves_no_lasting_err
 
     with patch("nthlayer_bench.widgets.reasoning_capture.submit_operator_note", drop):
         await panel._do_submit(note, "never mind")
-    assert "ReadError" in _error(panel)
     await panel._refresh()
+    await pilot.pause()
+    assert note.value == "never mind"
+    assert "ReadError" in _error(panel)
+    note.value = ""
+    await pilot.pause()
     assert _error(panel) == ""
 
 

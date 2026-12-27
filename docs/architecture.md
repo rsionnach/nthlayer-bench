@@ -274,7 +274,9 @@ src/nthlayer_bench/
 - `write_queue.py` — In-memory FIFO for operator-note submissions
   during core outages. `WriteQueue` class: `enqueue(verdict, case_id)`
   appends `PendingNote`; `pending()` returns defensive copy;
-  `drain(client)` skip-if-locked (`_drain_lock`), replays all pending,
+  `drain(client)` skip-if-locked (`_drain_lock`), replays all pending up
+  to the first answer that says core cannot take any now (no connection,
+  429, 502, 503, 504) [opensrm-055e],
   201→submitted/drop, 409→duplicates/drop, other errors keep queued,
   unexpected exceptions keep queued (BLE001 broad catch). A kept note
   holds why (`last_error`, logged when it changes); the notes panel shows
@@ -316,15 +318,18 @@ src/nthlayer_bench/
   #note-input, CoreText #status, CoreText #error. Each refresh calls
   `fetch_case()` (populates `_cached_case`) +
   `fetch_operator_notes()`.
-  `_render_notes` removes/remounts note Labels (markup=False, one line
-  each), shows
-  "(no notes yet)" when empty. `_render_error` updates `#error`
+  `_render_notes` mounts a Label per new note (markup=False, one line
+  each) and rebuilds the list only when a shown line changed, so a
+  refresh does not move the reader [opensrm-mya5]. The list is anchored:
+  it shows the newest note until the reader scrolls away. "(no notes yet)"
+  when empty. `_render_error` updates `#error`
   without clearing input or notes list. `on_input_submitted`: guards
   empty/whitespace, `_submit_in_flight` bool guard against
   double-submit, spawns `asyncio.create_task(_do_submit)`.
   `_do_submit`: try/finally always clears `_submit_in_flight`; clears
   the input once the note is stored or queued, unless other text was typed
-  there meanwhile (`_clear_submitted`), keeps it on failure; on
+  there meanwhile (`_clear_submitted`). On failure `_submit_failed` keeps
+  the note: in the input, or, if other text is there, in the error; on
   CoreUnreachableError: if write_queue and `_cached_case` available,
   builds verdict via `build_operator_note_verdict` and enqueues
   (shows "Pending submission"), else legacy inline-error
@@ -556,8 +561,11 @@ persisted to core as `operator_note` verdicts.
 - Widget `_submit_in_flight` bool guard: set synchronously before task
   spawn, cleared in try/finally — prevents double-POST on rapid Enter
   presses.
-- On submit failure: input text retained, inline error shown — never
-  silently lose operator work.
+- On submit failure the note is never lost [opensrm-ga2a]: it stays in the
+  input, goes back into one emptied meanwhile, or is shown in the error
+  when the operator has typed something else there.
+- One malformed note does not hide the others: a field of the wrong type
+  reads as missing.
 - `_render_error()` does not clear the notes list: stale notes are
   more useful than a blank pane during a network glitch.
 - Logic module (`sre/reasoning_capture.py`) has no Textual import;
@@ -799,7 +807,8 @@ health roll-up, recent quality breaches, and active case queue.
 ## Runtime dependencies
 
 - `nthlayer-common>=0.1.8` (editable local) — shared utilities.
-- `textual>=1.0` — Textual TUI framework.
+- `textual>=6.0` — Textual TUI framework (6.0 is the first with
+  `Static.content`; CI tests the floor).
 - `httpx>=0.27` — HTTP client for core API.
 
 Dev: `pytest>=8.2`, `pytest-asyncio>=0.23`, `ruff>=0.8`.

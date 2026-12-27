@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import contextmanager
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -539,3 +540,120 @@ async def test_widget_names_notes_through_the_operator_identity():
             await pilot.pause()
             await pilot.pause()
     assert [c.args for c in spy.call_args_list][:2] == [("a" * 64, own), ("bob", own)]
+
+
+# ------------------------------------------------------------------ #
+# A refresh leaves the list where the reader put it (opensrm-mya5)     #
+# ------------------------------------------------------------------ #
+
+@contextmanager
+def _core_notes(notes: list[OperatorNote]):
+    """The panel's reads, answered with whatever ``notes`` holds by then."""
+    with patch(
+        "nthlayer_bench.widgets.reasoning_capture.fetch_case",
+        new=AsyncMock(return_value={"id": "case-123", "underlying_verdict": "vrd-a"}),
+    ), patch(
+        "nthlayer_bench.widgets.reasoning_capture.fetch_operator_notes",
+        new=AsyncMock(side_effect=lambda *_: list(notes)),
+    ):
+        yield
+
+
+def _shown(panel: ReasoningCapturePanel) -> list[str]:
+    return [str(line.content).rsplit(" ", 1)[-1] for line in panel.query(".note-line")]
+
+
+@pytest.mark.asyncio
+async def test_the_list_opens_at_the_newest_note_and_stays_where_it_is_put():
+    notes = [_note(f"vrd-{i}", f"n{i}") for i in range(40)]
+    panel = ReasoningCapturePanel(AsyncMock(), "case-123")
+    with _core_notes(notes):
+        async with _Harness(panel).run_test(size=(80, 24)) as pilot:
+            await pilot.pause()
+            await panel._refresh()
+            await pilot.pause()
+            box = panel.query_one("#notes-list")
+            assert box.max_scroll_y > 0
+            assert box.scroll_offset.y == box.max_scroll_y
+
+            box.scroll_to(y=5, animate=False)
+            await pilot.pause()
+            first = panel.query(".note-line").first()
+            await panel._refresh()
+            await pilot.pause()
+            assert box.scroll_offset.y == 5
+            assert panel.query(".note-line").first() is first  # nothing rebuilt
+
+            notes.append(_note("vrd-40", "n40"))
+            await panel._refresh()
+            await pilot.pause()
+            assert _shown(panel) == [f"n{i}" for i in range(41)]
+            assert panel.query(".note-line").first() is first
+            assert box.scroll_offset.y == 5  # someone reading is left alone
+
+            box.scroll_end(animate=False)
+            await pilot.pause()
+            notes.append(_note("vrd-41", "n41"))
+            await panel._refresh()
+            await pilot.pause()
+            assert box.scroll_offset.y == box.max_scroll_y  # at the end: followed
+
+
+@pytest.mark.asyncio
+async def test_the_list_follows_what_core_holds():
+    notes: list[OperatorNote] = []
+    panel = ReasoningCapturePanel(AsyncMock(), "case-123")
+    with _core_notes(notes):
+        async with _Harness(panel).run_test() as pilot:
+            await pilot.pause()
+            for held in ([], ["b"], ["a", "b"], ["a"], []):
+                notes[:] = [_note(f"vrd-{t}", t) for t in held]
+                await panel._refresh()
+                await pilot.pause()
+                assert _shown(panel) == (held or ["yet)"])
+
+
+# ------------------------------------------------------------------ #
+# A note that was not saved is never lost (opensrm-ga2a)               #
+# ------------------------------------------------------------------ #
+
+@pytest.mark.parametrize("failure", [
+    CaseNotFoundError("case-123"),
+    ReasoningCaptureError("refused"),
+    CoreUnreachableError("down"),  # no queue: nothing to hold the note
+    RuntimeError("boom"),
+])
+@pytest.mark.parametrize("typed, left, said", [
+    ("first note", "first note", "Note kept"),
+    (" first note ", " first note ", "Note kept"),
+    ("", "first note", "Note kept"),
+    ("  ", "first note", "Note kept"),
+    ("a second note", "a second note", "first note"),
+])
+@pytest.mark.asyncio
+async def test_a_refused_note_is_kept_or_shown(failure, typed, left, said):
+    panel = ReasoningCapturePanel(AsyncMock(), "case-123")
+    answer = asyncio.Event()
+
+    async def refuse(*_args, **_kwargs):
+        await answer.wait()
+        raise failure
+
+    with _core_notes([]), patch(
+        "nthlayer_bench.widgets.reasoning_capture.submit_operator_note", new=refuse
+    ):
+        async with _Harness(panel).run_test() as pilot:
+            await pilot.pause()
+            note = panel.query_one("#note-input", Input)
+            note.value = "first note"
+            await note.action_submit()
+            await pilot.pause()
+            note.value = typed
+            answer.set()
+            await pilot.pause()
+            await panel._refresh()
+            await pilot.pause()
+            message = str(panel.query_one("#error").content)
+            assert note.value == left
+            assert said in message
+            assert ("Note kept" in message) == (left.strip() == "first note")
