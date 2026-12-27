@@ -430,7 +430,6 @@ async def test_a_render_that_fails_midway_is_repaired_by_the_next_refresh():
 
             with patch.object(list_view, "extend", side_effect=fail):
                 await panel._refresh()
-            # The emptied list is never painted.
             assert batching == [True]
             assert str(panel.query_one("#error", Static).content) != ""
             await panel._refresh()

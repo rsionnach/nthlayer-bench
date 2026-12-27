@@ -393,15 +393,15 @@ Priority-grouped list of active cases. Operator home view.
   rebuilds the list and `_restored_cursor` puts the cursor back on its
   row, or on the nearest case if that row is gone. A list the operator
   had scrolled away from the cursor keeps its scroll position instead.
-- Text from core goes through `sre/text.py`'s `printable` before it is
-  shown in the queue: an id or a briefing may hold escape sequences.
+- Text from core goes through `one_line` (`sre/thresholds.py`) before it
+  is shown in the queue: an id or a briefing may hold escape sequences.
   The case keeps the id as sent.
 - The scroll after a rebuild waits until the new rows are laid out
   (`screen_layout_refresh_signal`): an after-refresh callback can run
   before that, most often under an open case.
-- Each fetch core answers, if only with an error, posts `CoreAnswered`; while the header says there
-  is no connection, the app then checks `/health` at once instead of
-  waiting out the backoff (up to 60 s).
+- Each fetch core answers, if only with an error, posts `CoreAnswered`;
+  while the header says there is no connection, the app then checks
+  `/health` at once instead of waiting out the backoff (up to 60 s).
 - An unexpected exception in a refresh is logged and shown inline, and
   the next tick tries again. Leaving the timer callback, it would end
   the app, on every relaunch while the same data is open.

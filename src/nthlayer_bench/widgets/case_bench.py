@@ -37,7 +37,7 @@ from nthlayer_bench.sre.case_bench import (
     CoreUnreachableError,
     fetch_case_bench,
 )
-from nthlayer_bench.sre.text import printable
+from nthlayer_bench.sre.thresholds import one_line
 
 logger = logging.getLogger(__name__)
 
@@ -216,6 +216,8 @@ class CaseBenchPanel(Vertical):
         for priority in view.ordered_priorities:
             rows.append(PriorityHeader(priority))
             rows.extend(CaseRow(case) for case in view.cases_by_priority[priority])
+        # If the keys match, these rows are never mounted: they only carry the
+        # new details to the rows already shown.
         new_keys = [row.row_key for row in rows]
         old_keys = [child.row_key for child in list_view.children]
 
@@ -228,6 +230,7 @@ class CaseBenchPanel(Vertical):
         if self._place is None:
             self._place = _current_place(list_view)
         place = self._place
+        # One update, so that the emptied list is never painted.
         with self.app.batch_update():
             await list_view.clear()
             await list_view.extend(rows)
@@ -238,16 +241,21 @@ class CaseBenchPanel(Vertical):
         self._scroll_owed = place if place.index is not None else None
 
     def _on_layout(self, list_view: ListView) -> None:
-        """Put the view back after a rebuild, once the new rows are laid out:
-        until then a list that grew cannot scroll past its old end."""
+        """Put the view back after a rebuild, once the new rows are laid out.
+
+        A list that grew cannot scroll past its old end before that. The
+        order is: ``_show_rows`` rebuilds and notes the scroll it owes; the
+        screen lays the rows out and signals; this queues the scroll on the
+        list, behind ListView's own two-step scroll to the new index. Ours
+        takes two steps as well (no ``immediate``), so it comes last.
+        """
         place, self._scroll_owed = self._scroll_owed, None
         if place is not None:
-            # On the list's own queue, behind its scroll to the new index.
             list_view.call_after_refresh(_restore_scroll, list_view, place)
 
     def _render_error(self, message: str) -> None:
         self.query_one("#status", Static).update("")
-        self.query_one("#error", Static).update(printable(message))
+        self.query_one("#error", Static).update(one_line(message))
 
     def on_list_view_selected(self, event: ListView.Selected) -> None:
         """Translate the ListView selection into a CaseSelected message.
@@ -278,8 +286,6 @@ def _current_place(list_view: ListView) -> _Place:
 
 
 def _restore_scroll(list_view: ListView, place: _Place) -> None:
-    # Not immediate: ListView's own scroll takes two steps, and this one must
-    # come after the second.
     cursor = list_view.highlighted_child
     if place.cursor_in_view and cursor is not None:
         list_view.scroll_to_widget(cursor, animate=False)
@@ -305,4 +311,4 @@ def _restored_cursor(
 def _format_row(case: CaseSummary) -> str:
     age = f"{case.age_minutes}m" if case.age_minutes is not None else "—"
     briefing = f" — {case.briefing}" if case.briefing else ""
-    return printable(f"  {case.case_id}  {case.service}  [{case.state}]  age={age}{briefing}")
+    return one_line(f"  {case.case_id}  {case.service}  [{case.state}]  age={age}{briefing}")
