@@ -134,7 +134,7 @@ class CaseBenchPanel(Vertical):
         # Set while the list is being rebuilt. A rebuild that fails leaves it
         # for the next one, which finds no cursor in the emptied list.
         self._place: _Place | None = None
-        # Set after a rebuild until the new rows are laid out and scrolled.
+        # Set after a rebuild until the new rows are laid out.
         self._scroll_owed: _Place | None = None
 
     def compose(self) -> ComposeResult:
@@ -145,8 +145,10 @@ class CaseBenchPanel(Vertical):
 
     def on_mount(self) -> None:
         list_view = self.query_one("#case-list", ListView)
+        # Immediate: a deferred call from an earlier layout could run after a
+        # rebuild and take rows not laid out yet for laid out.
         self.screen.screen_layout_refresh_signal.subscribe(
-            self, lambda _screen: self._on_layout(list_view)
+            self, lambda _screen: self._on_layout(list_view), immediate=True
         )
         self._timer = self.set_interval(self._refresh_seconds, self._refresh)
         # Immediate first refresh; don't make the operator wait 5s to see
@@ -232,34 +234,16 @@ class CaseBenchPanel(Vertical):
             if place.index is not None and rows:
                 list_view.index = _restored_cursor(place.key, place.index, new_keys)
         self._place = None
-        self._scroll_owed = place
-        list_view.call_after_refresh(self._restore_scroll, list_view)
+        # With no cursor ListView does not scroll, so there is nothing to undo.
+        self._scroll_owed = place if place.index is not None else None
 
     def _on_layout(self, list_view: ListView) -> None:
-        if self._scroll_owed is not None:
-            list_view.call_after_refresh(self._restore_scroll, list_view)
-
-    def _restore_scroll(self, list_view: ListView) -> None:
-        """Put the view back after a rebuild.
-
-        A list that grew cannot scroll past its old end until the new rows
-        are laid out. Under an open case that may be long after the next
-        refresh, so the scroll stays owed until then.
-        """
-        place = self._scroll_owed
-        if place is None:
-            return
-        # A row not laid out yet has an empty region.
-        end = list_view.children[-1].virtual_region if list_view.children else None
-        if end is None or (end and end.bottom <= list_view.virtual_size.height):
-            self._scroll_owed = None
-        cursor = list_view.highlighted_child
-        if place.cursor_in_view and cursor is not None:
-            list_view.scroll_to_widget(cursor, animate=False, immediate=True)
-        else:
-            # Not immediate: ListView has queued its own scroll to the cursor,
-            # and this one must come after it.
-            list_view.scroll_to(y=place.scroll_y, animate=False)
+        """Put the view back after a rebuild, once the new rows are laid out:
+        until then a list that grew cannot scroll past its old end."""
+        place, self._scroll_owed = self._scroll_owed, None
+        if place is not None:
+            # On the list's own queue, behind its scroll to the new index.
+            list_view.call_after_refresh(_restore_scroll, list_view, place)
 
     def _render_error(self, message: str) -> None:
         self.query_one("#status", Static).update("")
@@ -291,6 +275,16 @@ def _current_place(list_view: ListView) -> _Place:
         cursor_in_view=region.bottom > top and region.y < top + list_view.size.height,
         scroll_y=top,
     )
+
+
+def _restore_scroll(list_view: ListView, place: _Place) -> None:
+    # Not immediate: ListView's own scroll takes two steps, and this one must
+    # come after the second.
+    cursor = list_view.highlighted_child
+    if place.cursor_in_view and cursor is not None:
+        list_view.scroll_to_widget(cursor, animate=False)
+    else:
+        list_view.scroll_to(y=place.scroll_y, animate=False)
 
 
 def _restored_cursor(

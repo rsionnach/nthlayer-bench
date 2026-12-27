@@ -16,5 +16,5 @@ def test_line_breaks_and_tabs_become_spaces():
 
 
 def test_everything_else_is_kept():
-    text = "caso \u00f1 \u6848\u4ef6 team/x [red] \U0001f525"
+    text = "\u00a0caso \u00f1 \u6848\u4ef6 team/x [red] \U0001f525"
     assert printable(text) == text

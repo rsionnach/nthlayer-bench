@@ -107,7 +107,7 @@ class ConnectionStatus(Static):
     state: reactive[ConnectionState] = reactive(ConnectionState.CHECKING, init=False)
 
     def __init__(self, core_url: str) -> None:
-        super().__init__(ConnectionState.CHECKING.value)
+        super().__init__()
         self.core_url = core_url.rstrip("/")
         # Consecutive failure counter — drives the backoff schedule via
         # _compute_next_interval. Reset to 0 on every successful check
@@ -149,9 +149,6 @@ class ConnectionStatus(Static):
 
         next_seconds = _compute_next_interval(self._consecutive_failures)
         self._timer = self.set_timer(next_seconds, self._check_health)
-
-    def watch_state(self, state: ConnectionState) -> None:
-        self.update(state.value)
 
     @property
     def is_connected(self) -> bool:
