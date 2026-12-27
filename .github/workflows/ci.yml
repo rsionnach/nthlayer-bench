@@ -77,6 +77,17 @@ jobs:
         working-directory: nthlayer-bench
         run: uv run pytest -q
 
+      # The lock tests recent versions; this tests the oldest ones we say we
+      # support. In this job, not its own, so that it blocks a merge without a
+      # ruleset change. The count refuses a floor the pattern did not find.
+      - name: Run tests on the textual and httpx floors
+        working-directory: nthlayer-bench
+        run: |
+          floors="$(grep -oE '"(textual|httpx)>=[0-9.]+"' pyproject.toml | tr -d '"' | sed 's/>=/==/')"
+          [ "$(wc -l <<<"$floors")" -eq 2 ]
+          uv pip install $floors
+          uv run --no-sync pytest -q
+
   lint:
     runs-on: ubuntu-latest
     steps:
