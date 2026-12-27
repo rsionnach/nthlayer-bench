@@ -17,6 +17,7 @@ from textual.containers import Vertical, VerticalScroll
 from textual.widgets import Input, Label, Static
 
 from nthlayer_common.api_client import CoreAPIClient
+from nthlayer_common.verdicts import Verdict
 
 from nthlayer_bench.sre.operator_identity import OperatorIdentity, note_author_label
 from nthlayer_bench.sre.reasoning_capture import (
@@ -24,6 +25,7 @@ from nthlayer_bench.sre.reasoning_capture import (
     CaseNotFoundError,
     CoreUnreachableError,
     DEFAULT_AUTHOR,
+    NoteNotConfirmedError,
     OperatorNote,
     ReasoningCaptureError,
     build_operator_note_verdict,
@@ -192,12 +194,14 @@ class ReasoningCapturePanel(PollingPanel, Vertical):
                 self._show_submit_error(error, f"Submit failed: {exc}")
                 status.update("")
                 return
-            except CoreUnreachableError:
+            except CoreUnreachableError as exc:
                 # Bead 9b: instead of leaving the operator to retry by
-                # hand, build the verdict from the cached case and
-                # enqueue. The app-level drain timer will replay it
-                # when core returns.
-                queued = self._enqueue_for_retry(text, error, status)
+                # hand, enqueue the note. The app-level drain timer will
+                # replay it when core returns. A note already sent is
+                # replayed as the same verdict, which core keeps once; one
+                # that was not is built from the cached case.
+                sent = exc.verdict if isinstance(exc, NoteNotConfirmedError) else None
+                queued = self._enqueue_for_retry(text, sent, error, status)
                 if queued:
                     input_widget.value = ""
                     self._refresh_pending_status()
@@ -209,15 +213,12 @@ class ReasoningCapturePanel(PollingPanel, Vertical):
                 status.update("")
                 return
             except Exception as exc:
-                # An error common's client does not turn into a result, such
-                # as a connection dropped mid-answer. Core may have stored the
-                # note, so it is not queued: the operator can see whether it
-                # is in the feed before sending it again [opensrm-6ec6].
+                # The read of the case failed, before anything was sent
+                # [opensrm-6ec6].
                 logger.exception("note_submit_failed")
                 self._show_submit_error(
                     error,
-                    f"Submit not confirmed ({describe_exception(exc)}). Note kept — "
-                    "check the list above before trying again.",
+                    f"Submit failed ({describe_exception(exc)}). Note kept — try again.",
                 )
                 status.update("")
                 return
@@ -237,20 +238,21 @@ class ReasoningCapturePanel(PollingPanel, Vertical):
             await self._refresh()
 
     def _enqueue_for_retry(
-        self, text: str, error: Static, status: Static
+        self, text: str, sent: Verdict | None, error: Static, status: Static
     ) -> bool:
-        """Build a verdict from the cached case and enqueue it on the
-        app's write queue. Returns True if queued, False if the panel
-        couldn't build (no cached case yet, or build raised).
+        """Enqueue the note on the app's write queue: the verdict already
+        ``sent``, or one built from the cached case. Returns True if queued,
+        False if the panel couldn't build (no cached case yet, or build
+        raised).
         """
-        if self._write_queue is None or self._cached_case is None:
+        if self._write_queue is None or (sent is None and self._cached_case is None):
             self._show_submit_error(
                 error, "Submit failed: core unreachable. Note kept — try again."
             )
             status.update("")
             return False
         try:
-            verdict = build_operator_note_verdict(
+            verdict = sent or build_operator_note_verdict(
                 self._cached_case, text, author=self._author
             )
         except (ValueError, AnchorVerdictMissingError) as exc:

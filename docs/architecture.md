@@ -320,8 +320,8 @@ src/nthlayer_bench/
   CoreUnreachableError: if write_queue and `_cached_case` available,
   builds verdict via `build_operator_note_verdict` and enqueues
   (clears input, shows "queued" status), else legacy inline-error
-  path; on an unexpected exception core may hold the note already, so it
-  is not queued: the text stays and the error says to check the list.
+  path. A note that was sent but not confirmed (`NoteNotConfirmedError`)
+  is queued as the verdict that was sent: core keeps one copy per id.
   Bench's first write path.
 - `situation_board.py` — SituationBoardPanel (VerticalScroll): mounts
   in SituationBoardScreen; calls `fetch_situation_board`; two CoreText
@@ -687,7 +687,8 @@ opensrm-5rjv, 2026-12-12.
   outcome, resolve-only flag, `core_reason` (core's words only) and `exc`
   (the exception type when the attempt raised, which logs outcome
   `exception` and re-raises; the screen then offers the retry, as for an
-  override or approval core did not confirm [opensrm-6ec6]). A missing override body raises ValueError
+  override or approval core did not confirm; a resolve that raised after the
+  override landed is `CASE_NOT_RESOLVED`, not an exception [opensrm-6ec6]). A missing override body raises ValueError
   unlogged: nothing reached core. The
   Bench configures no log handler, so where that lands is the embedder's
   choice, as for `write_queue` and `escalation`.

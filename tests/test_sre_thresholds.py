@@ -574,6 +574,7 @@ def test_newest_compares_instants_not_text():
     ("\x1b[2J\rover", "\\x1b[2J\\rover"),
     ("\x9b2J \u202e", "\\x9b2J \\u202e"),
     ("caf\u00e9 \u2014 [/red]", "caf\u00e9 \u2014 [/red]"),
+    ("10\u00a0%\tof\u202fit", "10 % of it"),
 ])
 def test_plain_text_keeps_line_breaks_and_escapes_other_controls(text, shown):
     assert plain_text(text) == shown

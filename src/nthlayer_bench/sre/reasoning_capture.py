@@ -67,7 +67,18 @@ class ReasoningCaptureError(BriefError):
     paths through one filter."""
 
 
+class NoteNotConfirmedError(CoreUnreachableError):
+    """The note was sent and core did not confirm it: it may or may not hold
+    it. ``verdict`` is what was sent. Sending it again under the same id is
+    safe, since core refuses a second copy with 409."""
+
+    def __init__(self, message: object, verdict: Verdict) -> None:
+        super().__init__(message)
+        self.verdict = verdict
+
+
 __all__ = [
+    "NoteNotConfirmedError",
     "OperatorNote",
     "ReasoningCaptureError",
     "AnchorVerdictMissingError",
@@ -252,7 +263,9 @@ async def submit_operator_note(
     submit it, and project the result into an :class:`OperatorNote`.
 
     Empty or whitespace-only ``text`` raises :class:`ValueError` —
-    callers should guard at the input layer. The submitted verdict
+    callers should guard at the input layer. Raises
+    :class:`NoteNotConfirmedError` when core's answer to the write was lost.
+    The submitted verdict
     carries the full text in ``judgment.reasoning`` and a truncated
     summary in ``subject.summary`` so the operator's wording survives
     intact for the audit trail.
@@ -263,12 +276,19 @@ async def submit_operator_note(
     """
     case = await _get_case(client, case_id)
     verdict = build_operator_note_verdict(case, text, author=author)
-    result = await submit_operator_note_verdict(client, verdict)
+    try:
+        result = await submit_operator_note_verdict(client, verdict)
+    except Exception as exc:
+        # A transport error common's client does not turn into a result, such
+        # as a connection dropped mid-answer (httpx.ReadError).
+        raise NoteNotConfirmedError(f"{type(exc).__name__}: {exc}", verdict) from exc
 
-    if result.ok:
+    # 409: the id was made above, so core holds this note from an attempt of
+    # the client's whose answer was lost.
+    if result.ok or result.status_code == 409:
         return operator_note_from_verdict(verdict, case_id)
     if result.status_code == 0:
-        raise CoreUnreachableError(result.detail or {"error": result.error})
+        raise NoteNotConfirmedError(result.detail or {"error": result.error}, verdict)
     raise ReasoningCaptureError(
         f"submit_verdict failed: {result.error} (status={result.status_code})"
     )

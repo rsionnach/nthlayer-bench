@@ -11,11 +11,13 @@ from __future__ import annotations
 
 import unicodedata
 from dataclasses import replace
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import pytest
 from nthlayer_common.api_client import APIResult
+from textual import events
 from textual.app import App, ComposeResult
 from textual.widgets import Static
 
@@ -253,6 +255,16 @@ async def test_the_answer_to_ctrl_c_has_no_markup_in_it(quiet_app):
         assert "[" not in message
 
 
+async def test_the_word_on_a_saved_screenshot_has_no_markup_in_it(quiet_app):
+    async with quiet_app.run_test() as pilot:
+        await pilot.pause()
+        quiet_app.post_message(events.DeliveryComplete("key", Path("/tmp/a.svg"), "screenshot"))
+        await pilot.pause()
+        ((_, message, _),) = _toasts(quiet_app)
+        assert "/tmp/a.svg" in message
+        assert "[" not in message
+
+
 async def test_failing_breach_alerts_are_announced_once_until_core_answers(quiet_app, monkeypatch):
     async with quiet_app.run_test() as pilot:
         await pilot.pause()
@@ -336,25 +348,34 @@ def _core_with_a_proposal() -> MagicMock:
     return _core(None, proposal)
 
 
-@pytest.mark.parametrize(("override_recorded", "outcome"), [
-    (False, RejectOutcome.UNREACHABLE),
-    # Saying that core did not confirm the override would be wrong here.
-    (True, RejectOutcome.CASE_NOT_RESOLVED),
-])
 @pytest.mark.parametrize("exc", [httpx.ReadError("dropped"), ValueError("bad body")])
-async def test_a_dropped_reject_can_be_retried(detail, caplog, exc, override_recorded, outcome):
+async def test_a_dropped_override_can_be_retried(detail, caplog, exc):
     app, screen, pilot = detail
-    target = await load_reject_target(_core_with_a_proposal(), "c-1")
-    target = replace(target, override_recorded=override_recorded)
-    body = None if override_recorded else {"id": "override-v-3"}
-    dropped = AsyncMock(side_effect=exc)
-    screen._client = MagicMock(apply_override=dropped, resolve_case=dropped)
+    target, body = await load_reject_target(_core_with_a_proposal(), "c-1"), {"id": "override-v-3"}
+    screen._client = MagicMock(apply_override=AsyncMock(side_effect=exc))
     assert screen._claim_decision()
     await screen._write(target, body)
     await pilot.pause()
-    assert screen.last_reject_outcome is outcome
+    assert screen.last_reject_outcome is RejectOutcome.UNREACHABLE
     assert screen._pending_reject == (target, body)
     assert any(r.exc_info and r.exc_info[1] is exc for r in caplog.records)
+    assert [severity for _, _, severity in _toasts(app)] == ["error"]
+    assert screen._claim_decision()
+
+
+@pytest.mark.parametrize("override_recorded", [False, True])
+async def test_a_dropped_resolve_does_not_put_the_override_in_doubt(detail, caplog, override_recorded):
+    app, screen, pilot = detail
+    target = await load_reject_target(_core_with_a_proposal(), "c-1")
+    target = replace(target, override_recorded=override_recorded)
+    screen._client = MagicMock(apply_override=AsyncMock(return_value=_ok({"id": "override-v-3"})),
+                               resolve_case=AsyncMock(side_effect=httpx.ReadError("dropped")))
+    assert screen._claim_decision()
+    await screen._write(target, {"id": "override-v-3"})
+    await pilot.pause()
+    assert screen.last_reject_outcome is RejectOutcome.CASE_NOT_RESOLVED
+    assert screen.has_pending_reject
+    assert any("ReadError" in (r.args or ()) for r in caplog.records)
     assert [severity for _, _, severity in _toasts(app)] == ["error"]
     assert screen._claim_decision()
 
@@ -374,7 +395,29 @@ async def test_a_dropped_approval_can_be_retried(detail, caplog):
     assert screen._claim_decision()
 
 
-async def test_a_dropped_note_keeps_the_text_and_says_so(detail):
+@pytest.mark.parametrize("lost", [
+    {"side_effect": httpx.ReadError("dropped")},
+    {"return_value": APIResult(ok=False, status_code=0, error="connection_failed")},  # timed out
+])
+async def test_a_note_core_did_not_confirm_is_sent_again_under_its_first_id(detail, lost):
+    app, screen, pilot = detail
+    panel = screen.query_one(ReasoningCapturePanel)
+    note = panel.query_one("#note-input")
+    note.value = "send me"
+    submit = panel._client.submit_verdict = AsyncMock(**lost)
+    panel._cached_case = None  # not needed: the verdict was built and sent
+    await panel._do_submit(note, "send me")
+    assert (note.value, _error(panel)) == ("", "")
+    assert len(app.write_queue) == 1
+    app._client.submit_verdict = AsyncMock(  # core had stored it
+        return_value=APIResult(ok=False, status_code=409, error="duplicate"))
+    await app._drain_write_queue()
+    assert len(app.write_queue) == 0
+    ((first,), _), ((again,), _) = submit.call_args, app._client.submit_verdict.call_args
+    assert first["id"] == again["id"]
+
+
+async def test_a_note_whose_case_could_not_be_read_stays_until_it_is_dealt_with(detail):
     _, screen, pilot = detail
     panel = screen.query_one(ReasoningCapturePanel)
     note = panel.query_one("#note-input")

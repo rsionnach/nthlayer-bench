@@ -349,6 +349,14 @@ async def test_submit_connection_failed_raises_core_unreachable():
 
 
 @pytest.mark.asyncio
+async def test_submit_refused_as_a_duplicate_is_a_stored_note():
+    # The client retries after a timeout: 409 is core holding the first try.
+    client = _make_client(case=_case(), submit_status=409, submit_error="duplicate")
+    note = await submit_operator_note(client, "case-123", "text")
+    assert note.verdict_id == client.submit_verdict.call_args.args[0]["id"]
+
+
+@pytest.mark.asyncio
 async def test_submit_other_error_raises_reasoning_capture_error():
     client = _make_client(case=_case(), submit_status=422, submit_error="missing_fields")
     with pytest.raises(ReasoningCaptureError):

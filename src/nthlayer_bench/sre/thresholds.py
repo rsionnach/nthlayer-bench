@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import enum
 import numbers
+import unicodedata
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -278,12 +279,15 @@ def _str(value: object) -> str:
 
 def one_line(value: object) -> str:
     """``value`` as display text on a single line: a str as is, anything
-    else via ``repr``, with control characters escaped. Threshold keys and
+    else via ``repr``, with control characters escaped and a tab or a
+    no-break space shown as a space. Threshold keys and
     segment names are author-chosen, and a newline in one must not forge
     a row of its own."""
     text = value if isinstance(value, str) else repr(value)
     return "".join(
-        ch if ch.isprintable() else ch.encode("unicode_escape").decode("ascii")
+        ch if ch.isprintable()
+        else " " if ch == "\t" or unicodedata.category(ch) == "Zs"
+        else ch.encode("unicode_escape").decode("ascii")
         for ch in text
     )
 

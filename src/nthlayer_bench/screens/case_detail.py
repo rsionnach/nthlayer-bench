@@ -270,12 +270,10 @@ class CaseDetailScreen(Screen):
             try:
                 result = await reject_and_close(self._client, target, body)
             except Exception:
-                # Core may have done part of it; the retry reads the case
-                # again to find out [opensrm-6ec6].
+                # Core may have recorded the override; the retry reads the
+                # case again to find out [opensrm-6ec6].
                 logger.exception("reject_failed")
-                result = RejectResult(
-                    RejectOutcome.CASE_NOT_RESOLVED if target.override_recorded
-                    else RejectOutcome.UNREACHABLE)
+                result = RejectResult(RejectOutcome.UNREACHABLE)
             self.last_reject_outcome = result.outcome
             self._pending_reject = (target, body) if result.outcome in RETRYABLE else None
             severity, message = outcome_message(result)

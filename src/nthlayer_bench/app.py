@@ -11,6 +11,7 @@ import logging
 from enum import Enum
 
 import httpx
+from textual import events
 from textual.app import App, ComposeResult
 from textual.containers import Container
 from textual.content import Content
@@ -77,7 +78,9 @@ def _compute_next_interval(consecutive_failures: int) -> float:
     """
     if consecutive_failures <= 0:
         return RECONNECT_BASE_INTERVAL
-    interval = RECONNECT_BASE_INTERVAL * (2 ** consecutive_failures)
+    # 2 ** 1024, some 17 hours into an outage, does not fit in a float. The
+    # interval is at its cap long before 2 ** 10.
+    interval = RECONNECT_BASE_INTERVAL * 2 ** min(consecutive_failures, 10)
     return min(interval, RECONNECT_MAX_INTERVAL)
 
 
@@ -341,6 +344,12 @@ class BenchApp(App):
             if active.binding.action in ("quit", "app.quit"):
                 self.notify(f"Press {key} to quit the app", title="Do you want to quit?")
                 return
+
+    def on_delivery_complete(self, event: events.DeliveryComplete) -> None:
+        """Textual's word on a saved screenshot, without its markup."""
+        if event.name == "screenshot" and event.path is not None:
+            event.prevent_default()
+            self.notify(f"Saved screenshot to {event.path}", title="Screenshot")
 
     def _show_connection(self, state: ConnectionState) -> None:
         """Put the connection state in the header every screen carries.
