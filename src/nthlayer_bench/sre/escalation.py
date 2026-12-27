@@ -19,10 +19,10 @@ of "what's already there" and returns no events, so an operator opening
 the bench isn't immediately spammed with every breach in the recent
 history. Subsequent polls return only IDs not seen on prior cycles.
 
-Connection failures are swallowed at the monitor boundary — the toast
-surface must not crash on transient core unavailability. The other
-panels (case bench, situation board, case detail) already render their
-own inline error states for the operator's primary view.
+An answer that is not ok is skipped: the panels (case bench, situation
+board, case detail) already show it inline. Anything the client raises
+reaches ``BenchApp._poll_escalations``, which tells the operator that
+alerts have stopped.
 
 Spec: opensrm-81rn.5 (Phase 4 — notification escalation).
 """
@@ -37,6 +37,7 @@ from nthlayer_common.api_client import CoreAPIClient
 from nthlayer_bench.sre.thresholds import (
     BreachingBound,
     describe_breaching_bound,
+    one_line,
     parse_breaching_bounds,
 )
 
@@ -85,18 +86,23 @@ class EscalationMonitor:
     poll_limit: int = DEFAULT_POLL_LIMIT
     _seen_ids: set[str] = field(default_factory=set)
     _baseline_done: bool = False
+    # Whether core answered the last poll that returned: poll gives an empty
+    # list either way.
+    last_poll_answered: bool = False
 
     async def poll(self, client: CoreAPIClient) -> list[EscalationEvent]:
         """Fetch recent quality_breach verdicts and return new escalations.
 
         Returns an empty list on the first call (baseline establishment),
-        on connection errors, on empty results, and when no recent
-        verdicts cross the severity threshold. Failure modes never
-        propagate — toast notifications are best-effort, not load-bearing.
+        on an answer that is not ok, on empty results, and when no
+        recent verdicts cross the severity threshold. An error the client
+        does not turn into a result (httpx.ReadError) propagates: the app
+        says that alerts have stopped.
         """
         result = await client.get_verdicts(
             verdict_type="quality_breach", limit=self.poll_limit
         )
+        self.last_poll_answered = result.ok
         if not result.ok:
             # Connection failure or 5xx — skip this cycle and try again
             # next tick. Operator already has inline-error UX on their
@@ -161,7 +167,7 @@ def escalation_message(event: EscalationEvent) -> str:
     """The toast body: the verdict summary, then the first
     :data:`TOAST_BREACHING_ROWS` breaching rows of a threshold breach and a
     count of any others."""
-    lines = [event.summary or "(no summary)"]
+    lines = [one_line(event.summary or "(no summary)")]
     shown = event.breaching_bounds[:TOAST_BREACHING_ROWS]
     lines.extend(f"- {describe_breaching_bound(row)}" for row in shown)
     hidden = len(event.breaching_bounds) - len(shown)

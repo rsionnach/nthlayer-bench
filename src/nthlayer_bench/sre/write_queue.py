@@ -10,8 +10,9 @@ re-submit later.
 This module backs a write queue on :class:`BenchApp`:
 
 - The panel calls :meth:`WriteQueue.enqueue` with a pre-built
-  :class:`Verdict` (constructed from the panel's cached case data) when
-  it sees :class:`CoreUnreachableError` from a synchronous submit.
+  :class:`Verdict` when it sees :class:`CoreUnreachableError` from a
+  synchronous submit: the one already sent if core did not confirm it,
+  else one built from the panel's cached case data.
 - An app-level drain timer calls :meth:`WriteQueue.drain` every 5s.
   Each pending verdict is replayed; success and 409 (already accepted)
   both drop the entry, transient errors keep it queued.
@@ -37,6 +38,7 @@ from nthlayer_common.api_client import CoreAPIClient
 from nthlayer_common.verdicts import Verdict
 
 from nthlayer_bench.sre.reasoning_capture import submit_operator_note_verdict
+from nthlayer_bench.sre.thresholds import describe_exception, short_reason
 
 logger = logging.getLogger(__name__)
 
@@ -51,6 +53,8 @@ class PendingNote:
     # disk-backed store. Unused in v1.5 — flagged here so a future
     # reader doesn't drop it as dead weight.
     enqueued_at: datetime
+    # Why the last replay did not store it; "" before the first.
+    last_error: str = ""
 
 
 @dataclass
@@ -88,6 +92,17 @@ class WriteQueue:
             )
         )
 
+    @property
+    def last_error(self) -> str:
+        """Why the oldest queued note is still here; "" if not yet known."""
+        return self._pending[0].last_error if self._pending else ""
+
+    def _kept(self, item: PendingNote, error: str) -> None:
+        # A drain runs every few seconds: log a failure once, not each time.
+        if error != item.last_error:
+            logger.warning("write_queue_note_kept verdict_id=%s error=%s", item.verdict.id, error)
+        item.last_error = error
+
     def pending(self) -> list[PendingNote]:
         """Snapshot of currently queued items. Returned list is a
         defensive copy — mutating it doesn't affect the queue."""
@@ -120,10 +135,7 @@ class WriteQueue:
                     # Defensive: any unexpected exception keeps the item
                     # queued so it can be replayed on the next cycle. The
                     # operator's note isn't lost.
-                    logger.warning(
-                        "write_queue_drain_unexpected_exception verdict_id=%s exc=%s",
-                        item.verdict.id, exc,
-                    )
+                    self._kept(item, describe_exception(exc))
                     still_pending.append(item)
                     continue
 
@@ -141,6 +153,12 @@ class WriteQueue:
                 # distinguish permanent 4xx from transient 5xx — the
                 # operator can manually clear the input if a sticky
                 # error builds up.
+                if result.status_code == 0:
+                    reason = "core unreachable"
+                else:
+                    # The status first: a gateway's error can be a whole page.
+                    reason = short_reason(f"status={result.status_code}: {result.error}")
+                self._kept(item, reason)
                 still_pending.append(item)
 
             self._pending = still_pending

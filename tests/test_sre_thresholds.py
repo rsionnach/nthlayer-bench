@@ -22,12 +22,14 @@ from nthlayer_bench.sre.thresholds import (
     BreachingBound,
     describe_bound,
     describe_breaching_bound,
+    describe_exception,
     describe_segment,
     evaluation_detail_lines,
     format_value,
     latest_evaluations,
     one_line,
     parse_breaching_bounds,
+    plain_text,
 )
 
 # Within STALE_AFTER_SECONDS of the fixtures' created_at (10:00 and 09:00),
@@ -564,3 +566,23 @@ def test_newest_compares_instants_not_text():
     offset = _row("2026-12-12T09:45:00-01:00", "jte-offset")
     assert _newest([utc, offset]).assessment_id == "jte-offset"
     assert _newest([offset, utc]).assessment_id == "jte-offset"
+
+
+@pytest.mark.parametrize(("text", "shown"), [
+    ("two\nlines", "two\nlines"),
+    ("two\r\nlines", "two\nlines"),
+    ("\x1b[2J\rover", "\\x1b[2J\\rover"),
+    ("\x9b2J \u202e", "\\x9b2J \\u202e"),
+    ("caf\u00e9 \u2014 [/red]", "caf\u00e9 \u2014 [/red]"),
+    ("10\u00a0%\tof\u202fit", "10 % of it"),
+])
+def test_plain_text_keeps_line_breaks_and_escapes_other_controls(text, shown):
+    assert plain_text(text) == shown
+    assert plain_text(shown) == shown  # text cleaned twice reads the same
+
+
+def test_an_exception_is_described_on_one_short_line():
+    described = describe_exception(ValueError("a\n\x1b[2J" + "x" * 500))
+    assert described.startswith("ValueError: a\\n\\x1b[2J")
+    assert "\n" not in described
+    assert len(described) < 250

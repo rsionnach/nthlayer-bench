@@ -8,12 +8,8 @@ patterns apply across SRE surfaces.
 """
 from __future__ import annotations
 
-import asyncio
-
 from textual.app import ComposeResult
 from textual.containers import VerticalScroll
-from textual.timer import Timer
-from textual.widgets import Static
 
 from nthlayer_common.api_client import CoreAPIClient
 
@@ -26,11 +22,11 @@ from nthlayer_bench.sre.post_incident import (
     build_post_incident_review,
     render_post_incident_review,
 )
+from nthlayer_bench.widgets.core_text import CoreText
+from nthlayer_bench.widgets.polling import PollingPanel
 
-REFRESH_SECONDS = 5.0
 
-
-class CaseReviewPanel(VerticalScroll):
+class CaseReviewPanel(PollingPanel, VerticalScroll):
     """Right-pane widget showing the live ``PostIncidentReview`` for a case.
 
     The review is rendered as plain text via ``render_post_incident_review``
@@ -53,36 +49,10 @@ class CaseReviewPanel(VerticalScroll):
         super().__init__()
         self._client = client
         self._case_id = case_id
-        self._refresh_seconds = REFRESH_SECONDS
-        self._timer: Timer | None = None
-        # Skip-if-locked guard against reentrant refresh: same rationale
-        # as CaseBriefPanel — newer data wins by waiting for the next
-        # clean tick, no two writers race the Static fields.
-        self._refresh_lock = asyncio.Lock()
 
     def compose(self) -> ComposeResult:
-        # markup=False: rendered review embeds verdict summaries from LLM
-        # agents and external systems. Rich-markup parsing on untrusted
-        # text would let stray `[bold]` reformat the panel.
-        yield Static("", id="body", markup=False)
-        yield Static("", id="error", markup=False)
-
-    def on_mount(self) -> None:
-        self._timer = self.set_interval(self._refresh_seconds, self._refresh)
-        self.call_later(self._refresh)
-
-    def on_unmount(self) -> None:
-        # Belt-and-braces: explicitly stop the timer so a screen pop
-        # doesn't leave a dangling tick attached to a removed widget.
-        if self._timer is not None:
-            self._timer.stop()
-            self._timer = None
-
-    async def _refresh(self) -> None:
-        if self._refresh_lock.locked():
-            return
-        async with self._refresh_lock:
-            await self._do_refresh()
+        yield CoreText(id="body")
+        yield CoreText(id="error")
 
     async def _do_refresh(self) -> None:
         try:
@@ -113,4 +83,4 @@ class CaseReviewPanel(VerticalScroll):
         self._set("error", message)
 
     def _set(self, widget_id: str, text: str) -> None:
-        self.query_one(f"#{widget_id}", Static).update(text)
+        self.query_one(f"#{widget_id}", CoreText).update(text)

@@ -125,6 +125,11 @@ class TestReconnectBackoff:
         the interval into hours — caps cleanly at MAX."""
         assert _compute_next_interval(10) == RECONNECT_MAX_INTERVAL
 
+    def test_an_outage_of_days_stays_capped(self):
+        """5.0 * 2 ** 1024 raises OverflowError, which ended the app."""
+        assert _compute_next_interval(1024) == RECONNECT_MAX_INTERVAL
+        assert _compute_next_interval(100_000) == RECONNECT_MAX_INTERVAL
+
 
 class TestConnectionStatusBackoffState:
     """Integration of the backoff into ConnectionStatus state."""

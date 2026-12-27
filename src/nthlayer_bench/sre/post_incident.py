@@ -28,6 +28,7 @@ from nthlayer_bench.sre.brief import (
     CaseNotFoundError,
     CoreUnreachableError,
 )
+from nthlayer_bench.sre.thresholds import one_line
 
 ReviewState = Literal["in_progress", "resolved"]
 
@@ -505,4 +506,5 @@ def render_post_incident_review(review: PostIncidentReview) -> str:
                 f"overridden by {record.override_by}{at_part}{reason_part}{action_part}"
             )
 
-    return "\n".join(lines)
+    # A line break in a verdict's text must not forge a line of the review.
+    return "\n".join(one_line(line) for line in lines)

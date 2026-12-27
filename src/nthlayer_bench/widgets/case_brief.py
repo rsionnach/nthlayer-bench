@@ -7,12 +7,8 @@ rather than crashing the bench app.
 """
 from __future__ import annotations
 
-import asyncio
-
 from textual.app import ComposeResult
 from textual.containers import Vertical
-from textual.timer import Timer
-from textual.widgets import Static
 
 from nthlayer_common.api_client import CoreAPIClient
 
@@ -25,8 +21,8 @@ from nthlayer_bench.sre.brief import (
     PagingBrief,
     build_paging_brief,
 )
-
-REFRESH_SECONDS = 5.0
+from nthlayer_bench.widgets.core_text import CoreText
+from nthlayer_bench.widgets.polling import PollingPanel
 
 # Placeholder strings for the "cause" line, keyed by lifecycle state.
 # Other lines (status, recommended) inline their state-specific strings
@@ -39,7 +35,7 @@ _CAUSE_PLACEHOLDER: dict[BriefState, str] = {
 }
 
 
-class CaseBriefPanel(Vertical):
+class CaseBriefPanel(PollingPanel, Vertical):
     """Right-pane widget showing the live ``PagingBrief`` for a case.
 
     Refreshes every ``REFRESH_SECONDS`` (5s) regardless of case state.
@@ -63,50 +59,15 @@ class CaseBriefPanel(Vertical):
         super().__init__()
         self._client = client
         self._case_id = case_id
-        self._refresh_seconds = REFRESH_SECONDS
-        self._timer: Timer | None = None
-        # Skip-if-locked guard against reentrant refresh: if a previous
-        # _refresh is still in flight when the next interval tick fires
-        # (slow core, large descendant chain), drop the new tick rather
-        # than racing two writers on the widget's Static fields. Newer
-        # data wins by waiting for the next clean tick.
-        self._refresh_lock = asyncio.Lock()
 
     def compose(self) -> ComposeResult:
-        # markup=False: verdict text (subject.summary, judgment.reasoning,
-        # metadata.custom values) flows through these fields and originates
-        # from LLM agents and external systems. Rich-markup parsing on
-        # untrusted strings would let stray `[bold]` reformat the panel or
-        # raise on malformed brackets. Styling lives in CSS, not markup, so
-        # disabling parsing costs nothing here.
-        yield Static("", id="header", markup=False)
-        yield Static("", id="status", markup=False)
-        yield Static("", id="summary", markup=False)
-        yield Static("", id="cause", markup=False)
-        yield Static("", id="blast", markup=False)
-        yield Static("", id="recommended", markup=False)
-        yield Static("", id="error", markup=False)
-
-    def on_mount(self) -> None:
-        self._timer = self.set_interval(self._refresh_seconds, self._refresh)
-        self.call_later(self._refresh)
-
-    def on_unmount(self) -> None:
-        # Spec line 201: clear the interval when the user navigates away.
-        # Textual auto-cancels timers attached to removed widgets in
-        # practice, but stopping explicitly is belt-and-braces and
-        # unambiguous in tests.
-        if self._timer is not None:
-            self._timer.stop()
-            self._timer = None
-
-    async def _refresh(self) -> None:
-        if self._refresh_lock.locked():
-            # Previous refresh still in flight; skip this tick. The next
-            # tick will pick up newer data once the in-flight one returns.
-            return
-        async with self._refresh_lock:
-            await self._do_refresh()
+        yield CoreText(id="header")
+        yield CoreText(id="status")
+        yield CoreText(id="summary")
+        yield CoreText(id="cause")
+        yield CoreText(id="blast")
+        yield CoreText(id="recommended")
+        yield CoreText(id="error")
 
     async def _do_refresh(self) -> None:
         try:
@@ -189,5 +150,5 @@ class CaseBriefPanel(Vertical):
         self._set("error", message)
 
     def _set(self, widget_id: str, text: str) -> None:
-        widget = self.query_one(f"#{widget_id}", Static)
+        widget = self.query_one(f"#{widget_id}", CoreText)
         widget.update(text)

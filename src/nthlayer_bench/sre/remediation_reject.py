@@ -233,6 +233,8 @@ class RejectResult:
     # Core's ``error`` code and ``detail`` for a REFUSED override, as one
     # escaped line; None for every other outcome.
     core_reason: str | None = None
+    # The type of the exception that cut the resolve off, for the log.
+    exc: str | None = None
 
 
 async def _reject_and_close(
@@ -249,7 +251,11 @@ async def _reject_and_close(
             return RejectResult(override_outcome, core_reason(answer))
         if override_outcome is not None:
             return RejectResult(override_outcome)
-    resolved = await client.resolve_case(target.case_id, target.resolution_id)
+    try:
+        resolved = await client.resolve_case(target.case_id, target.resolution_id)
+    except Exception as exc:
+        # The override is in core; only the resolve is left to retry.
+        return RejectResult(RejectOutcome.CASE_NOT_RESOLVED, exc=type(exc).__name__)
     if resolved.ok:
         return RejectResult(RejectOutcome.CLOSED)
     if resolved.status_code == 409:
@@ -283,8 +289,8 @@ async def reject_and_close(
         result = await _reject_and_close(client, target, override)
     except Exception as exc:
         # Common's client turns transport errors it knows into results,
-        # but not all (httpx.ReadError, RemoteProtocolError). The override
-        # may have landed; say so before the worker reports the crash.
+        # but not all (httpx.ReadError, RemoteProtocolError). This is the
+        # override's, which may have landed.
         # A ValueError is the caller's missing override body: nothing was
         # sent to core, so there is no write to record.
         if not isinstance(exc, ValueError):
@@ -301,8 +307,7 @@ async def reject_and_close(
         level,
         _LOG_FORMAT,
         one_line(target.case_id), one_line(target.remediation_id), result.outcome.value,
-        target.override_recorded, result.core_reason,
-        None,  # exc
+        target.override_recorded, result.core_reason, result.exc,
     )
     return result
 

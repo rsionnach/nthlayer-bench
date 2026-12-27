@@ -1,8 +1,10 @@
 """Tests for ``nthlayer_bench.sre.escalation``."""
 from __future__ import annotations
 
+from dataclasses import replace
 from unittest.mock import AsyncMock
 
+import httpx
 import pytest
 from nthlayer_common.api_client import APIResult, CoreAPIClient
 from threshold_fixtures import breach_verdict, case
@@ -432,3 +434,19 @@ def test_toast_message_placeholder_when_summary_empty():
     event = _event(0)
     event.summary = ""
     assert escalation_message(event) == "(no summary)"
+
+
+@pytest.mark.parametrize("summary", ["x\n- forged: measured 1, limit 2", 7])
+def test_a_summary_is_one_line_of_the_toast(summary):
+    # Core stores subject.summary as sent: a line break, or no string at all.
+    event = replace(_event(1), summary=summary)
+    assert len(escalation_message(event).split("\n")) == 2
+
+
+async def test_an_error_the_client_does_not_turn_into_a_result_propagates():
+    client = AsyncMock()
+    client.get_verdicts.side_effect = httpx.ReadError("dropped")
+    monitor = EscalationMonitor()
+    with pytest.raises(httpx.ReadError):
+        await monitor.poll(client)
+    assert not monitor._baseline_done

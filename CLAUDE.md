@@ -33,13 +33,18 @@ operator work.
 3. **`markup=False` on every data-bearing Static / Label.** Breach
    summaries, operator notes, brief content, and LLM agent text all
    come back from core unsanitised. Rich markup will reformat the
-   dashboard if you forget. Pin this in widget tests.
+   dashboard if you forget. Pin this in widget tests. Use `CoreText`
+   (`widgets/core_text.py`), which also escapes control characters; in a
+   `Label` or in a line of a longer text, use `one_line`. `BenchApp.notify`
+   does the same for toasts.
 
 4. **`asyncio.Lock` skip-if-locked on every poller.** Refresh timers
    fire on a 5s cadence; a slow core can let the next tick fire while
    a previous one is in flight. Every widget that polls owns its own
    lock and returns immediately if the lock is held. Do not block on
-   the lock.
+   the lock. A panel gets this from `PollingPanel` (`widgets/polling.py`),
+   with the guard that keeps an unexpected exception from ending the app:
+   one that leaves a timer callback or a worker does.
 
 5. **`severity` is `int` only, never fabricated.** When extracting
    severity from `metadata.custom.severity`, return None on any

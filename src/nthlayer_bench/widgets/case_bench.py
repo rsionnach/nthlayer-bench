@@ -6,26 +6,16 @@ case rows interleaved with priority section headers. Selecting a case
 posts a :class:`CaseSelected` message that the screen catches to push
 :class:`CaseDetailScreen` for that case_id.
 
-Same patterns as :class:`CaseBriefPanel` and :class:`CaseReviewPanel`:
-asyncio.Lock skip-if-locked refresh, on_unmount timer cleanup, and
-``markup=False`` on data-bearing widgets so LLM-produced briefing text
-can't reformat the panel.
-
 Each row carries its own case, and no widget id is made from a case id:
 core accepts any non-blank string as one, Textual does not [opensrm-9t7p].
 """
 from __future__ import annotations
 
-import asyncio
-import contextlib
-import logging
 from dataclasses import dataclass
 
 from textual.app import ComposeResult
 from textual.containers import Vertical
-from textual.css.query import NoMatches
 from textual.message import Message
-from textual.timer import Timer
 from textual.widgets import Label, ListItem, ListView, Static
 
 from nthlayer_common.api_client import CoreAPIClient
@@ -38,10 +28,8 @@ from nthlayer_bench.sre.case_bench import (
     fetch_case_bench,
 )
 from nthlayer_bench.sre.thresholds import one_line
-
-logger = logging.getLogger(__name__)
-
-REFRESH_SECONDS = 5.0
+from nthlayer_bench.widgets.core_text import CoreText
+from nthlayer_bench.widgets.polling import REFRESH_SECONDS, PollingPanel
 
 
 class PriorityHeader(ListItem):
@@ -86,7 +74,7 @@ class _Place:
     scroll_y: float
 
 
-class CaseBenchPanel(Vertical):
+class CaseBenchPanel(PollingPanel, Vertical):
     """Right-pane widget showing the live operator queue."""
 
     DEFAULT_CSS = """
@@ -124,13 +112,8 @@ class CaseBenchPanel(Vertical):
         app need not wait for its next health check to see core is back."""
 
     def __init__(self, client: CoreAPIClient, *, refresh_seconds: float = REFRESH_SECONDS) -> None:
-        super().__init__()
+        super().__init__(refresh_seconds=refresh_seconds)
         self._client = client
-        self._refresh_seconds = refresh_seconds
-        self._timer: Timer | None = None
-        # Skip-if-locked guard against reentrant refresh — same rationale
-        # as the brief and review panels.
-        self._refresh_lock = asyncio.Lock()
         # Set while the list is being rebuilt. A rebuild that fails leaves it
         # for the next one, which finds no cursor in the emptied list.
         self._place: _Place | None = None
@@ -139,8 +122,8 @@ class CaseBenchPanel(Vertical):
 
     def compose(self) -> ComposeResult:
         yield Static("Active cases", id="title", markup=False)
-        yield Static("", id="status", markup=False)
-        yield Static("", id="error", markup=False)
+        yield CoreText(id="status")
+        yield CoreText(id="error")
         yield ListView(id="case-list")
 
     def on_mount(self) -> None:
@@ -150,32 +133,6 @@ class CaseBenchPanel(Vertical):
         self.screen.screen_layout_refresh_signal.subscribe(
             self, lambda _screen: self._on_layout(list_view), immediate=True
         )
-        self._timer = self.set_interval(self._refresh_seconds, self._refresh)
-        # Immediate first refresh; don't make the operator wait 5s to see
-        # the queue. set_interval fires on the *next* tick.
-        self.call_later(self._refresh)
-
-    def on_unmount(self) -> None:
-        if self._timer is not None:
-            self._timer.stop()
-            self._timer = None
-
-    async def _refresh(self) -> None:
-        if self._refresh_lock.locked():
-            return
-        async with self._refresh_lock:
-            try:
-                await self._do_refresh()
-            except Exception as exc:
-                # An exception leaving a timer callback ends the app, and the
-                # same data would end it again on every relaunch. Say so here
-                # and let the next tick try again [opensrm-9t7p].
-                logger.exception("case_queue_refresh_failed")
-                # The panel's own widgets are gone if it was closing.
-                with contextlib.suppress(NoMatches):
-                    # The log goes nowhere in a default run: say what it was.
-                    detail = f"{type(exc).__name__}: {exc}"[:200]
-                    self._render_error(f"Refresh failed ({detail}) — retrying.")
 
     async def _do_refresh(self) -> None:
         try:
@@ -192,14 +149,14 @@ class CaseBenchPanel(Vertical):
         await self._render_view(view)
 
     async def _render_view(self, view: CaseBenchView) -> None:
-        self.query_one("#error", Static).update("")
+        self.query_one("#error", CoreText).update("")
         if not view.flat:
-            self.query_one("#status", Static).update("No active cases.")
+            self.query_one("#status", CoreText).update("No active cases.")
         else:
             counts = ", ".join(
                 f"{p}: {len(view.cases_by_priority[p])}" for p in view.ordered_priorities
             )
-            self.query_one("#status", Static).update(counts)
+            self.query_one("#status", CoreText).update(counts)
 
         await self._show_rows(view)
 
@@ -254,8 +211,8 @@ class CaseBenchPanel(Vertical):
             list_view.call_after_refresh(_restore_scroll, list_view, place)
 
     def _render_error(self, message: str) -> None:
-        self.query_one("#status", Static).update("")
-        self.query_one("#error", Static).update(one_line(message))
+        self.query_one("#status", CoreText).update("")
+        self.query_one("#error", CoreText).update(message)
 
     def on_list_view_selected(self, event: ListView.Selected) -> None:
         """Translate the ListView selection into a CaseSelected message.

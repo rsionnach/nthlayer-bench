@@ -10,13 +10,14 @@ input so the operator can retry — never silently lose operator work.
 from __future__ import annotations
 
 import asyncio
+import logging
 
 from textual.app import ComposeResult
 from textual.containers import Vertical, VerticalScroll
-from textual.timer import Timer
 from textual.widgets import Input, Label, Static
 
 from nthlayer_common.api_client import CoreAPIClient
+from nthlayer_common.verdicts import Verdict
 
 from nthlayer_bench.sre.operator_identity import OperatorIdentity, note_author_label
 from nthlayer_bench.sre.reasoning_capture import (
@@ -24,6 +25,7 @@ from nthlayer_bench.sre.reasoning_capture import (
     CaseNotFoundError,
     CoreUnreachableError,
     DEFAULT_AUTHOR,
+    NoteNotConfirmedError,
     OperatorNote,
     ReasoningCaptureError,
     build_operator_note_verdict,
@@ -31,12 +33,15 @@ from nthlayer_bench.sre.reasoning_capture import (
     fetch_operator_notes,
     submit_operator_note,
 )
+from nthlayer_bench.sre.thresholds import describe_exception, one_line
 from nthlayer_bench.sre.write_queue import WriteQueue
+from nthlayer_bench.widgets.core_text import CoreText
+from nthlayer_bench.widgets.polling import REFRESH_SECONDS, PollingPanel
 
-REFRESH_SECONDS = 5.0
+logger = logging.getLogger(__name__)
 
 
-class ReasoningCapturePanel(Vertical):
+class ReasoningCapturePanel(PollingPanel, Vertical):
     """Compact reasoning-capture panel for the case-detail left pane."""
 
     DEFAULT_CSS = """
@@ -72,7 +77,7 @@ class ReasoningCapturePanel(Vertical):
         refresh_seconds: float = REFRESH_SECONDS,
         write_queue: WriteQueue | None = None,
     ) -> None:
-        super().__init__()
+        super().__init__(refresh_seconds=refresh_seconds)
         self._client = client
         self._case_id = case_id
         self._author = author
@@ -81,12 +86,12 @@ class ReasoningCapturePanel(Vertical):
         # ``author`` is ``own.recorded``: the screen passes the app's
         # recorded operator and its identity.
         self._own = own
-        self._refresh_seconds = refresh_seconds
-        self._timer: Timer | None = None
-        self._refresh_lock = asyncio.Lock()
         # In-flight write guard: operator double-clicking the submit
         # binding must not trigger two POSTs for the same text.
         self._submit_in_flight = False
+        # Why the last submit failed, while its note is still in the input;
+        # each refresh shows it again. "" otherwise.
+        self._submit_error = ""
         # Most-recent successful case fetch. Cached so the panel can
         # build operator-note verdicts for the offline write queue
         # without a fresh fetch (which would itself fail when core is
@@ -101,26 +106,10 @@ class ReasoningCapturePanel(Vertical):
     def compose(self) -> ComposeResult:
         yield Static("Reasoning", id="notes-title", markup=False)
         yield VerticalScroll(id="notes-list")
-        yield Input(placeholder="Add a note (Enter to submit)…", id="note-input")
-        yield Static("", id="status", markup=False)
-        yield Static("", id="error", markup=False)
-
-    def on_mount(self) -> None:
-        self._timer = self.set_interval(self._refresh_seconds, self._refresh)
-        # Immediate first refresh so the operator sees existing notes
-        # without a 5s delay on screen entry.
-        self.call_later(self._refresh)
-
-    def on_unmount(self) -> None:
-        if self._timer is not None:
-            self._timer.stop()
-            self._timer = None
-
-    async def _refresh(self) -> None:
-        if self._refresh_lock.locked():
-            return
-        async with self._refresh_lock:
-            await self._do_refresh()
+        self._note_input = Input(placeholder="Add a note (Enter to submit)…", id="note-input")
+        yield self._note_input
+        yield CoreText(id="status")
+        yield CoreText(id="error")
 
     async def _do_refresh(self) -> None:
         try:
@@ -149,7 +138,7 @@ class ReasoningCapturePanel(Vertical):
         self._refresh_pending_status()
 
     async def _render_notes(self, notes: list[OperatorNote]) -> None:
-        self.query_one("#error", Static).update("")
+        self.query_one("#error", CoreText).update(self._submit_error)
         notes_list = self.query_one("#notes-list", VerticalScroll)
         await notes_list.remove_children()
         if not notes:
@@ -166,7 +155,7 @@ class ReasoningCapturePanel(Vertical):
         # Don't clear the input — the operator may have just typed
         # something they want to keep. Don't clear the notes list either:
         # stale notes are more useful than a blank pane during a glitch.
-        self.query_one("#error", Static).update(message)
+        self.query_one("#error", CoreText).update(message)
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
         """Operator pressed enter in the note input — submit the note.
@@ -193,10 +182,10 @@ class ReasoningCapturePanel(Vertical):
         asyncio.create_task(self._do_submit(event.input, text))
 
     async def _do_submit(self, input_widget: Input, text: str) -> None:
-        status = self.query_one("#status", Static)
-        error = self.query_one("#error", Static)
+        status = self.query_one("#status", CoreText)
+        error = self.query_one("#error", CoreText)
         status.update("Submitting…")
-        error.update("")
+        self._show_submit_error(error, "")
         success = False
         try:
             try:
@@ -204,15 +193,17 @@ class ReasoningCapturePanel(Vertical):
                     self._client, self._case_id, text, author=self._author
                 )
             except (CaseNotFoundError, AnchorVerdictMissingError) as exc:
-                error.update(f"Submit failed: {exc}")
+                self._show_submit_error(error, f"Submit failed: {exc}")
                 status.update("")
                 return
-            except CoreUnreachableError:
+            except CoreUnreachableError as exc:
                 # Bead 9b: instead of leaving the operator to retry by
-                # hand, build the verdict from the cached case and
-                # enqueue. The app-level drain timer will replay it
-                # when core returns.
-                queued = self._enqueue_for_retry(text, error, status)
+                # hand, enqueue the note. The app-level drain timer will
+                # replay it when core returns. A note already sent is
+                # replayed as the same verdict, which core keeps once; one
+                # that was not is built from the cached case.
+                sent = exc.verdict if isinstance(exc, NoteNotConfirmedError) else None
+                queued = self._enqueue_for_retry(text, sent, error, status)
                 if queued:
                     input_widget.value = ""
                     self._refresh_pending_status()
@@ -220,7 +211,17 @@ class ReasoningCapturePanel(Vertical):
                 # error above stays; operator can retry manually.
                 return
             except ReasoningCaptureError as exc:
-                error.update(f"Submit failed: {exc}. Note kept — try again.")
+                self._show_submit_error(error, f"Submit failed: {exc}. Note kept — try again.")
+                status.update("")
+                return
+            except Exception as exc:
+                # The read of the case failed, before anything was sent
+                # [opensrm-6ec6].
+                logger.exception("note_submit_failed")
+                self._show_submit_error(
+                    error,
+                    f"Submit failed ({describe_exception(exc)}). Note kept — try again.",
+                )
                 status.update("")
                 return
             # Success: clear the input. Refresh fires below outside the
@@ -239,24 +240,25 @@ class ReasoningCapturePanel(Vertical):
             await self._refresh()
 
     def _enqueue_for_retry(
-        self, text: str, error: Static, status: Static
+        self, text: str, sent: Verdict | None, error: CoreText, status: CoreText
     ) -> bool:
-        """Build a verdict from the cached case and enqueue it on the
-        app's write queue. Returns True if queued, False if the panel
-        couldn't build (no cached case yet, or build raised).
+        """Enqueue the note on the app's write queue: the verdict already
+        ``sent``, or one built from the cached case. Returns True if queued,
+        False if the panel couldn't build (no cached case yet, or build
+        raised).
         """
-        if self._write_queue is None or self._cached_case is None:
-            error.update(
-                "Submit failed: core unreachable. Note kept — try again."
+        if self._write_queue is None or (sent is None and self._cached_case is None):
+            self._show_submit_error(
+                error, "Submit failed: core unreachable. Note kept — try again."
             )
             status.update("")
             return False
         try:
-            verdict = build_operator_note_verdict(
+            verdict = sent or build_operator_note_verdict(
                 self._cached_case, text, author=self._author
             )
         except (ValueError, AnchorVerdictMissingError) as exc:
-            error.update(f"Submit failed: {exc}")
+            self._show_submit_error(error, f"Submit failed: {exc}")
             status.update("")
             return False
         self._write_queue.enqueue(verdict, self._case_id)
@@ -264,8 +266,22 @@ class ReasoningCapturePanel(Vertical):
         # caller (_do_submit) invokes it after this returns True. That
         # keeps "Pending submission(s): N" the single source of operator-
         # visible queue state; we don't write a competing message here.
-        error.update("")
+        self._show_submit_error(error, "")
         return True
+
+    def _show_submit_error(self, error: CoreText, message: str) -> None:
+        """Say how the last submit failed; "" when it did not. It stays while
+        its note is in the input. If the operator emptied the input during the
+        submit, it is shown but not kept, and the next refresh wipes it.
+
+        ``error`` is passed in, and the input held, because the panel may have
+        closed since the submit began: a query would find neither."""
+        self._submit_error = message if self._note_input.value else ""
+        error.update(message)
+
+    def on_input_changed(self, event: Input.Changed) -> None:
+        if not event.value and self._submit_error:
+            self._show_submit_error(self.query_one("#error", CoreText), "")
 
     def _refresh_pending_status(self) -> None:
         """Update the status line with the current queued-write count.
@@ -278,7 +294,7 @@ class ReasoningCapturePanel(Vertical):
         if self._write_queue is None:
             return
         pending = len(self._write_queue)
-        status = self.query_one("#status", Static)
+        status = self.query_one("#status", CoreText)
         if pending == 0:
             # Only clear when the current message was set by *this*
             # method (i.e. starts with "Pending"). Other writers may
@@ -292,8 +308,11 @@ class ReasoningCapturePanel(Vertical):
                 status.update("")
         else:
             plural = "s" if pending != 1 else ""
-            status.update(f"Pending submission{plural}: {pending}")
+            error = self._write_queue.last_error
+            why = f" ({error})" if error else ""
+            status.update(f"Pending submission{plural}: {pending}{why}")
 
 
 def _format_note_line(note: OperatorNote, own: OperatorIdentity | None = None) -> str:
-    return f"[{note.created_at}] {note_author_label(note.author, own)}: {note.text}"
+    # One line: a line break in a note must not look like another note.
+    return one_line(f"[{note.created_at}] {note_author_label(note.author, own)}: {note.text}")
