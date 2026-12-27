@@ -12,6 +12,7 @@ from enum import Enum
 import httpx
 from textual.app import App, ComposeResult
 from textual.containers import Container
+from textual.content import Content
 from textual.reactive import reactive
 from textual.timer import Timer
 from textual.widgets import Footer, Header, Static
@@ -160,11 +161,13 @@ class BenchApp(App):
 
     TITLE = "NthLayer Bench"
     CSS = """
-    #status-bar {
-        dock: top;
-        height: 3;
-        padding: 1;
-        background: $surface;
+    BenchApp.-core-degraded HeaderTitle {
+        color: $text-warning;
+        text-style: bold;
+    }
+    BenchApp.-core-disconnected HeaderTitle {
+        color: $text-error;
+        text-style: bold;
     }
     #main {
         padding: 1;
@@ -259,10 +262,7 @@ class BenchApp(App):
 
     def compose(self) -> ComposeResult:
         yield Header()
-        yield Container(
-            ConnectionStatus(self.core_url),
-            id="status-bar",
-        )
+        yield ConnectionStatus(self.core_url)
         yield Container(
             Static(f"NthLayer Bench v{__version__}\n\nPhase 4 screens coming soon: Situation Board, Case Bench, Case Detail"),
             id="main",
@@ -303,6 +303,11 @@ class BenchApp(App):
             from nthlayer_bench.screens.case_detail import CaseDetailScreen
             self.push_screen(CaseDetailScreen(self.client, self._initial_case_id))
 
+    def format_title(self, title: str, sub_title: str) -> Content:
+        """The header's text. Textual dims the subtitle; this one carries the
+        connection state, which has to be readable."""
+        return Content(f"{title} — {sub_title}")
+
     def _show_connection(self, state: ConnectionState) -> None:
         """Put the connection state in the header every screen carries.
 
@@ -310,6 +315,8 @@ class BenchApp(App):
         the warning.
         """
         self.sub_title = f"{state.value} · {self._operator_label}"
+        self.set_class(state is ConnectionState.DEGRADED, "-core-degraded")
+        self.set_class(state is ConnectionState.DISCONNECTED, "-core-disconnected")
 
     def on_case_bench_panel_core_answered(self) -> None:
         self._connection.check_now()

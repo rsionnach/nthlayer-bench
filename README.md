@@ -28,7 +28,7 @@ nthlayer-bench -V                                  # print version
 
 The first cut establishes the connection model and the shell:
 
-- `BenchApp` — Textual app; Header / Footer / status bar / main container.
+- `BenchApp` — Textual app; Header / Footer / main container.
 - Connection state in the header of every screen — `ConnectionStatus`
   polls `GET /health` every 5 s, backing off to 60 s while core is down.
   - **CHECKING** — no answer yet; the first check runs as soon as Bench starts.

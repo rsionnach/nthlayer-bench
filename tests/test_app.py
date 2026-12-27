@@ -335,6 +335,32 @@ class TestConnectionInHeader:
             client.get.assert_awaited_once()
             call_later.assert_not_called()
 
+    async def test_trouble_stands_out_in_the_header(self):
+        """Not by its words alone: an operator watches the queue, not the title."""
+        app = BenchApp(core_url="http://test:8000")
+        with _empty_case_bench(), patch.object(ConnectionStatus, "_check_health", AsyncMock()):
+            async with app.run_test() as pilot:
+                await pilot.pause()
+                status = app.screen_stack[0].query_one(ConnectionStatus)
+                title = app.screen.query_one("HeaderTitle")
+                colors = {}
+                for state in (*ConnectionState, ConnectionState.CONNECTED):
+                    status.state = state
+                    await pilot.pause()
+                    colors[state] = title.styles.color
+                calm = colors[ConnectionState.CONNECTED]
+                assert colors[ConnectionState.CHECKING] == calm
+                assert colors[ConnectionState.DEGRADED] != calm
+                assert colors[ConnectionState.DISCONNECTED] != calm
+                assert colors[ConnectionState.DEGRADED] != colors[ConnectionState.DISCONNECTED]
+
+    def test_the_connection_state_is_not_dimmed(self):
+        app = BenchApp(core_url="http://test:8000")
+        # Plain text: an operator name is never parsed as markup either.
+        content = app.format_title("title", "[red]state")
+        assert content.plain == "title — [red]state"
+        assert content.spans == []
+
     async def test_before_the_first_answer_the_header_claims_neither(self):
         app = BenchApp(core_url="http://test:8000")
         with _empty_case_bench(), patch.object(ConnectionStatus, "_check_health", AsyncMock()):

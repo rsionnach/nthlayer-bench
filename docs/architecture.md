@@ -39,7 +39,9 @@ src/nthlayer_bench/
                 # - operator (opensrm-4ohq): what core records as author of
                 #   notes and reviewer of rejects and approvals (the hash unless plain
                 #   text, opensrm-mww9); identity holds the name.
-                #   Header subtitle: the name, "(hashed)" when hashed.
+                #   Header subtitle: the connection state, then the
+                #   name, "(hashed)" when hashed. The title is coloured
+                #   while core is degraded or out of reach.
                 # - Lazy CoreAPIClient property (shared pool, single
                 #   instance per app run).
                 # - _on_exit_app closes client in try/finally so Textual
@@ -338,6 +340,8 @@ src/nthlayer_bench/
 - `test_app.py` — `_empty_case_bench()` context manager;
   TestConnectionStatus, TestReconnectBackoff (pure
   `_compute_next_interval` tests), TestConnectionStatusBackoffState,
+  TestConnectionInHeader (every screen's header, changes of state,
+  colours, an answer to the queue ending the backoff),
   TestBenchApp (creates, stores initial_case_id, closes client on
   exit, chains super on close error, exit without client, pushes
   CaseBenchScreen when no initial_case_id, pushes CaseDetailScreen on
