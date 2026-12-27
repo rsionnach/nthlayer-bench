@@ -398,6 +398,7 @@ async def test_a_dropped_approval_can_be_retried(detail, caplog):
 @pytest.mark.parametrize("lost", [
     {"side_effect": httpx.ReadError("dropped")},
     {"return_value": APIResult(ok=False, status_code=0, error="connection_failed")},  # timed out
+    {"return_value": APIResult(ok=False, status_code=504, error="gateway timeout")},
 ])
 async def test_a_note_core_did_not_confirm_is_sent_again_under_its_first_id(detail, lost):
     app, screen, pilot = detail
