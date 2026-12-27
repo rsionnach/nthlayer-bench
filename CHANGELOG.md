@@ -6,6 +6,21 @@ across the ecosystem under the v1.5 epic plan; we did not reconstruct phase-by-p
 git history because that history did not exist as commits at the time the work
 was being done. This narrative is the honest substitute.
 
+## [1.12.4](https://github.com/rsionnach/nthlayer-bench/compare/v1.12.3...v1.12.4) (2026-12-27)
+
+
+### Bug Fixes
+
+* opensrm-wawm show operator notes, keep text typed meanwhile ([278d710](https://github.com/rsionnach/nthlayer-bench/commit/278d71088d37f8499abea3e574a6f02d63cc0d0f))
+* opensrm-wawm.1 name operator notes in the post-incident review ([fe341d0](https://github.com/rsionnach/nthlayer-bench/commit/fe341d00753e8258c1e2753edb1de80879ccdf5e))
+* opensrm-wawm.1 name review entries by their own type ([a096999](https://github.com/rsionnach/nthlayer-bench/commit/a096999e85562f66205889d3b387b25bda14d584))
+* opensrm-wawm.1 one test of what a note is, for list and review ([e22f555](https://github.com/rsionnach/nthlayer-bench/commit/e22f5554ea9f52c36a24cf297b915d6f995d1e76))
+
+
+### Documentation
+
+* opensrm-wawm say which rows count as notes, and why ([3d3a590](https://github.com/rsionnach/nthlayer-bench/commit/3d3a590416ea6ca79db96cd819e68b6344348f70))
+
 ## [1.12.3](https://github.com/rsionnach/nthlayer-bench/compare/v1.12.2...v1.12.3) (2026-12-27)
 
 
