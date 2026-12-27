@@ -102,7 +102,8 @@ class ReasoningCapturePanel(PollingPanel, Vertical):
     def compose(self) -> ComposeResult:
         yield Static("Reasoning", id="notes-title", markup=False)
         yield VerticalScroll(id="notes-list")
-        yield Input(placeholder="Add a note (Enter to submit)…", id="note-input")
+        self._note_input = Input(placeholder="Add a note (Enter to submit)…", id="note-input")
+        yield self._note_input
         yield CoreText(id="status")
         yield CoreText(id="error")
 
@@ -266,8 +267,9 @@ class ReasoningCapturePanel(PollingPanel, Vertical):
 
     def _show_submit_error(self, error: Static, message: str) -> None:
         """Say how the last submit failed; "" when it did not. It stays while
-        its note is in the input, so a refresh does not wipe it."""
-        self._submit_error = message
+        its note is in the input. If the operator emptied the input during the
+        submit, the next refresh wipes it."""
+        self._submit_error = message if self._note_input.value else ""
         error.update(message)
 
     def on_input_changed(self, event: Input.Changed) -> None:

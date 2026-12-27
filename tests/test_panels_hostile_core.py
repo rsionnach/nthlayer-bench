@@ -397,3 +397,37 @@ async def test_a_dropped_note_keeps_the_text_and_says_so(detail):
     assert _error(panel) == ""
     await panel._refresh()
     assert _error(panel) == ""
+
+
+async def test_a_dropped_note_the_operator_already_deleted_leaves_no_lasting_error(detail):
+    _, screen, pilot = detail
+    panel = screen.query_one(ReasoningCapturePanel)
+    note = panel.query_one("#note-input")
+    note.value = "never mind"
+    await pilot.pause()
+
+    async def drop(*args, **kwargs):
+        note.value = ""
+        await pilot.pause()
+        raise httpx.ReadError("dropped")
+
+    with patch("nthlayer_bench.widgets.reasoning_capture.submit_operator_note", drop):
+        await panel._do_submit(note, "never mind")
+    assert "ReadError" in _error(panel)
+    await panel._refresh()
+    assert _error(panel) == ""
+
+
+async def test_a_panel_closed_during_a_submit_does_not_raise(detail):
+    _, screen, pilot = detail
+    panel = screen.query_one(ReasoningCapturePanel)
+    note = panel.query_one("#note-input")
+    note.value = "keep me"
+
+    async def drop(*args, **kwargs):
+        await panel.remove()
+        raise httpx.ReadError("dropped")
+
+    with patch("nthlayer_bench.widgets.reasoning_capture.submit_operator_note", drop):
+        await panel._do_submit(note, "keep me")
+    assert panel._submit_in_flight is False
