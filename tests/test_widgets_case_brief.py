@@ -210,7 +210,7 @@ async def test_widget_polls_at_configured_interval():
     """Acceptance criterion: panel refreshes every 5s. Verify the interval
     setting (we don't fast-forward 5s of wall-clock — the assertion is on
     the constant, not a timing race)."""
-    from nthlayer_bench.widgets.case_brief import REFRESH_SECONDS
+    from nthlayer_bench.widgets.polling import REFRESH_SECONDS
 
     assert REFRESH_SECONDS == 5.0
 

@@ -37,6 +37,7 @@ from nthlayer_common.api_client import CoreAPIClient
 from nthlayer_bench.sre.thresholds import (
     BreachingBound,
     describe_breaching_bound,
+    one_line,
     parse_breaching_bounds,
 )
 
@@ -90,9 +91,10 @@ class EscalationMonitor:
         """Fetch recent quality_breach verdicts and return new escalations.
 
         Returns an empty list on the first call (baseline establishment),
-        on connection errors, on empty results, and when no recent
-        verdicts cross the severity threshold. Failure modes never
-        propagate — toast notifications are best-effort, not load-bearing.
+        on an answer that is not ok, on empty results, and when no
+        recent verdicts cross the severity threshold. An error the client
+        does not turn into a result (httpx.ReadError) propagates: the app
+        says that alerts have stopped.
         """
         result = await client.get_verdicts(
             verdict_type="quality_breach", limit=self.poll_limit
@@ -161,7 +163,7 @@ def escalation_message(event: EscalationEvent) -> str:
     """The toast body: the verdict summary, then the first
     :data:`TOAST_BREACHING_ROWS` breaching rows of a threshold breach and a
     count of any others."""
-    lines = [event.summary or "(no summary)"]
+    lines = [one_line(event.summary or "(no summary)")]
     shown = event.breaching_bounds[:TOAST_BREACHING_ROWS]
     lines.extend(f"- {describe_breaching_bound(row)}" for row in shown)
     hidden = len(event.breaching_bounds) - len(shown)

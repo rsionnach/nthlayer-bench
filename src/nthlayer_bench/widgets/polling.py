@@ -1,0 +1,68 @@
+"""What every panel that polls core shares: the timer, the lock and the guard."""
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import logging
+
+from textual.css.query import NoMatches
+from textual.timer import Timer
+
+from nthlayer_bench.sre.thresholds import describe_exception
+
+logger = logging.getLogger(__name__)
+
+REFRESH_SECONDS = 5.0
+
+
+class PollingPanel:
+    """Mixin for a widget that shows something from core, refreshed on a timer.
+
+    List it before the widget class. The panel supplies ``_do_refresh``, which
+    fetches and shows, and ``_render_error``, which shows a message in its place.
+
+    Textual runs the mount and unmount handlers of every class a widget
+    inherits from, so a panel may have its own as well.
+    """
+
+    def __init__(self, *, refresh_seconds: float = REFRESH_SECONDS) -> None:
+        super().__init__()
+        self._refresh_seconds = refresh_seconds
+        self._timer: Timer | None = None
+        # A slow core can let the next tick fire while a refresh is still
+        # running. That tick is dropped, so that two never write to the same
+        # widgets.
+        self._refresh_lock = asyncio.Lock()
+
+    def on_mount(self) -> None:
+        self._timer = self.set_interval(self._refresh_seconds, self._refresh)
+        # The interval first fires a whole period from now; do not make the
+        # operator wait for it.
+        self.call_later(self._refresh)
+
+    def on_unmount(self) -> None:
+        if self._timer is not None:
+            self._timer.stop()
+            self._timer = None
+
+    async def _do_refresh(self) -> None:
+        raise NotImplementedError
+
+    def _render_error(self, message: str) -> None:
+        raise NotImplementedError
+
+    async def _refresh(self) -> None:
+        if self._refresh_lock.locked():
+            return
+        async with self._refresh_lock:
+            try:
+                await self._do_refresh()
+            except Exception as exc:
+                # An exception leaving a timer callback ends the app, and the
+                # same data would end it again on every relaunch. Say so here
+                # and let the next tick try again [opensrm-9t7p, opensrm-6ec6].
+                logger.exception("panel_refresh_failed panel=%s", type(self).__name__)
+                # The panel's own widgets are gone if it was closing.
+                with contextlib.suppress(NoMatches):
+                    # The log goes nowhere in a default run: say what it was.
+                    self._render_error(f"Refresh failed ({describe_exception(exc)}) — retrying.")

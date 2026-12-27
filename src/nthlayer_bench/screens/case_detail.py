@@ -15,6 +15,7 @@ proposal and close the case (opensrm-5rjv), ``a`` to approve it
 """
 from __future__ import annotations
 
+import logging
 import weakref
 from datetime import datetime, timezone
 from functools import partial
@@ -35,6 +36,7 @@ from nthlayer_bench.sre.remediation_approve import (
     INELIGIBLE_MESSAGES as APPROVE_INELIGIBLE_MESSAGES,
     RETRYABLE as APPROVE_RETRYABLE,
     ApproveOutcome,
+    ApproveResult,
     ApproveTarget,
     approve,
     build_approval_verdict,
@@ -46,14 +48,19 @@ from nthlayer_bench.sre.remediation_reject import (
     RETRYABLE,
     Ineligible,
     RejectOutcome,
+    RejectResult,
     RejectTarget,
     build_reject_override,
     load_reject_target,
     outcome_message,
     reject_and_close,
 )
+from nthlayer_bench.sre.thresholds import describe_exception
 from nthlayer_bench.widgets.case_brief import CaseBriefPanel
+from nthlayer_bench.widgets.core_text import CoreText
 from nthlayer_bench.widgets.reasoning_capture import ReasoningCapturePanel
+
+logger = logging.getLogger(__name__)
 
 
 # Cases with a decision (reject or approve) in flight, per app. App-level
@@ -199,8 +206,8 @@ class CaseDetailScreen(Screen):
         try:
             try:
                 target = await load_reject_target(self._client, self._case_id)
-            except BriefError as exc:
-                self.app.notify(f"Could not read the case: {exc}", severity="error", markup=False)
+            except Exception as exc:
+                self._report_unread(exc)
                 return
             if isinstance(target, Ineligible):
                 # Closed or overridden elsewhere since: a stored retry is stale.
@@ -244,6 +251,15 @@ class CaseDetailScreen(Screen):
                                      reviewer=self._operator())
         self._start_write(target, body)
 
+    def _report_unread(self, exc: Exception) -> None:
+        """Say why the case could not be read; nothing was sent to core."""
+        if isinstance(exc, BriefError):
+            reason = str(exc)
+        else:
+            logger.error("decision_read_failed", exc_info=exc)
+            reason = describe_exception(exc)
+        self.app.notify(f"Could not read the case: {reason}", severity="error", markup=False)
+
     def _start_write(self, target: RejectTarget, body: dict | None) -> None:
         """Hand the writes to an app worker; it releases the case's claim."""
         self.app.run_worker(self._write(target, body), group="reject-proposal-write")
@@ -251,7 +267,14 @@ class CaseDetailScreen(Screen):
     async def _write(self, target: RejectTarget, body: dict | None) -> None:
         app = self.app
         try:
-            result = await reject_and_close(self._client, target, body)
+            try:
+                result = await reject_and_close(self._client, target, body)
+            except Exception:
+                # Logged by reject_and_close. Core may have done part of it;
+                # the retry reads the case again to find out [opensrm-6ec6].
+                result = RejectResult(
+                    RejectOutcome.CASE_NOT_RESOLVED if target.override_recorded
+                    else RejectOutcome.UNREACHABLE)
             self.last_reject_outcome = result.outcome
             self._pending_reject = (target, body) if result.outcome in RETRYABLE else None
             severity, message = outcome_message(result)
@@ -279,8 +302,8 @@ class CaseDetailScreen(Screen):
         try:
             try:
                 target = await load_approve_target(self._client, self._case_id)
-            except BriefError as exc:
-                self.app.notify(f"Could not read the case: {exc}", severity="error", markup=False)
+            except Exception as exc:
+                self._report_unread(exc)
                 return
             if isinstance(target, Ineligible):
                 # Approved, rejected or closed since: a stored retry is stale.
@@ -323,7 +346,12 @@ class CaseDetailScreen(Screen):
     async def _approve_write(self, target: ApproveTarget, verdict: dict) -> None:
         app = self.app
         try:
-            result = await approve(self._client, target, verdict)
+            try:
+                result = await approve(self._client, target, verdict)
+            except Exception:
+                # Logged by approve. Core may have stored it: the retry sends
+                # the same verdict, which core keeps once [opensrm-6ec6].
+                result = ApproveResult(ApproveOutcome.UNREACHABLE)
             self.last_approve_outcome = result.outcome
             self._pending_approval = (
                 (target, verdict) if result.outcome in APPROVE_RETRYABLE else None)
@@ -337,7 +365,7 @@ class CaseDetailScreen(Screen):
         with Horizontal(id="body"):
             with Vertical(id="context-pane"):
                 yield Static("Case Context", id="context-title", markup=False)
-                yield Static(f"ID: {self._case_id}", id="context-id", markup=False)
+                yield CoreText(f"ID: {self._case_id}", id="context-id")
                 # Pass the app-shared write queue so the panel can
                 # enqueue offline-typed notes (Bead 9b). Falls back to
                 # legacy "keep input on error" behaviour if the app

@@ -1,0 +1,371 @@
+"""Every panel, screen and toast against what core may really send.
+
+Core's POST /verdicts checks that ``id``, ``type`` and ``created_at`` are
+non-blank strings and stores the rest as sent (nthlayer-core server.py,
+post_verdict and _missing_strings), so the shapes below are ones it returns.
+nthlayer-common's client turns the transport errors it knows into results,
+and lets others through (httpx.ReadError: core dropped the connection while
+answering).
+"""
+from __future__ import annotations
+
+import unicodedata
+from dataclasses import replace
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import httpx
+import pytest
+from nthlayer_common.api_client import APIResult
+from textual.app import App, ComposeResult
+from textual.widgets import Static
+
+from nthlayer_bench import widgets
+from nthlayer_bench.app import BenchApp, ConnectionState, ConnectionStatus
+from nthlayer_bench.screens.case_detail import CaseDetailScreen
+from nthlayer_bench.sre.remediation_approve import ApproveOutcome, load_approve_target
+from nthlayer_bench.sre.remediation_reject import RejectOutcome, load_reject_target
+from nthlayer_bench.widgets import (
+    CaseBenchPanel,
+    CaseBriefPanel,
+    CaseReviewPanel,
+    ReasoningCapturePanel,
+    SituationBoardPanel,
+)
+
+AT = "2026-12-27T01:00:00Z"
+# "[/red]" closes a tag nothing opened: read as markup, it raises.
+ESCAPES = "\x1b[2J \x9b2J \x1b]0;t\x07 \u202e [/red]"
+
+
+def _ok(data) -> APIResult:
+    return APIResult(ok=True, status_code=200, data=data)
+
+
+def _verdict(vid: str, vtype: str, **fields) -> dict:
+    return {"id": vid, "type": vtype, "created_at": AT, "service": "svc",
+            "subject": {"type": vtype}, "judgment": {"reasoning": "r"}, **fields}
+
+
+def _core(anchor: dict | None = None, *children: dict, **case) -> MagicMock:
+    """A core client holding one case with this verdict chain."""
+    anchor = anchor or _verdict("v-0", "quality_breach")
+    client = MagicMock()
+    case = {"id": "c-1", "kind": "breach", "created_at": AT, "service": "svc", "state": "pending",
+            "priority": "P1", "underlying_verdict": "v-0", **case}
+    chain = [anchor, *children]
+    client.get_case = AsyncMock(return_value=_ok(case))
+    client.get_cases = AsyncMock(return_value=_ok([case]))
+    client.get_verdict = AsyncMock(return_value=_ok(anchor))
+    client.get_descendants = AsyncMock(return_value=_ok(list(children)))
+    client.get_verdicts = AsyncMock(return_value=_ok(chain))
+    client.get_portfolio = AsyncMock(return_value=_ok(None))
+    client.get_assessments = AsyncMock(return_value=_ok([]))
+    return client
+
+
+def _broken(exc: Exception) -> MagicMock:
+    client = MagicMock()
+    for name in ("get_case", "get_cases", "get_verdict", "get_descendants", "get_verdicts",
+                 "get_portfolio", "get_assessments", "submit_verdict"):
+        setattr(client, name, AsyncMock(side_effect=exc))
+    return client
+
+
+PANELS = {
+    "queue": CaseBenchPanel,
+    "board": SituationBoardPanel,
+    "brief": lambda client: CaseBriefPanel(client, "c-1"),
+    "review": lambda client: CaseReviewPanel(client, "c-1"),
+    "notes": lambda client: ReasoningCapturePanel(client, "c-1"),
+}
+assert len(PANELS) == 5
+# A new panel belongs in PANELS too.
+assert len(PANELS) == len(widgets.__all__)
+
+
+class _Harness(App):
+    def __init__(self, panel) -> None:
+        super().__init__()
+        self._panel = panel
+
+    def compose(self) -> ComposeResult:
+        yield self._panel
+
+
+def _error(panel) -> str:
+    return str(panel.query_one("#error", Static).content)
+
+
+@pytest.mark.parametrize("name", PANELS)
+async def test_a_dropped_connection_is_shown_and_the_next_refresh_recovers(name, caplog):
+    client = _broken(httpx.ReadError("dropped\x1b[2J" + "x" * 5000))
+    panel = PANELS[name](client)
+    async with _Harness(panel).run_test() as pilot:
+        await pilot.pause()
+        await pilot.pause()
+        error = _error(panel)
+        assert "ReadError" in error and "dropped" in error
+        assert "\x1b" not in error
+        assert len(error) < 300
+        assert any(r.levelname == "ERROR" and r.exc_info[0] is httpx.ReadError
+                   for r in caplog.records)
+        panel._client = _core()
+        await panel._refresh()
+        assert _error(panel) == ""
+
+
+@pytest.mark.parametrize("name", PANELS)
+async def test_a_panel_that_closes_while_core_drops_the_connection_does_not_raise(name):
+    panel = PANELS[name](_core())
+    async with _Harness(panel).run_test() as pilot:
+        await pilot.pause()
+        await panel.remove()
+        panel._client = _broken(httpx.ReadError("dropped"))
+        await panel._refresh()
+
+
+TRIAGE = _verdict("v-1", "triage")
+SHAPES = {
+    "judgment is a string": (_verdict("v-0", "quality_breach", judgment="text"),),
+    "confidence is text": (
+        None, TRIAGE, _verdict("v-2", "correlation", judgment={"reasoning": "r", "confidence": "high"})),
+    "blast radius holds numbers": (
+        None, _verdict("v-1", "triage", metadata={"custom": {"blast_radius": [1, {"a": 2}]}})),
+    "blast radius is a number": (
+        None, _verdict("v-1", "triage", metadata={"custom": {"blast_radius": 7}})),
+    "metadata is a list": (None, _verdict("v-1", "triage", metadata=[1])),
+}
+assert len(SHAPES) == 5
+
+
+@pytest.mark.parametrize("shape", SHAPES)
+@pytest.mark.parametrize("name", PANELS)
+async def test_no_verdict_core_accepts_ends_the_app(name, shape):
+    """run_test re-raises whatever ended the app."""
+    panel = PANELS[name](_core(*SHAPES[shape]))
+    async with _Harness(panel).run_test() as pilot:
+        await pilot.pause()
+        await panel._refresh()
+        await pilot.pause()
+
+
+def _controls(text: str) -> list[str]:
+    """Characters a terminal acts on; a line break is the only one allowed."""
+    return [c for c in text if c != "\n" and unicodedata.category(c) in ("Cc", "Cf")]
+
+
+async def test_no_screen_passes_an_escape_sequence_to_the_terminal():
+    from nthlayer_bench.screens.case_review import CaseReviewScreen
+    from nthlayer_bench.screens.situation_board import SituationBoardScreen
+
+    e = ESCAPES
+    chain = [
+        _verdict("v-0", "quality_breach", service=e, subject={"type": "quality_breach", "summary": e},
+                 judgment={"reasoning": e}, metadata={"custom": {"severity": "high"}}),
+        _verdict("v-1", "triage", judgment={"reasoning": e},
+                 metadata={"custom": {"severity": 1, "blast_radius": [e]}}),
+        _verdict("v-2", "correlation", judgment={"reasoning": e, "confidence": 0.5}),
+        _verdict("v-3", "remediation", judgment={"reasoning": e},
+                 metadata={"custom": {"proposed_action": e, "target": e}}),
+        _verdict("v-4", "operator_note", judgment={"reasoning": e}, producer={"system": e}),
+    ]
+    client = _core(*chain, service=e, briefing=e)
+    app = BenchApp()
+    app._client = client
+    with patch.object(ConnectionStatus, "_check_health", AsyncMock()):
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            for screen in (app.screen, SituationBoardScreen(client), CaseDetailScreen(client, f"c{e}"),
+                           CaseReviewScreen(client, f"c{e}")):
+                if screen is not app.screen:
+                    await app.push_screen(screen)
+                await pilot.pause()
+                await pilot.pause()
+                texts = [str(w.content) for w in screen.query(Static)]
+                assert any("[2J" in text for text in texts), "the hostile text is not on this screen"
+                assert [c for text in texts for c in _controls(text)] == []
+
+
+async def test_a_line_break_from_core_cannot_forge_a_line_of_the_board():
+    forged = "x\n- forged"
+    client = _core(_verdict("v-0", "quality_breach",
+                            subject={"type": "quality_breach", "summary": forged}))
+    client.get_assessments = AsyncMock(return_value=_ok(
+        [{"id": "asm-1", "kind": "portfolio_status", "created_at": forged,
+          "data": {"total_services": 1}}]))
+    panel = SituationBoardPanel(client)
+    async with _Harness(panel).run_test() as pilot:
+        await pilot.pause()
+        await panel._refresh()
+        body = str(panel.query_one("#body", Static).content)
+        assert body.count("- forged") == 2, "not all of the forged text is on the board"
+        assert "- forged" not in body.split("\n")
+
+
+async def test_a_line_break_in_a_verdict_cannot_forge_a_line_of_the_review():
+    client = _core(None, _verdict("v-1", "triage", judgment={"reasoning": "x\n## Overrides"}))
+    panel = CaseReviewPanel(client, "c-1")
+    async with _Harness(panel).run_test() as pilot:
+        await pilot.pause()
+        await panel._refresh()
+        lines = str(panel.query_one("#body", Static).content).split("\n")
+        assert "## Overrides" not in lines
+
+
+# ------------------------------------------------------------------ #
+# The app: toasts and pollers                                          #
+# ------------------------------------------------------------------ #
+
+@pytest.fixture
+def quiet_app():
+    """The app with its own pollers held still, so that a test drives them."""
+    app = BenchApp()
+    app._client = _core()
+    with patch.object(ConnectionStatus, "_check_health", AsyncMock()):
+        yield app
+
+
+def _toasts(app) -> list[tuple[str, str, str]]:
+    return [(n.title, n.message, n.severity) for n in app._notifications]
+
+
+async def test_a_toast_is_plain_text(quiet_app):
+    async with quiet_app.run_test() as pilot:
+        await pilot.pause()
+        quiet_app.notify(f"[/red]{ESCAPES}\nsecond line", title=ESCAPES, severity="error")
+        await pilot.pause()  # a toast that parsed "[/red]" would end the app
+        ((title, message, severity),) = _toasts(quiet_app)
+        assert _controls(title) == _controls(message) == []
+        assert message.endswith("\nsecond line")
+        assert severity == "error"
+        assert not next(iter(quiet_app._notifications)).markup
+
+
+async def test_failing_breach_alerts_are_announced_once_until_they_recover(quiet_app):
+    async with quiet_app.run_test() as pilot:
+        await pilot.pause()
+        dropped = httpx.ReadError("dropped")
+        # conftest.py stubs poll for every test but the monitor's own.
+        with patch.object(quiet_app._escalation_monitor, "poll",
+                          AsyncMock(side_effect=[dropped, dropped, [], dropped])):
+            for _ in range(4):
+                await quiet_app._poll_escalations()
+        await pilot.pause()
+        assert [severity for _, _, severity in _toasts(quiet_app)] == ["error", "error"]
+
+
+async def test_a_failing_drain_does_not_end_the_app(quiet_app, caplog):
+    async with quiet_app.run_test() as pilot:
+        await pilot.pause()
+        quiet_app._write_queue = MagicMock()
+        quiet_app._write_queue.__len__.return_value = 1
+        quiet_app._write_queue.drain = AsyncMock(side_effect=RuntimeError("boom"))
+        await quiet_app._drain_write_queue()
+        assert any(r.exc_info and r.exc_info[0] is RuntimeError for r in caplog.records)
+
+
+@pytest.mark.parametrize(("exc", "logged"), [
+    (httpx.InvalidURL("bad"), True),
+    (RuntimeError("boom"), True),
+    (httpx.ConnectError("refused"), False),  # core is down: no news
+])
+async def test_a_health_check_that_raises_reads_as_no_connection_and_goes_on(exc, logged, caplog):
+    status = ConnectionStatus("http://test:8000")
+    with (
+        patch("nthlayer_bench.app.httpx.AsyncClient", side_effect=exc),
+        patch.object(status, "set_timer") as set_timer,
+    ):
+        await status._check_health()
+    assert status.state is ConnectionState.DISCONNECTED
+    set_timer.assert_called_once()
+    assert any(r.exc_info for r in caplog.records) is logged
+
+
+# ------------------------------------------------------------------ #
+# Reject, approve and notes: a connection dropped mid-answer           #
+# ------------------------------------------------------------------ #
+
+@pytest.fixture
+async def detail(quiet_app):
+    async with quiet_app.run_test() as pilot:
+        await pilot.pause()
+        screen = CaseDetailScreen(quiet_app._client, "c-1")
+        await quiet_app.push_screen(screen)
+        await pilot.pause()
+        yield quiet_app, screen, pilot
+
+
+@pytest.mark.parametrize(("answer", "reason", "logged"), [
+    ({"side_effect": httpx.ReadError("dropped")}, "ReadError: dropped", True),
+    ({"return_value": APIResult(ok=False, status_code=404, error="not_found")}, "c-1", False),
+])
+@pytest.mark.parametrize("key", ["x", "a"])
+async def test_a_failed_read_reports_and_frees_the_case(detail, caplog, key, answer, reason, logged):
+    app, screen, pilot = detail
+    caplog.clear()
+    screen._client = MagicMock(get_case=AsyncMock(**answer))
+    await pilot.press(key)
+    await pilot.pause()
+    ((_, message, severity),) = _toasts(app)
+    assert severity == "error"
+    assert message.endswith(reason)
+    assert any(r.exc_info for r in caplog.records) is logged
+    assert screen._claim_decision()  # not still held by the failed read
+
+
+def _core_with_a_proposal() -> MagicMock:
+    """Core holding a pending respond proposal, which x and a act on."""
+    proposal = _verdict(
+        "v-3", "remediation", producer={"system": "nthlayer-respond"},
+        judgment={"reasoning": "r", "confidence": 0.9}, outcome={"status": "pending"},
+        metadata={"custom": {"proposed_action": "rollback", "target": "svc"}})
+    return _core(None, proposal)
+
+
+@pytest.mark.parametrize(("override_recorded", "outcome"), [
+    (False, RejectOutcome.UNREACHABLE),
+    # Saying that core did not confirm the override would be wrong here.
+    (True, RejectOutcome.CASE_NOT_RESOLVED),
+])
+async def test_a_dropped_reject_can_be_retried(detail, override_recorded, outcome):
+    app, screen, pilot = detail
+    target = await load_reject_target(_core_with_a_proposal(), "c-1")
+    target = replace(target, override_recorded=override_recorded)
+    body = None if override_recorded else {"id": "override-v-3"}
+    dropped = AsyncMock(side_effect=httpx.ReadError("dropped"))
+    screen._client = MagicMock(apply_override=dropped, resolve_case=dropped)
+    assert screen._claim_decision()
+    await screen._write(target, body)
+    await pilot.pause()
+    assert screen.last_reject_outcome is outcome
+    assert screen._pending_reject == (target, body)
+    assert [severity for _, _, severity in _toasts(app)] == ["error"]
+    assert screen._claim_decision()
+
+
+async def test_a_dropped_approval_can_be_retried(detail):
+    app, screen, pilot = detail
+    target = await load_approve_target(_core_with_a_proposal(), "c-1")
+    verdict = {"id": "approval-v-3"}
+    screen._client = MagicMock(submit_verdict=AsyncMock(side_effect=httpx.ReadError("dropped")))
+    assert screen._claim_decision()
+    await screen._approve_write(target, verdict)
+    await pilot.pause()
+    assert screen.last_approve_outcome is ApproveOutcome.UNREACHABLE
+    assert screen._pending_approval == (target, verdict)
+    assert [severity for _, _, severity in _toasts(app)] == ["error"]
+    assert screen._claim_decision()
+
+
+async def test_a_dropped_note_keeps_the_text_and_says_so(detail):
+    _, screen, pilot = detail
+    panel = screen.query_one(ReasoningCapturePanel)
+    note = panel.query_one("#note-input")
+    note.value = "keep me"
+    with patch("nthlayer_bench.widgets.reasoning_capture.submit_operator_note",
+               AsyncMock(side_effect=httpx.ReadError("dropped"))):
+        await panel._do_submit(note, "keep me")
+    assert note.value == "keep me"
+    assert "ReadError" in _error(panel)
+    assert str(panel.query_one("#status", Static).content) == ""
+    assert panel._submit_in_flight is False

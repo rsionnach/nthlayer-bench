@@ -10,10 +10,10 @@ input so the operator can retry — never silently lose operator work.
 from __future__ import annotations
 
 import asyncio
+import logging
 
 from textual.app import ComposeResult
 from textual.containers import Vertical, VerticalScroll
-from textual.timer import Timer
 from textual.widgets import Input, Label, Static
 
 from nthlayer_common.api_client import CoreAPIClient
@@ -31,12 +31,15 @@ from nthlayer_bench.sre.reasoning_capture import (
     fetch_operator_notes,
     submit_operator_note,
 )
+from nthlayer_bench.sre.thresholds import describe_exception, one_line
 from nthlayer_bench.sre.write_queue import WriteQueue
+from nthlayer_bench.widgets.core_text import CoreText
+from nthlayer_bench.widgets.polling import REFRESH_SECONDS, PollingPanel
 
-REFRESH_SECONDS = 5.0
+logger = logging.getLogger(__name__)
 
 
-class ReasoningCapturePanel(Vertical):
+class ReasoningCapturePanel(PollingPanel, Vertical):
     """Compact reasoning-capture panel for the case-detail left pane."""
 
     DEFAULT_CSS = """
@@ -72,7 +75,7 @@ class ReasoningCapturePanel(Vertical):
         refresh_seconds: float = REFRESH_SECONDS,
         write_queue: WriteQueue | None = None,
     ) -> None:
-        super().__init__()
+        super().__init__(refresh_seconds=refresh_seconds)
         self._client = client
         self._case_id = case_id
         self._author = author
@@ -81,9 +84,6 @@ class ReasoningCapturePanel(Vertical):
         # ``author`` is ``own.recorded``: the screen passes the app's
         # recorded operator and its identity.
         self._own = own
-        self._refresh_seconds = refresh_seconds
-        self._timer: Timer | None = None
-        self._refresh_lock = asyncio.Lock()
         # In-flight write guard: operator double-clicking the submit
         # binding must not trigger two POSTs for the same text.
         self._submit_in_flight = False
@@ -102,25 +102,8 @@ class ReasoningCapturePanel(Vertical):
         yield Static("Reasoning", id="notes-title", markup=False)
         yield VerticalScroll(id="notes-list")
         yield Input(placeholder="Add a note (Enter to submit)…", id="note-input")
-        yield Static("", id="status", markup=False)
-        yield Static("", id="error", markup=False)
-
-    def on_mount(self) -> None:
-        self._timer = self.set_interval(self._refresh_seconds, self._refresh)
-        # Immediate first refresh so the operator sees existing notes
-        # without a 5s delay on screen entry.
-        self.call_later(self._refresh)
-
-    def on_unmount(self) -> None:
-        if self._timer is not None:
-            self._timer.stop()
-            self._timer = None
-
-    async def _refresh(self) -> None:
-        if self._refresh_lock.locked():
-            return
-        async with self._refresh_lock:
-            await self._do_refresh()
+        yield CoreText(id="status")
+        yield CoreText(id="error")
 
     async def _do_refresh(self) -> None:
         try:
@@ -223,6 +206,18 @@ class ReasoningCapturePanel(Vertical):
                 error.update(f"Submit failed: {exc}. Note kept — try again.")
                 status.update("")
                 return
+            except Exception as exc:
+                # An error common's client does not turn into a result, such
+                # as a connection dropped mid-answer. Core may have stored the
+                # note, so it is not queued: the operator can see whether it
+                # is in the feed before sending it again [opensrm-6ec6].
+                logger.exception("note_submit_failed")
+                error.update(
+                    f"Submit not confirmed ({describe_exception(exc)}). Note kept — "
+                    "check the list above before trying again."
+                )
+                status.update("")
+                return
             # Success: clear the input. Refresh fires below outside the
             # finally so the in-flight flag is cleared first — otherwise
             # the immediate refresh's lock check would race with the
@@ -296,4 +291,5 @@ class ReasoningCapturePanel(Vertical):
 
 
 def _format_note_line(note: OperatorNote, own: OperatorIdentity | None = None) -> str:
-    return f"[{note.created_at}] {note_author_label(note.author, own)}: {note.text}"
+    # One line: a line break in a note must not look like another note.
+    return one_line(f"[{note.created_at}] {note_author_label(note.author, own)}: {note.text}")

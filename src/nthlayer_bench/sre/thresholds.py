@@ -288,6 +288,17 @@ def one_line(value: object) -> str:
     )
 
 
+def plain_text(text: str) -> str:
+    """``text`` with control characters escaped as :func:`one_line` does, but
+    its line breaks kept: for text that has a widget or toast to itself."""
+    return "\n".join(one_line(line) for line in text.replace("\r\n", "\n").split("\n"))
+
+
+def describe_exception(exc: BaseException) -> str:
+    """What an unexpected exception was, short enough for an error line."""
+    return one_line(f"{type(exc).__name__}: {exc}")[:200]
+
+
 def format_value(value: object, *, seconds: bool = False) -> str:
     """A measured value or limit. A number prints with 12 significant
     digits, the precision the workers' breach summary uses, so a value

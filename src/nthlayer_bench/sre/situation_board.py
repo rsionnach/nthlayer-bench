@@ -281,7 +281,7 @@ def render_situation_board(view: SituationBoardView) -> str:
                     f"- Warning:   {p.warning}",
                     f"- Critical:  {p.critical}",
                     f"- Exhausted: {p.exhausted}",
-                    f"- Captured:  {p.captured_at}",
+                    f"- Captured:  {one_line(p.captured_at)}",
                 ]
             )
         )
@@ -294,7 +294,7 @@ def render_situation_board(view: SituationBoardView) -> str:
         for event in view.recent_breaches:
             severity = f"[{event.severity}] " if event.severity else ""
             breach_lines.append(
-                f"- `{event.created_at}` {severity}{event.service}: {event.summary}"
+                one_line(f"- `{event.created_at}` {severity}{event.service}: {event.summary}")
             )
             breach_lines.extend(
                 f"  - {describe_breaching_bound(row)}" for row in event.breaching_bounds

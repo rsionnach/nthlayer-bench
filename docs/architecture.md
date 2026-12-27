@@ -215,9 +215,10 @@ src/nthlayer_bench/
   frozenset{"high","critical"}, DEFAULT_POLL_LIMIT=20. Cold-start:
   first successful poll records baseline (`_seen_ids` populated) and
   returns [] — no replay spam on relaunch. Delta detection: `_seen_ids`
-  set grows unbounded (acceptable at v1.5 demo scale). Connection
-  failures swallowed (best-effort toasts, `_baseline_done` NOT set on
-  failure so a failed first poll doesn't suppress future events).
+  set grows unbounded (acceptable at v1.5 demo scale). An
+  answer that is not ok is skipped (`_baseline_done` NOT set, so a failed
+  first poll doesn't suppress future events); an error the client does
+  not turn into a result propagates to the app.
   `_to_escalation_event()` returns None for low-severity or
   malformed. Sorted newest-first by `(created_at, id)`. EscalationEvent
   dataclass (verdict_id, service, severity, summary, created_at,
@@ -259,7 +260,9 @@ src/nthlayer_bench/
   `parse_breaching_bounds(custom)` reads a threshold
   breach verdict's `metadata.custom.breaching_bounds` (rows `{bound,
   measured, limit[, segment]}`, workers `breach_readout`).
-  `one_line()` escapes control characters in author-chosen names.
+  `one_line()` escapes control characters, line breaks included;
+  `plain_text()` keeps the line breaks; `describe_exception()` is an
+  unexpected exception as a short line.
   Test fixtures: `tests/fixtures/threshold_producer_outputs.json`,
   written by `tests/fixtures/generate_threshold_fixtures.py` from the
   producers (run from nthlayer-workers).
@@ -278,35 +281,36 @@ src/nthlayer_bench/
 
 ### `widgets/`
 
+- `polling.py` — `PollingPanel`, the mixin every panel below lists before
+  its widget class: refresh on mount and every 5s (REFRESH_SECONDS),
+  skip-if-locked, timer stopped on unmount. An unexpected exception in
+  `_do_refresh` is logged and shown through `_render_error`, and the next
+  tick tries again [opensrm-6ec6].
+- `core_text.py` — `CoreText`, the Static for text from core: no markup,
+  control characters escaped, line breaks kept [opensrm-hqe8].
 - `case_bench.py` — CaseBenchPanel (Vertical): mounts in
   CaseBenchScreen; polls `fetch_case_bench` every 5s
   (REFRESH_SECONDS=5.0); ListView with priority-header ListItems
   (`PriorityHeader`) interleaved with case rows (`CaseRow`, which
   carries its CaseSummary); no widget id is made from a case id;
   `on_list_view_selected` skips priority-header rows silently; posts
-  `CaseSelected(summary)` message; `markup=False` on all data-bearing widgets; asyncio.Lock
-  skip-if-locked reentrant refresh guard; `on_unmount` stops timer;
-  `_format_row()` helper.
+  `CaseSelected(summary)` message; `_format_row()` helper.
 - `case_brief.py` — CaseBriefPanel (Vertical): mounts in case-detail
-  right pane; calls `build_paging_brief`; polls every 5s; asyncio.Lock
-  reentrant guard; `markup=False`; `_CAUSE_PLACEHOLDER` dict keyed by
-  BriefState; `on_unmount` stops timer; BriefError renders inline,
-  never crashes app.
+  right pane; calls `build_paging_brief`; `_CAUSE_PLACEHOLDER` dict
+  keyed by BriefState; BriefError renders inline.
 - `case_review.py` — CaseReviewPanel (VerticalScroll): calls
-  `build_post_incident_review`; polls every 5s; asyncio.Lock
-  reentrant guard; `markup=False`; inline BriefError; `on_unmount`
-  stops timer.
+  `build_post_incident_review`; BriefError renders inline.
 - `reasoning_capture.py` — ReasoningCapturePanel (Vertical): mounts in
-  case-detail left context pane; REFRESH_SECONDS=5.0; params: client,
+  case-detail left context pane; params: client,
   case_id, author, own (OperatorIdentity|None: names the operator's
   own notes via `note_author_label`, opensrm-ss3b), refresh_seconds,
   write_queue (WriteQueue|None).
   compose: Static #notes-title, VerticalScroll #notes-list, Input
-  #note-input, Static #status, Static #error. `call_later(_refresh)`
-  on mount for immediate first render; each refresh calls
+  #note-input, CoreText #status, CoreText #error. Each refresh calls
   `fetch_case()` (populates `_cached_case`) +
-  `fetch_operator_notes()`. asyncio.Lock reentrant guard.
-  `_render_notes` removes/remounts note Labels (markup=False), shows
+  `fetch_operator_notes()`.
+  `_render_notes` removes/remounts note Labels (markup=False, one line
+  each), shows
   "(no notes yet)" when empty. `_render_error` updates `#error`
   without clearing input or notes list. `on_input_submitted`: guards
   empty/whitespace, `_submit_in_flight` bool guard against
@@ -316,14 +320,13 @@ src/nthlayer_bench/
   CoreUnreachableError: if write_queue and `_cached_case` available,
   builds verdict via `build_operator_note_verdict` and enqueues
   (clears input, shows "queued" status), else legacy inline-error
-  path. `on_unmount` stops timer. Bench's first write path.
+  path; on an unexpected exception core may hold the note already, so it
+  is not queued: the text stays and the error says to check the list.
+  Bench's first write path.
 - `situation_board.py` — SituationBoardPanel (VerticalScroll): mounts
-  in SituationBoardScreen; polls `fetch_situation_board` every 5s;
-  `call_later(_refresh)` for immediate first render; two Static
-  children: `#body` and `#error` (both `markup=False` — breach
-  summaries embed LLM agent text); asyncio.Lock skip-if-locked
-  reentrant refresh guard; CoreUnreachableError → inline error;
-  SituationBoardError → inline error; `on_unmount` stops timer.
+  in SituationBoardScreen; calls `fetch_situation_board`; two CoreText
+  children, `#body` and `#error`; CoreUnreachableError and
+  SituationBoardError render inline.
 
 ## Test suite
 
@@ -563,10 +566,15 @@ viewing.
 - Cold-start semantics: first successful poll establishes baseline and
   returns [] — operator is not spammed with every breach in history on
   relaunch.
-- Connection failures swallowed entirely: toasts are best-effort;
-  operator already has inline-error UX on primary panels;
-  `_baseline_done` NOT set on failure so a failed first poll doesn't
-  suppress real future events.
+- An answer that is not ok is skipped silently: the operator already has
+  inline-error UX on primary panels; `_baseline_done` NOT set on failure
+  so a failed first poll doesn't suppress real future events.
+- An unexpected exception is logged and announced with one toast until a
+  poll works again: no panel would show that alerts have stopped
+  [opensrm-6ec6].
+- `BenchApp.notify` shows every toast as plain text with control
+  characters escaped; the breach summary is one line, so that it cannot
+  forge a breaching row [opensrm-hqe8].
 - `ESCALATION_SEVERITIES = frozenset{"high", "critical"}` —
   low-severity breaches stay off the toast queue; only "wake up and
   look" events surface.
@@ -678,7 +686,8 @@ opensrm-5rjv, 2026-12-12.
   `CLOSED` and WARNING otherwise, in one format: case id, remediation id,
   outcome, resolve-only flag, `core_reason` (core's words only) and `exc`
   (the exception type when the attempt raised, which logs outcome
-  `exception` and re-raises). A missing override body raises ValueError
+  `exception` and re-raises; the screen then offers the retry, as for an
+  override or approval core did not confirm [opensrm-6ec6]). A missing override body raises ValueError
   unlogged: nothing reached core. The
   Bench configures no log handler, so where that lands is the embedder's
   choice, as for `write_queue` and `escalation`.

@@ -7,6 +7,7 @@ operator shown in the header, the escalation toasts and the write queue.
 from __future__ import annotations
 
 import asyncio
+import logging
 from enum import Enum
 
 import httpx
@@ -14,6 +15,7 @@ from textual.app import App, ComposeResult
 from textual.containers import Container
 from textual.content import Content
 from textual.reactive import reactive
+from textual.notifications import SeverityLevel
 from textual.timer import Timer
 from textual.widgets import Footer, Header, Static
 
@@ -30,7 +32,10 @@ from nthlayer_bench.sre.operator_identity import (
     OperatorIdentity,
     operator_identity,
 )
+from nthlayer_bench.sre.thresholds import describe_exception, one_line, plain_text
 from nthlayer_bench.sre.write_queue import WriteQueue
+
+logger = logging.getLogger(__name__)
 
 # Notification poller cadence — the operator gets a toast within ~5s of
 # a high/critical breach landing on core. Matches the brief/review/bench
@@ -144,7 +149,11 @@ class ConnectionStatus(Static):
                     # rather than disconnected. Keep poll cadence at BASE
                     # so operators see the recovery quickly.
                     self._consecutive_failures = 0
-        except (httpx.RequestError, OSError):
+        except Exception as exc:
+            # Whatever went wrong, core did not answer. An exception leaving
+            # a timer callback ends the app [opensrm-6ec6].
+            if not isinstance(exc, (httpx.RequestError, OSError)):
+                logger.exception("health_check_failed")
             self.state = ConnectionState.DISCONNECTED
             self._consecutive_failures += 1
 
@@ -215,6 +224,8 @@ class BenchApp(App):
         # poll is still awaiting; without the lock both would observe
         # the same _seen_ids snapshot and dispatch the same toast twice.
         self._escalation_lock = asyncio.Lock()
+        # True from a poll that failed unexpectedly until one that does not.
+        self._escalations_failing = False
         # Write queue for operator notes that couldn't be submitted
         # because core was unreachable. The drain timer below replays
         # them; 409 conflict detection drops duplicates cleanly.
@@ -308,6 +319,22 @@ class BenchApp(App):
         connection state, which has to be readable."""
         return Content(f"{title} — {sub_title}")
 
+    def notify(
+        self,
+        message: str,
+        *,
+        title: str = "",
+        severity: SeverityLevel = "information",
+        timeout: float | None = None,
+        markup: bool = False,
+    ) -> None:
+        """Show a toast as plain text. Most quote text from core, so ``markup``
+        is ignored and control characters are escaped [opensrm-hqe8]."""
+        super().notify(
+            plain_text(message), title=one_line(title), severity=severity,
+            timeout=timeout, markup=False,
+        )
+
     def _show_connection(self, state: ConnectionState) -> None:
         """Put the connection state in the header every screen carries.
 
@@ -333,9 +360,24 @@ class BenchApp(App):
         if self._escalation_lock.locked():
             return
         async with self._escalation_lock:
-            events = await self._escalation_monitor.poll(self.client)
-            for event in events:
-                self._notify_escalation(event)
+            try:
+                events = await self._escalation_monitor.poll(self.client)
+                for event in events:
+                    self._notify_escalation(event)
+            except Exception as exc:
+                # An exception leaving a timer callback ends the app
+                # [opensrm-6ec6]. No panel shows that alerts have stopped, so
+                # say it, but once: this runs every few seconds.
+                logger.exception("escalation_poll_failed")
+                if not self._escalations_failing:
+                    self.notify(
+                        f"New breaches may not be announced ({describe_exception(exc)}). Retrying.",
+                        title="Breach alerts",
+                        severity="error",
+                    )
+                self._escalations_failing = True
+            else:
+                self._escalations_failing = False
 
     async def _drain_write_queue(self) -> None:
         """Try to replay any queued operator-note submissions.
@@ -349,7 +391,12 @@ class BenchApp(App):
         """
         if len(self._write_queue) == 0:
             return
-        result = await self._write_queue.drain(self.client)
+        try:
+            result = await self._write_queue.drain(self.client)
+        except Exception:
+            # The notes stay queued, and the notes panel counts them.
+            logger.exception("write_queue_drain_failed")
+            return
         if result.submitted > 0:
             plural = "s" if result.submitted != 1 else ""
             self.notify(
