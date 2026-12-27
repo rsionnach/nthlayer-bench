@@ -268,7 +268,7 @@ async def test_concurrent_drain_skipped_via_lock():
 
 @pytest.mark.parametrize(("answer", "reason"), [
     ({"return_value": APIResult(ok=False, status_code=0, error="connection_failed")}, "unreachable"),
-    ({"return_value": APIResult(ok=False, status_code=500, error="disk\n\x1b[2J" + "x" * 500)}, "disk"),
+    ({"return_value": APIResult(ok=False, status_code=500, error="disk\n\x1b[2J" + "x" * 500)}, "status=500"),
     ({"side_effect": httpx.ReadError("dropped")}, "ReadError"),
 ])
 async def test_a_kept_note_holds_why_and_logs_it_once(caplog, answer, reason):

@@ -152,8 +152,9 @@ class WriteQueue:
                 # distinguish permanent 4xx from transient 5xx — the
                 # operator can manually clear the input if a sticky
                 # error builds up.
+                # The status goes first: a gateway's error can be a whole page.
                 self._kept(item, "core unreachable" if result.status_code == 0
-                           else one_line(f"{result.error} (status={result.status_code})")[:200])
+                           else one_line(f"status={result.status_code}: {result.error}")[:200])
                 still_pending.append(item)
 
             self._pending = still_pending
