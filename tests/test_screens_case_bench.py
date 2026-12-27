@@ -107,11 +107,7 @@ async def test_selecting_case_pushes_case_detail_screen():
             await pilot.pause()
             await pilot.pause()
             list_view = screen.query_one("#case-list", ListView)
-            case_index = next(
-                i for i, child in enumerate(list_view.children)
-                if child.id == "case-case-target"
-            )
-            list_view.index = case_index
+            list_view.index = 1  # row 0 is the P1 header
             list_view.action_select_cursor()
             await pilot.pause()
             await pilot.pause()

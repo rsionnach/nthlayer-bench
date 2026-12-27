@@ -28,12 +28,13 @@ nthlayer-bench -V                                  # print version
 
 The first cut establishes the connection model and the shell:
 
-- `BenchApp` — Textual app; Header / Footer / status bar / main container.
-- `ConnectionStatus` widget — polls `GET /health` every 5 s.
+- `BenchApp` — Textual app; Header / Footer / main container.
+- Connection state in the header of every screen — `ConnectionStatus`
+  polls `GET /health` every 5 s, backing off to 60 s while core is down.
+  - **CHECKING** — no answer yet; the first check runs as soon as Bench starts.
   - **CONNECTED** — core returned 200.
   - **DEGRADED** — core returned a non-200 (still reachable, but unhealthy).
   - **DISCONNECTED** — `httpx.RequestError` / `OSError` (network-level failure).
-- Initial check fires immediately on mount via `call_later` so operators don't see a "checking..." flash.
 
 Subsequent v1.5 work (Phase 4 of the [v1.5 epic plan](https://github.com/rsionnach/opensrm/blob/main/docs/superpowers/plans/2026-04-21-nthlayer-v1.5-epic-tree.md)) adds:
 
