@@ -319,8 +319,8 @@ src/nthlayer_bench/
   `fetch_case()` (populates `_cached_case`) +
   `fetch_operator_notes()`.
   `_render_notes` mounts a Label per new note (markup=False, one line
-  each) and rebuilds the list only when a shown line changed, so a
-  refresh does not move the reader [opensrm-mya5]. The list is anchored:
+  each) and changes the others in place, so a refresh does not move the
+  reader [opensrm-mya5]. The list is anchored:
   it shows the newest note until the reader scrolls away. "(no notes yet)"
   when empty. `_render_error` updates `#error`
   without clearing input or notes list. `on_input_submitted`: guards
@@ -329,7 +329,7 @@ src/nthlayer_bench/
   `_do_submit`: try/finally always clears `_submit_in_flight`; clears
   the input once the note is stored or queued, unless other text was typed
   there meanwhile (`_clear_submitted`). On failure `_submit_failed` keeps
-  the note: in the input, or, if other text is there, in the error; on
+  the note: in the input, or, if other text is there, in `_unsaved`; on
   CoreUnreachableError: if write_queue and `_cached_case` available,
   builds verdict via `build_operator_note_verdict` and enqueues
   (shows "Pending submission"), else legacy inline-error
@@ -562,8 +562,9 @@ persisted to core as `operator_note` verdicts.
   spawn, cleared in try/finally — prevents double-POST on rapid Enter
   presses.
 - On submit failure the note is never lost [opensrm-ga2a]: it stays in the
-  input, goes back into one emptied meanwhile, or is shown in the error
-  when the operator has typed something else there.
+  input or goes back into one emptied meanwhile. If the operator has typed
+  something else there, it is shown below every error (`_unsaved`) and goes
+  back into the input once the next note is stored or queued.
 - One malformed note does not hide the others: a field of the wrong type
   reads as missing.
 - `_render_error()` does not clear the notes list: stale notes are

@@ -591,6 +591,13 @@ async def test_the_list_opens_at_the_newest_note_and_stays_where_it_is_put():
             assert panel.query(".note-line").first() is first
             assert box.scroll_offset.y == 5  # someone reading is left alone
 
+            # One that was queued comes late, and sorts between two others.
+            notes.insert(38, _note("vrd-late", "late"))
+            await panel._refresh()
+            await pilot.pause()
+            assert _shown(panel) == [note.text for note in notes]
+            assert box.scroll_offset.y == 5
+
             box.scroll_end(animate=False)
             await pilot.pause()
             notes.append(_note("vrd-41", "n41"))
@@ -657,3 +664,77 @@ async def test_a_refused_note_is_kept_or_shown(failure, typed, left, said):
             assert note.value == left
             assert said in message
             assert ("Note kept" in message) == (left.strip() == "first note")
+
+
+@pytest.mark.asyncio
+async def test_an_unsaved_note_outlives_the_text_typed_over_it():
+    """Only the panel still holds it, so clearing the input, a refresh, a
+    failed refresh and another submit must each leave it on screen."""
+    panel = ReasoningCapturePanel(AsyncMock(), "case-123")
+    answer = asyncio.Event()
+    refused = {"first", "second"}
+
+    async def submit(_client, _case_id, text, **_kwargs):
+        await answer.wait()
+        if text in refused:
+            raise ReasoningCaptureError("refused")
+
+    def error() -> str:
+        return str(panel.query_one("#error").content)
+
+    async def send(text: str, typed_meanwhile: str) -> None:
+        answer.clear()
+        note.value = text
+        await note.action_submit()
+        await pilot.pause()
+        note.value = typed_meanwhile
+        answer.set()
+        await pilot.pause()
+
+    with _core_notes([]), patch(
+        "nthlayer_bench.widgets.reasoning_capture.submit_operator_note", new=submit
+    ):
+        async with _Harness(panel).run_test() as pilot:
+            await pilot.pause()
+            note = panel.query_one("#note-input", Input)
+            await send("first", "second")
+            await send("second", "third")
+            assert "first" in error() and "second" in error()
+
+            note.value = ""
+            await pilot.pause()
+            assert "first" in error() and "second" in error()
+            assert len(error().splitlines()) == 2  # no blank line above them
+            panel._render_error("Core unreachable — retrying.")
+            assert "first" in error() and "second" in error()
+
+            # Each comes back once the input is free, oldest first.
+            await send("third", "third")
+            assert note.value == "first"
+            assert "first" not in error() and "second" in error()
+            refused.clear()
+            await send("first", "")
+            assert note.value == "second"
+            await panel._refresh()
+            await pilot.pause()
+            assert "second" not in error() and "not saved" in error()
+
+            note.value = ""  # the operator does not want it after all
+            await pilot.pause()
+            assert (note.value, error()) == ("", "")
+
+
+@pytest.mark.asyncio
+async def test_an_unsaved_note_typed_again_is_not_unsaved_twice():
+    panel = ReasoningCapturePanel(AsyncMock(), "case-123")
+    panel._unsaved = ["first"]
+    with _core_notes([]), patch(
+        "nthlayer_bench.widgets.reasoning_capture.submit_operator_note", new=AsyncMock()
+    ):
+        async with _Harness(panel).run_test() as pilot:
+            await pilot.pause()
+            note = panel.query_one("#note-input", Input)
+            note.value = "first"
+            await note.action_submit()
+            await pilot.pause()
+            assert (note.value, str(panel.query_one("#error").content)) == ("", "")
