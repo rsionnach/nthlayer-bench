@@ -144,7 +144,9 @@ src/nthlayer_bench/
   "resolved". `severity` from latest triage
   `metadata.custom.severity` (int only, never fabricated).
   `_is_outcome_resolution()` checks the top-level `type` (core's
-  to_dict child), `subject.type` and `verdict_type`. `VerdictAccuracy`: 5 `override_*` fields
+  to_dict child), `subject.type` and `verdict_type`; such rows and
+  operator notes (`is_operator_note()`) get no accuracy row. `_role()`: an
+  entry is named by its own `type`. `VerdictAccuracy`: 5 `override_*` fields
   (override_by, override_at, override_action, override_reasoning,
   override_original_action); all-None when no override. render emits
   `## Overrides` section when any accuracy record has `override_by`
@@ -321,10 +323,11 @@ src/nthlayer_bench/
   empty/whitespace, `_submit_in_flight` bool guard against
   double-submit, spawns `asyncio.create_task(_do_submit)`.
   `_do_submit`: try/finally always clears `_submit_in_flight`; clears
-  `input.value` on success, keeps input text on failure; on
+  the input once the note is stored or queued, unless other text was typed
+  there meanwhile (`_clear_submitted`), keeps it on failure; on
   CoreUnreachableError: if write_queue and `_cached_case` available,
   builds verdict via `build_operator_note_verdict` and enqueues
-  (clears input, shows "queued" status), else legacy inline-error
+  (shows "Pending submission"), else legacy inline-error
   path. A note that was sent but not confirmed (`NoteNotConfirmedError`)
   is queued as the verdict that was sent: core keeps one copy per id.
   Bench's first write path.
@@ -489,8 +492,8 @@ Migrated from `nthlayer-respond/feat/opensrm-0rg-cli`
 - `_is_outcome_resolution()` checks the top-level `type` (core 4.2.0+
   writes its children with common's `to_dict`, `subject.type` `custom`),
   `subject.type` and `verdict_type`; such rows get no accuracy row.
-  Neither do operator notes, which decide nothing. An entry's role is its
-  own `type`; its `subject.type` says only what it is about (`evaluation`
+  Neither do operator notes (`is_operator_note()`), which decide nothing.
+- An entry's role (`_role()`) is its own `type`; its `subject.type` says only what it is about (`evaluation`
   for a breach, `custom` for a note or an approval) [opensrm-wawm.1].
 - `worked`/`to_improve` classification: confirmed → worked,
   overridden → to_improve; `partial`/`superseded`/`expired`/None

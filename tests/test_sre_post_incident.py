@@ -604,8 +604,9 @@ async def test_a_row_typed_outcome_resolution_anywhere_is_not_a_decision():
 @pytest.mark.parametrize("subject_type", ["custom", "evaluation"])
 @pytest.mark.asyncio
 async def test_an_operator_note_is_never_scored(subject_type):
-    """A note decides nothing, so it has no outcome to wait for. The notes
-    panel lists both of these, by the same test."""
+    """A note decides nothing, so it has no outcome to wait for. Bench writes
+    ``custom``; ``evaluation`` shows that the subject type does not matter, as
+    it does not to the notes panel (is_operator_note)."""
     note = to_dict(build_operator_note_verdict(_case(), "looks like the deploy"))
     note["subject"]["type"] = subject_type
     client = _make_client(case=_case(), anchor=_anchor(), descendants=[note])

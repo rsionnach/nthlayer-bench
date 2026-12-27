@@ -132,8 +132,9 @@ async def fetch_operator_notes(
 
 
 def is_operator_note(verdict: dict) -> bool:
-    """Whether ``verdict``, as core returns it, is an operator note. A row that
-    carries the type only on ``subject.type`` counts too."""
+    """Whether ``verdict``, as core returns it, is an operator note: by its
+    ``type``. A row that says so on ``subject.type`` counts too, whatever its
+    type is. That is defensive: no known producer writes one."""
     return "operator_note" in (
         verdict.get("type"), (verdict.get("subject") or {}).get("type")
     )

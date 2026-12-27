@@ -150,17 +150,17 @@ async def test_fetch_filters_to_operator_notes_only():
 
 @pytest.mark.asyncio
 async def test_fetch_lists_a_note_whose_type_is_on_the_subject():
-    """A row that carries the type only on ``subject.type`` is still a note.
+    """A row that says it is a note on ``subject.type`` is one, whatever its type.
     No producer writes one (common's Subject refuses the type); core would
     take it, since post_verdict reads only id, type and created_at."""
-    legacy = _operator_note_verdict(verdict_id="vrd-legacy", text="legacy shape")
-    legacy["type"] = "evaluation"
-    legacy["subject"]["type"] = "operator_note"
-    client = _make_client(case=_case(), descendants=[legacy])
+    odd = _operator_note_verdict(verdict_id="vrd-odd", text="odd shape")
+    odd["type"] = "evaluation"
+    odd["subject"]["type"] = "operator_note"
+    client = _make_client(case=_case(), descendants=[odd])
 
     notes = await fetch_operator_notes(client, "case-123")
 
-    assert [n.verdict_id for n in notes] == ["vrd-legacy"]
+    assert [n.verdict_id for n in notes] == ["vrd-odd"]
 
 
 @pytest.mark.asyncio
