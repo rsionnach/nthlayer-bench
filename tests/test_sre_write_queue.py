@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 from unittest.mock import AsyncMock
 
+import httpx
 import pytest
 from nthlayer_common.api_client import APIResult, CoreAPIClient
 from nthlayer_common.verdicts import create as verdict_create
@@ -263,3 +264,24 @@ async def test_concurrent_drain_skipped_via_lock():
     first_result = await first
     assert first_result.submitted == 1
     assert len(q) == 0
+
+
+@pytest.mark.parametrize(("answer", "reason"), [
+    ({"return_value": APIResult(ok=False, status_code=0, error="connection_failed")}, "unreachable"),
+    ({"return_value": APIResult(ok=False, status_code=500, error="disk\n\x1b[2J" + "x" * 500)}, "disk"),
+    ({"side_effect": httpx.ReadError("dropped")}, "ReadError"),
+])
+async def test_a_kept_note_holds_why_and_logs_it_once(caplog, answer, reason):
+    q = WriteQueue()
+    q.enqueue(_verdict("a"), "case-1")
+    assert q.last_error == ""
+    client = AsyncMock(spec=CoreAPIClient)
+    client.submit_verdict = AsyncMock(**answer)
+    await q.drain(client)
+    await q.drain(client)
+    assert reason in q.last_error
+    assert "\n" not in q.last_error and "\x1b" not in q.last_error and len(q.last_error) <= 200
+    assert len([r for r in caplog.records if r.name == "nthlayer_bench.sre.write_queue"]) == 1
+    client.submit_verdict = AsyncMock(return_value=APIResult(ok=True, status_code=201))
+    await q.drain(client)
+    assert q.last_error == ""

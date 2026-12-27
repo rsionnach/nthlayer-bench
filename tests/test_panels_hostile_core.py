@@ -399,6 +399,8 @@ async def test_a_dropped_approval_can_be_retried(detail, caplog):
     {"side_effect": httpx.ReadError("dropped")},
     {"return_value": APIResult(ok=False, status_code=0, error="connection_failed")},  # timed out
     {"return_value": APIResult(ok=False, status_code=504, error="gateway timeout")},
+    # What the client returns when its retry of that 504 is rate limited.
+    {"return_value": APIResult(ok=False, status_code=429, error="slow down")},
 ])
 async def test_a_note_core_did_not_confirm_is_sent_again_under_its_first_id(detail, lost):
     app, screen, pilot = detail
@@ -416,6 +418,20 @@ async def test_a_note_core_did_not_confirm_is_sent_again_under_its_first_id(deta
     assert len(app.write_queue) == 0
     ((first,), _), ((again,), _) = submit.call_args, app._client.submit_verdict.call_args
     assert first["id"] == again["id"]
+
+
+async def test_a_note_core_keeps_failing_to_store_says_why(detail):
+    app, screen, pilot = detail
+    panel = screen.query_one(ReasoningCapturePanel)
+    note = panel.query_one("#note-input")
+    note.value = "send me"
+    app._client.submit_verdict = AsyncMock(
+        return_value=APIResult(ok=False, status_code=500, error="internal_error"))
+    await panel._do_submit(note, "send me")
+    await app._drain_write_queue()
+    await panel._refresh()
+    assert app.write_queue.last_error in str(panel.query_one("#status", Static).content)
+    assert "500" in app.write_queue.last_error
 
 
 async def test_a_note_whose_case_could_not_be_read_stays_until_it_is_dealt_with(detail):

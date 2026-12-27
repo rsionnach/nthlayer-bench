@@ -287,8 +287,9 @@ async def submit_operator_note(
     # the client's whose answer was lost.
     if result.ok or result.status_code == 409:
         return operator_note_from_verdict(verdict, case_id)
-    # A 5xx may come from a gateway that gave up on a core that stored it.
-    if result.status_code == 0 or result.status_code >= 500:
+    # A 5xx may come from a gateway that gave up on a core that stored it. So
+    # may a 429: the client retries, and returns only the last answer.
+    if result.status_code in (0, 429) or result.status_code >= 500:
         raise NoteNotConfirmedError(result.detail or {"error": result.error}, verdict)
     raise ReasoningCaptureError(
         f"submit_verdict failed: {result.error} (status={result.status_code})"

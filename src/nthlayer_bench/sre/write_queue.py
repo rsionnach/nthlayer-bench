@@ -37,6 +37,7 @@ from nthlayer_common.api_client import CoreAPIClient
 from nthlayer_common.verdicts import Verdict
 
 from nthlayer_bench.sre.reasoning_capture import submit_operator_note_verdict
+from nthlayer_bench.sre.thresholds import describe_exception, one_line
 
 logger = logging.getLogger(__name__)
 
@@ -51,6 +52,8 @@ class PendingNote:
     # disk-backed store. Unused in v1.5 — flagged here so a future
     # reader doesn't drop it as dead weight.
     enqueued_at: datetime
+    # Why the last replay did not store it; "" before the first.
+    last_error: str = ""
 
 
 @dataclass
@@ -88,6 +91,17 @@ class WriteQueue:
             )
         )
 
+    @property
+    def last_error(self) -> str:
+        """Why the oldest queued note is still here; "" if not yet known."""
+        return self._pending[0].last_error if self._pending else ""
+
+    def _kept(self, item: PendingNote, error: str) -> None:
+        # A drain runs every few seconds: log a failure once, not each time.
+        if error != item.last_error:
+            logger.warning("write_queue_note_kept verdict_id=%s error=%s", item.verdict.id, error)
+        item.last_error = error
+
     def pending(self) -> list[PendingNote]:
         """Snapshot of currently queued items. Returned list is a
         defensive copy — mutating it doesn't affect the queue."""
@@ -120,10 +134,7 @@ class WriteQueue:
                     # Defensive: any unexpected exception keeps the item
                     # queued so it can be replayed on the next cycle. The
                     # operator's note isn't lost.
-                    logger.warning(
-                        "write_queue_drain_unexpected_exception verdict_id=%s exc=%s",
-                        item.verdict.id, exc,
-                    )
+                    self._kept(item, describe_exception(exc))
                     still_pending.append(item)
                     continue
 
@@ -141,6 +152,8 @@ class WriteQueue:
                 # distinguish permanent 4xx from transient 5xx — the
                 # operator can manually clear the input if a sticky
                 # error builds up.
+                self._kept(item, "core unreachable" if result.status_code == 0
+                           else one_line(f"{result.error} (status={result.status_code})")[:200])
                 still_pending.append(item)
 
             self._pending = still_pending

@@ -303,7 +303,9 @@ class ReasoningCapturePanel(PollingPanel, Vertical):
                 status.update("")
         else:
             plural = "s" if pending != 1 else ""
-            status.update(f"Pending submission{plural}: {pending}")
+            error = self._write_queue.last_error
+            why = f" ({error})" if error else ""
+            status.update(f"Pending submission{plural}: {pending}{why}")
 
 
 def _format_note_line(note: OperatorNote, own: OperatorIdentity | None = None) -> str:

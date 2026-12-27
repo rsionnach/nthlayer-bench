@@ -271,8 +271,9 @@ src/nthlayer_bench/
   appends `PendingNote`; `pending()` returns defensive copy;
   `drain(client)` skip-if-locked (`_drain_lock`), replays all pending,
   201→submitted/drop, 409→duplicates/drop, other errors keep queued,
-  unexpected exceptions keep queued (BLE001 broad catch, logs
-  warning). Stable verdict IDs at enqueue time
+  unexpected exceptions keep queued (BLE001 broad catch). A kept note
+  holds why (`last_error`, logged when it changes); the notes panel shows
+  the oldest note's beside the pending count. Stable verdict IDs at enqueue time
   (build_operator_note_verdict called once before queuing) make 409
   reply idempotent. In-memory only — no persistence across restarts
   (v2 deferred). `PendingNote(verdict, case_id, enqueued_at)`,
