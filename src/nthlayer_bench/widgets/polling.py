@@ -37,15 +37,21 @@ class PollingPanel:
         self._logged_failure = ""
 
     def on_mount(self) -> None:
-        self._timer = self.set_interval(self._refresh_seconds, self._refresh)
+        self._timer = self.set_interval(self._refresh_seconds, self.refresh_soon)
         # The interval first fires a whole period from now; do not make the
         # operator wait for it.
-        self.call_later(self._refresh)
+        self.call_later(self.refresh_soon)
 
     def on_unmount(self) -> None:
         if self._timer is not None:
             self._timer.stop()
             self._timer = None
+
+    def refresh_soon(self) -> None:
+        """Refresh without waiting for it. In a worker: awaited in the panel's
+        own message loop, a slow read would hold up every key and message until
+        core answered [opensrm-is3o]. Closing the panel cancels it."""
+        self.run_worker(self._refresh(), group="refresh")
 
     async def _do_refresh(self) -> None:
         raise NotImplementedError
@@ -60,7 +66,7 @@ class PollingPanel:
             try:
                 await self._do_refresh()
             except Exception as exc:
-                # An exception leaving a timer callback ends the app, and the
+                # An exception leaving a worker ends the app, and the
                 # same data would end it again on every relaunch. Say so here
                 # and let the next tick try again [opensrm-9t7p, opensrm-6ec6].
                 failure = describe_exception(exc)

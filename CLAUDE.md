@@ -44,7 +44,8 @@ operator work.
    lock and returns immediately if the lock is held. Do not block on
    the lock. A panel gets this from `PollingPanel` (`widgets/polling.py`),
    with the guard that keeps an unexpected exception from ending the app:
-   one that leaves a timer callback or a worker does.
+   one that leaves a timer callback or a worker does. It reads in a worker:
+   a read awaited in a panel's own message loop holds up its keys.
 
 5. **`severity` is `int` only, never fabricated.** When extracting
    severity from `metadata.custom.severity`, return None on any
