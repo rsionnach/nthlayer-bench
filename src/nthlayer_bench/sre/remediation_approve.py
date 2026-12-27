@@ -94,18 +94,19 @@ class ApproveTarget:
     service: str | None
 
 
-def _approves(child: Any, remediation_id: str) -> bool:
-    """Whether ``child`` is an approval of ``remediation_id`` as respond
-    reads one (workers ``approval._is_approval_of``): any producer."""
-    if not isinstance(child, dict) or nonempty_str(child.get("id")) is None:
-        return False
-    if child.get("type") != APPROVAL:
-        return False
-    parents = child.get("parent_ids")
-    if not isinstance(parents, list) or remediation_id not in parents:
-        return False
-    judgment = child.get("judgment")
-    return isinstance(judgment, dict) and judgment.get("action") == APPROVE
+def approved_ids(row: Any) -> list[str]:
+    """The verdicts ``row`` approves, as respond reads an approval (workers
+    ``approval._is_approval_of``): its parents, whoever produced it. Empty
+    when it is not an approval."""
+    if not isinstance(row, dict) or nonempty_str(row.get("id")) is None:
+        return []
+    if row.get("type") != APPROVAL:
+        return []
+    judgment = row.get("judgment")
+    if not isinstance(judgment, dict) or judgment.get("action") != APPROVE:
+        return []
+    parents = row.get("parent_ids")
+    return [p for p in parents if isinstance(p, str)] if isinstance(parents, list) else []
 
 
 def _respond_reads_pending(verdict: dict) -> bool:
@@ -137,7 +138,7 @@ def approve_target(
         # Reversed (rejected, by the Bench or anyone) or settled.
         return Ineligible.NOT_PENDING
     remediation_id = remediation["id"]
-    if any(_approves(row, remediation_id) for row in chain):
+    if any(remediation_id in approved_ids(row) for row in chain):
         return Ineligible.ALREADY_APPROVED
     return ApproveTarget(
         case_id=case_id,

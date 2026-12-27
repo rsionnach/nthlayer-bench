@@ -1,0 +1,139 @@
+"""Tests for ``TrackRecordScreen`` and the way to it and from it."""
+from __future__ import annotations
+
+import asyncio
+from datetime import datetime, timedelta, timezone
+from unittest.mock import AsyncMock, patch
+
+import pytest
+from track_record_fixtures import Core, ago, ok, proposal, rejection
+
+from nthlayer_bench.app import BenchApp, ConnectionStatus
+from nthlayer_bench.screens.case_bench import CaseBenchScreen
+from nthlayer_bench.screens.case_detail import CaseDetailScreen
+from nthlayer_bench.screens.track_record import TrackRecordScreen
+from nthlayer_bench.sre.brief import CoreUnreachableError
+from nthlayer_bench.widgets.track_record import TrackRecordPanel
+
+FIND = "nthlayer_bench.screens.track_record.find_case_id"
+CASE = {"id": "case-1", "kind": "incident", "priority": "P2", "state": "resolved",
+        "created_at": ago(hours=1).isoformat(), "underlying_verdict": "p", "service": "payment-api"}
+
+
+def _app() -> BenchApp:
+    """The Bench over a core with one rejected proposal, just made."""
+    now = datetime.now(timezone.utc)
+    core = Core(proposal("p", made=now - timedelta(hours=1)),
+                rejection("p", at=now - timedelta(minutes=5)), cases=(CASE,))
+    core.get_case = AsyncMock(return_value=ok(CASE))
+    core.get_verdict = AsyncMock(return_value=ok(core.rows[0]))
+    core.get_descendants = AsyncMock(return_value=ok([]))
+    core.aclose = AsyncMock()
+    app = BenchApp()
+    app._client = core
+    return app
+
+
+@pytest.fixture(autouse=True)
+def _no_health_check():
+    with patch.object(ConnectionStatus, "_check_health", AsyncMock()):
+        yield
+
+
+async def _open(pilot) -> None:
+    await pilot.pause()
+    await pilot.press("t")
+    await pilot.pause()
+    await pilot.pause()
+
+
+async def test_t_opens_the_track_record_over_the_queue():
+    app = _app()
+    async with app.run_test() as pilot:
+        await _open(pilot)
+        assert isinstance(app.screen, TrackRecordScreen)
+        assert len(app.screen.query(TrackRecordPanel)) == 1
+
+
+@pytest.mark.parametrize("key", ["escape", "q"])
+async def test_escape_and_q_go_back_to_the_queue(key):
+    app = _app()
+    async with app.run_test() as pilot:
+        await _open(pilot)
+        await pilot.press(key)
+        await pilot.pause()
+        assert isinstance(app.screen, CaseBenchScreen)
+
+
+async def test_r_changes_the_range():
+    app = _app()
+    async with app.run_test() as pilot:
+        await _open(pilot)
+        with patch.object(TrackRecordPanel, "next_range") as next_range:
+            await pilot.press("r")
+        next_range.assert_called_once_with()
+
+
+async def test_enter_opens_the_rejected_proposal_s_case():
+    app = _app()
+    async with app.run_test() as pilot:
+        await _open(pilot)
+        await pilot.press("enter")
+        await pilot.pause()
+        await pilot.pause()
+        assert isinstance(app.screen, CaseDetailScreen)
+        assert app.screen.case_id == "case-1"
+
+
+@pytest.mark.parametrize(("lookup", "severity"), [
+    (AsyncMock(return_value=None), "warning"),
+    (AsyncMock(side_effect=CoreUnreachableError({"error": "x"})), "error"),
+    (AsyncMock(side_effect=RuntimeError("bug")), "error"),
+])
+async def test_a_case_that_cannot_be_opened_is_a_toast_and_the_screen_stays(lookup, severity):
+    app = _app()
+    async with app.run_test() as pilot:
+        await _open(pilot)
+        with patch(FIND, new=lookup), patch.object(app, "notify") as notify:
+            await pilot.press("enter")
+            await pilot.pause()
+            await pilot.pause()
+        assert isinstance(app.screen, TrackRecordScreen)
+        assert [call.kwargs["severity"] for call in notify.call_args_list] == [severity]
+
+
+async def test_two_enters_open_the_case_once():
+    release = asyncio.Event()
+
+    async def lookup(_client, _proposal):
+        await release.wait()
+        return "case-1"
+
+    app = _app()
+    async with app.run_test() as pilot:
+        await _open(pilot)
+        with patch(FIND, new=lookup):
+            await pilot.press("enter", "enter")
+            release.set()
+            await pilot.pause()
+            await pilot.pause()
+        assert [type(s) for s in app.screen_stack[-2:]] == [TrackRecordScreen, CaseDetailScreen]
+
+
+async def test_a_lookup_that_ends_after_the_operator_left_opens_nothing():
+    release = asyncio.Event()
+
+    async def lookup(_client, _proposal):
+        await release.wait()
+        return "case-1"
+
+    app = _app()
+    async with app.run_test() as pilot:
+        await _open(pilot)
+        with patch(FIND, new=lookup):
+            await pilot.press("enter")
+            await pilot.press("escape")
+            release.set()
+            await pilot.pause()
+            await pilot.pause()
+        assert isinstance(app.screen, CaseBenchScreen)

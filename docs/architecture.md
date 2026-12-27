@@ -74,7 +74,8 @@ src/nthlayer_bench/
   guard skips push if topmost screen is already CaseDetailScreen for
   same case_id; deferred import of CaseDetailScreen; 's' binding →
   `action_open_situation_board` → pushes SituationBoardScreen
-  (deferred import).
+  (deferred import); 't' → `action_open_track_record` → pushes
+  TrackRecordScreen, likewise.
 - `case_detail.py` — CaseDetailScreen: two-pane layout (36-col context
   pane + CaseBriefPanel right pane). Left pane: Static "Case Context",
   Static `case_id`, live `ReasoningCapturePanel(client, case_id,
@@ -101,6 +102,11 @@ src/nthlayer_bench/
   dashboard; pushed from CaseBenchScreen via `s`; escape/q →
   `pop_screen`; composes SituationBoardPanel. Never constructs its own
   CoreAPIClient.
+- `track_record.py` — TrackRecordScreen: pushed from CaseBenchScreen via
+  `t`; escape/q → `pop_screen`; r → `TrackRecordPanel.next_range`;
+  `TrackRecordPanel.ProposalSelected` → `find_case_id` in an exclusive
+  worker, then pushes CaseDetailScreen (a toast when there is no case or
+  core does not answer; nothing when the operator has left meanwhile).
 
 ### `sre/` (pure async, no Textual)
 
@@ -133,6 +139,11 @@ src/nthlayer_bench/
   every other author, the role label, `UNKNOWN_AUTHOR` (a note with no
   author) and a missing identity show as stored (the label is shared by
   every unnamed operator).
+  `SIMULATORS`, `is_simulator(reviewer)`, `reviewer_label(reviewer)`
+  (opensrm-7hdo): the reviewer ids that are programs standing in for an
+  operator, and the name shown for a decision's reviewer, with
+  "(simulated)" after a simulator's. Used by the post-incident review
+  (timeline and overrides) and the track record.
 - `post_incident.py` — `build_post_incident_review(client, case_id) ->
   PostIncidentReview`; `render_post_incident_review(review) -> str`.
   Chronological timeline (asc by `created_at`, ties by `verdict_id`).
@@ -182,6 +193,7 @@ src/nthlayer_bench/
 - `remediation_proposal.py` — what the reject and the approve share:
   `respond_proposal(case, chain) -> Proposal | Ineligible`,
   `load_case_chain(client, case_id)`, `Ineligible`, `is_pending`,
+  `proposed_action(verdict)` (None unless it is a proposal of respond's),
   `proposal_confidence`, and `core_reason` (core's refusal as one capped,
   escaped line).
 - `remediation_approve.py` — `load_approve_target(client, case_id) ->
@@ -190,7 +202,14 @@ src/nthlayer_bench/
   (the `POST /verdicts` dict); `approve(client, target, verdict) ->
   ApproveResult`; `outcome_message`, `INELIGIBLE_MESSAGES` (approve's
   own wording), `OUTCOME_MESSAGES`, `RETRYABLE`, `describe_approval`,
-  `approval_id`.
+  `approval_id`, `approved_ids(row)` (the verdicts an approval names).
+- `track_record.py` — `fetch_track_record(client, range_=Range.DAY, *,
+  now=None) -> TrackRecord(range, proposals, counted_since)`, one
+  `ProposalRecord` per proposal; pure counts over them: `tally`,
+  `by_action`, `confident_rejected(threshold=CONFIDENT)`;
+  `find_case_id(client, proposal)`; `render_track_record`,
+  `rejected_line`. TrackRecordError(BriefError). Design under
+  "Per-feature design".
 - `situation_board.py` — `fetch_situation_board(client,
   breach_limit=10, now=None, stale_after=STALE_AFTER_SECONDS)
   -> SituationBoardView`;
@@ -292,7 +311,8 @@ src/nthlayer_bench/
 
 - `polling.py` — `PollingPanel`, the mixin every panel below lists before
   its widget class: refresh on mount and every 5s (REFRESH_SECONDS),
-  skip-if-locked, timer stopped on unmount. An unexpected exception in
+  in a worker (`refresh_soon`, so a slow read holds up no key,
+  opensrm-is3o), skip-if-locked, timer stopped on unmount. An unexpected exception in
   `_do_refresh` is logged (once while it lasts) and shown through `_render_error`, and the next
   tick tries again [opensrm-6ec6].
 - `core_text.py` — `CoreText`, the Static for text from core: no markup,
@@ -342,6 +362,10 @@ src/nthlayer_bench/
   in SituationBoardScreen; calls `fetch_situation_board`; two CoreText
   children, `#body` and `#error`; CoreUnreachableError and
   SituationBoardError render inline.
+- `track_record.py` — TrackRecordPanel (Vertical): the counts as text in
+  `#body`, the confident and rejected proposals as a ListView,
+  `#rejected`, whose cursor stays on its proposal across a refresh.
+  Refreshes every 30 s; `next_range()`.
 
 ## Test suite
 
@@ -374,7 +398,7 @@ src/nthlayer_bench/
   and `test_screens_approve_proposal.py` drive the reject and approve
   flows through CaseDetailScreen).
 - `core_read.py`, `threshold_fixtures.py`, `remediation_fixtures.py`,
-  `respond_read.py` — fixture helpers traced to core, to respond (its
+  `track_record_fixtures.py`, `respond_read.py` — fixture helpers traced to core, to respond (its
   `read_decision`, copied from nthlayer-workers 5.4.0) and to the
   producers, not to bench.
 - `test_sre_*.py` — one file per SRE logic module; defensive guards
@@ -812,6 +836,32 @@ health roll-up, recent quality breaches, and active case queue.
   operator doesn't wait 5s for the dashboard to populate.
 - Navigation: CaseBenchScreen 's' → push SituationBoardScreen; escape
   → pop back to bench.
+
+### `track_record` — what became of respond's proposals (opensrm-c7ix)
+
+Totals, counts by action, and the proposals respond was confident in that
+an operator rejected, over the last 24 hours, 7 days or all time.
+
+- A proposal is a remediation verdict of respond's with a
+  `proposed_action`; respond's escalations have none and are not counted.
+- Its decision is read as core returns it: `derived.reversed` is rejected,
+  also after an approval; an approval child is approved; a pending outcome
+  is waiting. Any other outcome is "settled otherwise", named only when
+  there is one.
+- Core has no filter for an approval's parent and no cursor. Remediations
+  and approvals are listed separately, newest first, paged by
+  `created_before` (inclusive, so pages overlap and rows are kept by id),
+  and joined on `parent_ids`. A refresh reads at most `MAX_PAGES` of
+  `PAGE` each. Past that it counts only the proposals made after the point
+  it reached in both lists, and says so (`counted_since`): a proposal
+  whose approval may be unread is never shown as waiting.
+- A verdict does not name its case. `find_case_id` looks for the case
+  anchored on the proposal or one of its ancestors.
+- Simulated and human decisions share one track record for now (Rob,
+  2026-12-16). The screen says how many a simulator made and that a
+  simulator's approval rate says nothing more about the proposals.
+  `ProposalRecord.simulated` and counts over any list of rows leave room
+  to split them.
 
 ## Runtime dependencies
 

@@ -1,0 +1,190 @@
+"""Tests for ``nthlayer_bench.widgets.track_record.TrackRecordPanel``."""
+from __future__ import annotations
+
+import asyncio
+from unittest.mock import AsyncMock, patch
+
+import pytest
+from textual.app import App, ComposeResult
+from textual.widgets import Label, ListView, Static
+from track_record_fixtures import NOW, ago
+
+from nthlayer_bench.sre.brief import CoreUnreachableError
+from nthlayer_bench.sre.track_record import (
+    Decision,
+    ProposalRecord,
+    Range,
+    TrackRecord,
+    TrackRecordError,
+)
+from nthlayer_bench.widgets.track_record import TrackRecordPanel
+
+FETCH = "nthlayer_bench.widgets.track_record.fetch_track_record"
+
+
+def _rejected(vid: str, minutes: int = 0, **fields) -> ProposalRecord:
+    return ProposalRecord(**{
+        "verdict_id": vid, "service": "payment-api", "action": "rollback", "confidence": 0.9,
+        "created_at": ago(hours=1), "decision": Decision.REJECTED, "reviewer": "alice",
+        "decided_at": ago(minutes=minutes), **fields})
+
+
+def _record(*proposals: ProposalRecord, range_: Range = Range.DAY) -> TrackRecord:
+    return TrackRecord(range=range_, proposals=proposals)
+
+
+class _Harness(App):
+    def __init__(self) -> None:
+        super().__init__()
+        self.panel = TrackRecordPanel(AsyncMock(), refresh_seconds=3600)
+        self.selected: list[ProposalRecord] = []
+
+    def compose(self) -> ComposeResult:
+        yield self.panel
+
+    def on_track_record_panel_proposal_selected(self, event) -> None:
+        self.selected.append(event.proposal)
+
+
+def _ids(panel: TrackRecordPanel) -> list[str]:
+    return [row.proposal.verdict_id for row in panel.query_one("#rejected", ListView).children]
+
+
+def _text(panel: TrackRecordPanel, selector: str) -> str:
+    return str(panel.query_one(selector, Static).content)
+
+
+async def test_the_list_holds_the_confident_rejected_and_nothing_else():
+    record = _record(_rejected("old", 9), _rejected("new", 1), _rejected("unsure", confidence=0.2),
+                     _rejected("approved", decision=Decision.APPROVED))
+    app = _Harness()
+    with patch(FETCH, new=AsyncMock(return_value=record)):
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            await pilot.pause()
+            assert _ids(app.panel) == ["new", "old"]
+            assert "(2)" in _text(app.panel, "#rejected-title")
+            assert _text(app.panel, "#body")
+
+
+async def test_enter_selects_the_proposal_under_the_cursor():
+    app = _Harness()
+    with patch(FETCH, new=AsyncMock(return_value=_record(_rejected("a", 1), _rejected("b", 2)))):
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            await pilot.pause()
+            app.panel.query_one("#rejected").focus()
+            await pilot.press("down", "enter")
+            assert [p.verdict_id for p in app.selected] == ["b"]
+
+
+async def test_a_refresh_keeps_the_cursor_on_its_proposal():
+    fetch = AsyncMock(return_value=_record(_rejected("a", 1), _rejected("b", 2)))
+    app = _Harness()
+    with patch(FETCH, new=fetch):
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            await pilot.pause()
+            rejected = app.panel.query_one("#rejected", ListView)
+            rejected.index = 1
+            rows = list(rejected.children)
+            await app.panel._refresh()
+            assert list(rejected.children) == rows  # nothing changed: not rebuilt
+
+            fetch.return_value = _record(_rejected("n", 0), _rejected("a", 1), _rejected("b", 2))
+            await app.panel._refresh()
+            assert (_ids(app.panel), rejected.index) == (["n", "a", "b"], 2)
+
+            fetch.return_value = _record(_rejected("n", 0), _rejected("a", 1))
+            await app.panel._refresh()
+            assert rejected.index == 0  # its proposal left the range
+
+            fetch.return_value = _record()
+            await app.panel._refresh()
+            assert _ids(app.panel) == []
+
+
+@pytest.mark.parametrize("failure", [
+    CoreUnreachableError({"error": "x"}), TrackRecordError("get_verdicts failed"), RuntimeError("bug")])
+async def test_a_failed_refresh_says_so_and_keeps_the_last_counts(failure):
+    fetch = AsyncMock(return_value=_record(_rejected("a")))
+    app = _Harness()
+    with patch(FETCH, new=fetch):
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            await pilot.pause()
+            body = _text(app.panel, "#body")
+            assert _text(app.panel, "#error") == ""
+
+            fetch.side_effect = failure
+            await app.panel._refresh()
+            assert _text(app.panel, "#error")
+            assert (_text(app.panel, "#body"), _ids(app.panel)) == (body, ["a"])
+
+            fetch.side_effect = None
+            await app.panel._refresh()
+            assert _text(app.panel, "#error") == ""
+
+
+async def test_next_range_reads_the_next_range_and_says_it_is_reading():
+    release = asyncio.Event()
+    release.set()
+    asked: list[Range] = []
+
+    async def fetch(_client, range_):
+        asked.append(range_)
+        await release.wait()
+        return _record(range_=range_)
+
+    app = _Harness()
+    with patch(FETCH, new=fetch):
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            await pilot.pause()
+            release.clear()
+            app.panel.next_range()
+            await pilot.pause()
+            assert Range.WEEK.label in _text(app.panel, "#status")
+            release.set()
+            await pilot.pause()
+            await pilot.pause()
+            assert _text(app.panel, "#status") == ""
+            assert asked == [Range.DAY, Range.WEEK]
+
+
+async def test_a_range_picked_during_a_read_is_the_one_shown():
+    """The read in flight holds the lock, so the pick's own refresh is dropped."""
+    release = asyncio.Event()
+    asked: list[Range] = []
+
+    async def fetch(_client, range_):
+        asked.append(range_)
+        await release.wait()
+        return _record(_rejected(range_.name), range_=range_)
+
+    app = _Harness()
+    with patch(FETCH, new=fetch):
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            assert asked == [Range.DAY]
+            app.panel.next_range()
+            app.panel.next_range()
+            await pilot.pause()
+            with patch.object(app.panel, "_render_record", wraps=app.panel._render_record) as shown:
+                release.set()
+                await pilot.pause()
+                await pilot.pause()
+            assert asked == [Range.DAY, Range.ALL]
+            assert [call.args[0].range for call in shown.call_args_list] == [Range.ALL]
+
+
+async def test_text_from_core_is_not_read_as_markup():
+    hostile = "[/red][bold]x"
+    app = _Harness()
+    with patch(FETCH, new=AsyncMock(return_value=_record(_rejected("a", service=hostile, action=hostile)))):
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            await pilot.pause()
+            assert hostile in _text(app.panel, "#body")
+            assert hostile in str(app.panel.query_one("#rejected Label", Label).content)
+            assert NOW.strftime("%H:%M") in str(app.panel.query_one("#rejected Label", Label).content)

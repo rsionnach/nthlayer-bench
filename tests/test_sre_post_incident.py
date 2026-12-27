@@ -14,6 +14,7 @@ from nthlayer_common.api_client import APIResult, CoreAPIClient
 
 from core_read import core_read, outcome_child, read_all
 from threshold_fixtures import breach_verdict
+from track_record_fixtures import approval, proposal, rejection
 from nthlayer_common.verdicts.models import VALID_VERDICT_TYPES, Override
 from nthlayer_common.verdicts.serialise import to_dict
 
@@ -26,6 +27,7 @@ from nthlayer_bench.sre.post_incident import (
     VerdictAccuracy,
     _build_accuracy,
     _role,
+    _verdict_to_entry,
     build_post_incident_review,
     render_post_incident_review,
 )
@@ -1033,3 +1035,34 @@ class TestMutationStyleOverride:
         output = render_post_incident_review(review)
         assert "operator-hash" in output
         assert "vrd-empty-role" in output
+
+
+# -- a simulator's decisions (opensrm-7hdo) -----------------------------------
+
+@pytest.mark.parametrize(("decide", "role"), [
+    (approval, "approval"), (rejection, "outcome_resolution")])
+@pytest.mark.parametrize(("reviewer", "simulator"), [
+    ("nthlayer-sim", "nthlayer-sim"), ("alice", None)])
+async def test_the_review_marks_a_decision_a_simulator_made(decide, role, reviewer, simulator):
+    rows = read_all([_anchor(), proposal("p", parents=("vrd-anchor-001",)), decide("p", by=reviewer)])
+    client = _make_client(case=_case(), anchor=rows[0], descendants=rows[1:])
+
+    review = await build_post_incident_review(client, "case-123")
+
+    assert {e.role: e.simulator for e in review.timeline if e.role in ("remediation", role)} == {
+        "remediation": None, role: simulator}
+    text = render_post_incident_review(review)
+    named = [line for line in text.split("\n") if "nthlayer-sim" in line]
+    assert all("nthlayer-sim (simulated)" in line for line in named)
+    # The timeline names it, and for a reject the overrides section too.
+    assert len(named) == ((1 if role == "approval" else 2) if simulator else 0)
+
+
+@pytest.mark.parametrize("role", ["approval", "outcome_resolution"])
+@pytest.mark.parametrize("fields", [
+    {"metadata": "x", "outcome": "x"},
+    {"metadata": {"custom": ["nthlayer-sim"]}, "outcome": {"override": ["nthlayer-sim"]}},
+    {"metadata": {"custom": {"reviewer": ["nthlayer-sim"]}}, "outcome": {"override": {"by": 7}}},
+])
+def test_a_decision_with_no_readable_reviewer_names_no_simulator(role, fields):
+    assert _verdict_to_entry({"id": "d", "type": role, **fields}).simulator is None

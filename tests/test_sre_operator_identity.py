@@ -14,9 +14,11 @@ from nthlayer_bench.sre import (
     DEFAULT_OPERATOR,
     OPERATOR_ENV,
     OperatorIdentity,
+    is_simulator,
     note_author_label,
     operator_identity,
     resolve_operator,
+    reviewer_label,
 )
 
 
@@ -166,3 +168,22 @@ _LABEL = OperatorIdentity(DEFAULT_OPERATOR, DEFAULT_OPERATOR)
 ])
 def test_note_author_label(author, own, shown):
     assert note_author_label(author, own) == shown
+
+
+# -- a simulator's decisions (opensrm-7hdo) -----------------------------------
+
+@pytest.mark.parametrize(("reviewer", "simulated"), [
+    ("nthlayer-sim", True),
+    ("operator", False),
+    ("alice", False),
+    ("nthlayer-simon", False),
+    (None, False),
+    (["nthlayer-sim"], False),
+])
+def test_only_a_known_simulator_id_is_a_simulator(reviewer, simulated):
+    assert is_simulator(reviewer) is simulated
+
+
+def test_a_simulator_is_never_named_as_a_person():
+    assert reviewer_label("nthlayer-sim") == "nthlayer-sim (simulated)"
+    assert reviewer_label("alice") == "alice"

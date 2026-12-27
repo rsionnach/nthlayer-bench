@@ -34,6 +34,9 @@ OPERATOR_ENV = "NTHLAYER_OPERATOR"
 # What the note feed shows for a note core returned with no author
 # (reasoning_capture._to_operator_note); it names no one either.
 UNKNOWN_AUTHOR = "unknown"
+# Reviewers that are programs standing in for an operator, not people: Night
+# Shift's simulated operator [opensrm-7hdo]. The Bench marks their decisions.
+SIMULATORS = frozenset({"nthlayer-sim"})
 
 
 def resolve_operator(flag: str | None, environ: Mapping[str, str]) -> str:
@@ -102,3 +105,13 @@ def note_author_label(author: str, own: OperatorIdentity | None) -> str:
             and author == own.recorded):
         return f"{own.name} (you)"
     return author
+
+
+def is_simulator(reviewer: object) -> bool:
+    """Whether a decision's recorded reviewer is a known simulator."""
+    return isinstance(reviewer, str) and reviewer in SIMULATORS
+
+
+def reviewer_label(reviewer: str) -> str:
+    """How the Bench names who decided: a simulator never reads as a person."""
+    return f"{reviewer} (simulated)" if is_simulator(reviewer) else reviewer

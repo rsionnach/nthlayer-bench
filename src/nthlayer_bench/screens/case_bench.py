@@ -22,11 +22,12 @@ class CaseBenchScreen(Screen):
 
     # The bench is the home view — no "q → pop_screen" binding (that
     # would land the operator on the empty-app Static). The app-level
-    # "q → quit" binding is what 'q' should do here. The 's' binding
-    # pushes the situation board (system dashboard); operator pops back
-    # to the bench from there with escape.
+    # "q → quit" binding is what 'q' should do here. The 's' and 't'
+    # bindings push the situation board and the track record; operator pops
+    # back to the bench from there with escape.
     BINDINGS = [
         Binding("s", "open_situation_board", "Situation board"),
+        Binding("t", "open_track_record", "Track record"),
     ]
 
     def __init__(self, client: CoreAPIClient) -> None:
@@ -69,3 +70,9 @@ class CaseBenchScreen(Screen):
         # cycles.
         from nthlayer_bench.screens.situation_board import SituationBoardScreen
         self.app.push_screen(SituationBoardScreen(self._client))
+
+    def action_open_track_record(self) -> None:
+        """Push the track-record screen on top of the bench."""
+        # Deferred import: as for the situation board.
+        from nthlayer_bench.screens.track_record import TrackRecordScreen
+        self.app.push_screen(TrackRecordScreen(self._client))

@@ -9,8 +9,10 @@ answering).
 """
 from __future__ import annotations
 
+import asyncio
 import unicodedata
 from dataclasses import replace
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -33,6 +35,7 @@ from nthlayer_bench.widgets import (
     CaseReviewPanel,
     ReasoningCapturePanel,
     SituationBoardPanel,
+    TrackRecordPanel,
 )
 
 REAL_POLL = EscalationMonitor.poll
@@ -81,8 +84,9 @@ PANELS = {
     "brief": lambda client: CaseBriefPanel(client, "c-1"),
     "review": lambda client: CaseReviewPanel(client, "c-1"),
     "notes": lambda client: ReasoningCapturePanel(client, "c-1"),
+    "track record": TrackRecordPanel,
 }
-assert len(PANELS) == 5
+assert len(PANELS) == 6
 # A new panel belongs in PANELS too.
 assert len(PANELS) == len(widgets.__all__)
 
@@ -149,6 +153,33 @@ async def test_a_panel_that_closes_while_core_drops_the_connection_does_not_rais
         await panel._refresh()
 
 
+@pytest.mark.parametrize("slow", ["the first read", "a later read"])
+@pytest.mark.parametrize("name", PANELS)
+async def test_a_panel_answers_the_operator_while_core_is_slow(name, slow):
+    """A read awaited in the panel's own message loop would hold up its keys,
+    and leaving its screen, until core answered [opensrm-is3o]."""
+    reading, release = asyncio.Event(), asyncio.Event()
+
+    async def held(*_args, **_kwargs):
+        reading.set()
+        await release.wait()
+        return _ok([])
+
+    core = MagicMock(get_case=held, get_cases=held, get_verdicts=held, get_assessments=held)
+    panel = PANELS[name](core if slow == "the first read" else _core())
+    panel._refresh_seconds = 0.05
+    async with _Harness(panel).run_test():
+        try:
+            panel._client = core
+            async with asyncio.timeout(5):
+                await reading.wait()
+                answered = asyncio.Event()
+                panel.call_later(answered.set)
+                await answered.wait()
+        finally:
+            release.set()
+
+
 TRIAGE = _verdict("v-1", "triage")
 SHAPES = {
     "judgment is a string": (_verdict("v-0", "quality_breach", judgment="text"),),
@@ -182,6 +213,7 @@ def _controls(text: str) -> list[str]:
 async def test_no_screen_passes_an_escape_sequence_to_the_terminal():
     from nthlayer_bench.screens.case_review import CaseReviewScreen
     from nthlayer_bench.screens.situation_board import SituationBoardScreen
+    from nthlayer_bench.screens.track_record import TrackRecordScreen
 
     e = ESCAPES
     chain = [
@@ -194,6 +226,11 @@ async def test_no_screen_passes_an_escape_sequence_to_the_terminal():
                  metadata={"custom": {"proposed_action": e, "target": e}}),
         _verdict("v-4", "operator_note", judgment={"reasoning": e},
                  metadata={"custom": {"author": e}}),
+        # Just rejected, by an override that quotes the same text.
+        _verdict("v-5", "remediation", service=e, created_at=datetime.now(timezone.utc).isoformat(),
+                 producer={"system": "nthlayer-respond"}, judgment={"confidence": 0.9},
+                 metadata={"custom": {"proposed_action": e}}, derived={"reversed": True},
+                 outcome={"status": "overridden", "override": {"by": e, "at": e}}),
     ]
     client = _core(*chain, service=e, briefing=e)
     app = BenchApp()
@@ -202,7 +239,7 @@ async def test_no_screen_passes_an_escape_sequence_to_the_terminal():
         async with app.run_test() as pilot:
             await pilot.pause()
             for screen in (app.screen, SituationBoardScreen(client), CaseDetailScreen(client, f"c{e}"),
-                           CaseReviewScreen(client, f"c{e}")):
+                           CaseReviewScreen(client, f"c{e}"), TrackRecordScreen(client)):
                 if screen is not app.screen:
                     await app.push_screen(screen)
                 await pilot.pause()

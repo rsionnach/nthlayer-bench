@@ -23,7 +23,7 @@ from nthlayer_bench.sre.brief import (
 )
 from nthlayer_bench.sre.reasoning_capture import _require_anchor_id
 from nthlayer_bench.sre.stamps import UNDATED, parse_stamp
-from nthlayer_bench.sre.thresholds import one_line
+from nthlayer_bench.sre.thresholds import one_line, safe_dict
 
 RESPOND_SYSTEM = "nthlayer-respond"
 REMEDIATION = "remediation"
@@ -66,6 +66,23 @@ def is_pending(verdict: dict) -> bool:
         return False
     status = outcome.get("status")
     return status is None or status == PENDING
+
+
+def is_responds(verdict: dict) -> bool:
+    producer = verdict.get("producer")
+    return isinstance(producer, dict) and producer.get("system") == RESPOND_SYSTEM
+
+
+def proposed_action(verdict: dict) -> str | None:
+    """The action respond proposes in ``verdict``, or None when it is not
+    respond's, not a remediation, or names none (an escalation)."""
+    if not (is_responds(verdict) and is_remediation(verdict)):
+        return None
+    return nonempty_str(_custom(verdict).get("proposed_action"))
+
+
+def _custom(verdict: dict) -> dict:
+    return safe_dict(safe_dict(verdict.get("metadata")).get("custom"))
 
 
 def proposal_confidence(verdict: dict) -> float | None:
@@ -111,8 +128,7 @@ def respond_proposal(case: dict, chain: list[dict]) -> Proposal | Ineligible:
         v for v in chain
         if isinstance(v, dict)
         and nonempty_str(v.get("id")) is not None
-        and isinstance(v.get("producer"), dict)
-        and v["producer"].get("system") == RESPOND_SYSTEM
+        and is_responds(v)
     ]
     if not respond:
         return Ineligible.NO_RESPOND_VERDICT
@@ -120,13 +136,10 @@ def respond_proposal(case: dict, chain: list[dict]) -> Proposal | Ineligible:
     if not is_remediation(newest):
         return Ineligible.NOT_REMEDIATION
 
-    metadata = newest.get("metadata")
-    custom = metadata.get("custom") if isinstance(metadata, dict) else None
-    custom = custom if isinstance(custom, dict) else {}
-    proposed_action = nonempty_str(custom.get("proposed_action"))
-    if proposed_action is None:
+    action = proposed_action(newest)
+    if action is None:
         return Ineligible.NO_PROPOSED_ACTION
-    return Proposal(newest, proposed_action, nonempty_str(custom.get("target")))
+    return Proposal(newest, action, nonempty_str(_custom(newest).get("target")))
 
 
 async def load_case_chain(
