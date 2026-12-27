@@ -599,10 +599,23 @@ async def test_a_row_typed_outcome_resolution_anywhere_is_not_a_decision():
     assert {r.verdict_id for r in review.accuracy} == {"vrd-anchor-001", "vrd-triage-001"}
 
 
+@pytest.mark.parametrize("subject_type", ["custom", "evaluation"])
 @pytest.mark.asyncio
-async def test_an_operator_note_is_named_and_never_scored():
-    """A note's subject.type is ``custom``: its own type says what it is. It
-    is on the timeline, but decides nothing, so it has no outcome to wait for."""
+async def test_an_operator_note_is_never_scored(subject_type):
+    """A note decides nothing, so it has no outcome to wait for. The notes
+    panel lists both of these, by the same test."""
+    note = to_dict(build_operator_note_verdict(_case(), "looks like the deploy"))
+    note["subject"]["type"] = subject_type
+    client = _make_client(case=_case(), anchor=_anchor(), descendants=[note])
+
+    review = await build_post_incident_review(client, "case-123")
+
+    assert {r.verdict_id for r in review.accuracy} == {"vrd-anchor-001"}
+
+
+@pytest.mark.asyncio
+async def test_an_operator_note_is_named_in_the_timeline():
+    """A note's subject.type is ``custom``: its own type says what it is."""
     note = to_dict(build_operator_note_verdict(_case(), "looks like the deploy"))
     note["id"] = "vrd-note-001"
     client = _make_client(case=_case(), anchor=_anchor(), descendants=[note])
@@ -610,7 +623,6 @@ async def test_an_operator_note_is_named_and_never_scored():
     review = await build_post_incident_review(client, "case-123")
 
     assert [e.role for e in review.timeline if e.verdict_id == "vrd-note-001"] == ["operator_note"]
-    assert {r.verdict_id for r in review.accuracy} == {"vrd-anchor-001"}
 
 
 @pytest.mark.asyncio

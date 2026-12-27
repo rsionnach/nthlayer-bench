@@ -167,7 +167,7 @@ src/nthlayer_bench/
   `verdict_type="operator_note"` (`type` on the wire), an `annotates`
   relation to `case.underlying_verdict` and the same id in `parent_ids`,
   `judgment.action="flag"`, `confidence=1.0`, `metadata.custom.author`.
-  `_is_operator_note()` reads `type`, or `subject.type`. submit normalises empty/whitespace author →
+  `is_operator_note()` reads `type`, or `subject.type`. submit normalises empty/whitespace author →
   DEFAULT_AUTHOR. ReasoningCaptureError(BriefError). Spec:
   opensrm-81rn.4.
 - `remediation_reject.py` — `load_reject_target(client, case_id) ->
@@ -536,7 +536,7 @@ persisted to core as `operator_note` verdicts.
   `judgment.action="flag"`, `confidence=1.0`, `metadata.custom.author`.
 - Core returns the type as the top-level `type`; it has no
   `verdict_type` key, and looking for one hid every note until
-  opensrm-rnlg. `_is_operator_note()` also takes a row with the type only
+  opensrm-rnlg. `is_operator_note()` also takes a row with the type only
   on `subject.type`.
 - The note names the case verdict twice: an `annotates` relation says what
   it is about (verdict-wire-shape.md, decision 3), and `parent_ids` is how

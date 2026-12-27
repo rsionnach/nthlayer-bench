@@ -84,6 +84,7 @@ __all__ = [
     "CoreUnreachableError",
     "fetch_case",
     "fetch_operator_notes",
+    "is_operator_note",
     "submit_operator_note",
     "build_operator_note_verdict",
     "submit_operator_note_verdict",
@@ -122,7 +123,7 @@ async def fetch_operator_notes(
 
     notes: list[OperatorNote] = []
     for v in descendants:
-        if not _is_operator_note(v):
+        if not is_operator_note(v):
             continue
         notes.append(_to_operator_note(v, case_id))
 
@@ -130,7 +131,7 @@ async def fetch_operator_notes(
     return notes
 
 
-def _is_operator_note(verdict: dict) -> bool:
+def is_operator_note(verdict: dict) -> bool:
     """Whether ``verdict``, as core returns it, is an operator note. A row that
     carries the type only on ``subject.type`` counts too."""
     return "operator_note" in (

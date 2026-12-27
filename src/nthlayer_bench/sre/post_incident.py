@@ -28,6 +28,7 @@ from nthlayer_bench.sre.brief import (
     CaseNotFoundError,
     CoreUnreachableError,
 )
+from nthlayer_bench.sre.reasoning_capture import is_operator_note
 from nthlayer_bench.sre.thresholds import one_line
 
 ReviewState = Literal["in_progress", "resolved"]
@@ -40,7 +41,7 @@ class TimelineEntry:
     verdict_id: str
     timestamp: str            # ISO 8601 from verdict.created_at
     actor: str                # producer.system, e.g. "nthlayer-respond"
-    role: str                 # subject.type, e.g. "triage"
+    role: str                 # what the verdict is, e.g. "triage" (_role)
     summary: str              # subject.summary or judgment.reasoning fallback
     confidence: float | None  # judgment.confidence, may be None
 
@@ -57,7 +58,7 @@ class VerdictAccuracy:
     """
 
     verdict_id: str
-    role: str                  # original verdict's subject.type
+    role: str                  # as TimelineEntry.role
     confidence: float | None   # original verdict's judgment.confidence
     outcome_status: str | None  # confirmed | overridden | partial | superseded | expired
     # Populated only when the outcome in effect is an override carrying an
@@ -250,7 +251,7 @@ def _build_accuracy(chain: list[dict]) -> list[VerdictAccuracy]:
     """
     accuracy: list[VerdictAccuracy] = []
     for v in chain:
-        if _is_outcome_resolution(v) or _role(v) == "operator_note":
+        if _is_outcome_resolution(v) or is_operator_note(v):
             continue
         original_id = v.get("id", "")
         if not original_id:
