@@ -46,6 +46,7 @@ from nthlayer_bench.sre.brief import (
     CoreUnreachableError,
 )
 from nthlayer_bench.sre.operator_identity import DEFAULT_OPERATOR, UNKNOWN_AUTHOR
+from nthlayer_bench.sre.thresholds import safe_dict
 
 
 @dataclass
@@ -137,19 +138,13 @@ def is_operator_note(verdict: dict) -> bool:
     ``type``. A row that says so on ``subject.type`` counts too, whatever its
     type is. That is defensive: no known producer writes one."""
     return "operator_note" in (
-        verdict.get("type"), _mapping(verdict.get("subject")).get("type")
+        verdict.get("type"), safe_dict(verdict.get("subject")).get("type")
     )
 
 
-def _mapping(value: object) -> dict:
-    """``value`` if it is a mapping. Core stores most of a verdict as sent, and
-    one malformed note must not hide the others [opensrm-ga2a]."""
-    return value if isinstance(value, dict) else {}
-
-
 def _to_operator_note(verdict: dict, case_id: str) -> OperatorNote:
-    text = _mapping(verdict.get("judgment")).get("reasoning")
-    custom = _mapping(_mapping(verdict.get("metadata")).get("custom"))
+    text = safe_dict(verdict.get("judgment")).get("reasoning")
+    custom = safe_dict(safe_dict(verdict.get("metadata")).get("custom"))
     author = custom.get("author")
     return OperatorNote(
         verdict_id=verdict.get("id", ""),

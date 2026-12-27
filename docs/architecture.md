@@ -563,11 +563,12 @@ persisted to core as `operator_note` verdicts.
 - Widget `_submit_in_flight` bool guard: set synchronously before task
   spawn, cleared in try/finally — prevents double-POST on rapid Enter
   presses.
-- On submit failure the note is never lost [opensrm-ga2a]: it stays in the
+- On submit failure the note is kept while the case is open; leaving the
+  case drops it, as it does any typed text [opensrm-ga2a]. It stays in the
   input or goes back into one emptied meanwhile. If the operator has typed
   something else there, it is shown below every error (`_unsaved`; the
-  first two and a count) and goes
-  back into the input once the next note is stored or queued.
+  first two and a count) and goes back into the input once the next note is
+  stored or queued.
 - One malformed note does not hide the others: a field of the wrong type
   reads as missing.
 - `_render_error()` does not clear the notes list: stale notes are
@@ -641,6 +642,10 @@ when core recovers.
   app-level 5s timer can fire while a previous drain is in progress on
   a slow core; second caller returns `DrainResult(remaining=N)`
   immediately rather than racing the queue.
+- A pass stops at the first answer that says core cannot take any note
+  (`_CORE_CANNOT_ANSWER`): the client retries each one for about 7 s
+  first, so five queued notes held up a pass for 35 s. There is no batch
+  size: a core that is up took 200 notes in 0.3 s [opensrm-055e].
 - `_drain_write_queue()` on `BenchApp` skips entirely when queue is
   empty (`len == 0`) to avoid unnecessary core round-trips.
 - Recovery toast: `_drain_write_queue` emits one `app.notify` when

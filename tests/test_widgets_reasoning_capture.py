@@ -11,6 +11,7 @@ from textual.events import MouseScrollDown
 from textual.widgets import Input, Static
 
 from nthlayer_bench.sre.reasoning_capture import (
+    AnchorVerdictMissingError,
     CaseNotFoundError,
     CoreUnreachableError,
     OperatorNote,
@@ -573,16 +574,16 @@ async def test_the_list_opens_at_the_newest_note_and_stays_where_it_is_put():
             await pilot.pause()
             await panel._refresh()
             await pilot.pause()
-            box = panel.query_one("#notes-list")
-            assert box.max_scroll_y > 0
-            assert box.scroll_offset.y == box.max_scroll_y
+            notes_list = panel.query_one("#notes-list")
+            assert notes_list.max_scroll_y > 0
+            assert notes_list.scroll_offset.y == notes_list.max_scroll_y
 
-            box.scroll_to(y=5, animate=False)
+            notes_list.scroll_to(y=5, animate=False)
             await pilot.pause()
             first = panel.query(".note-line").first()
             await panel._refresh()
             await pilot.pause()
-            assert box.scroll_offset.y == 5
+            assert notes_list.scroll_offset.y == 5
             assert panel.query(".note-line").first() is first  # nothing rebuilt
 
             notes.append(_note("vrd-40", "n40"))
@@ -590,21 +591,21 @@ async def test_the_list_opens_at_the_newest_note_and_stays_where_it_is_put():
             await pilot.pause()
             assert _shown(panel) == [f"n{i}" for i in range(41)]
             assert panel.query(".note-line").first() is first
-            assert box.scroll_offset.y == 5  # someone reading is left alone
+            assert notes_list.scroll_offset.y == 5  # someone reading is left alone
 
             # One that was queued comes late, and sorts between two others.
             notes.insert(38, _note("vrd-late", "late"))
             await panel._refresh()
             await pilot.pause()
             assert _shown(panel) == [note.text for note in notes]
-            assert box.scroll_offset.y == 5
+            assert notes_list.scroll_offset.y == 5
 
-            box.scroll_end(animate=False)
+            notes_list.scroll_end(animate=False)
             await pilot.pause()
             notes.append(_note("vrd-41", "n41"))
             await panel._refresh()
             await pilot.pause()
-            assert box.scroll_offset.y == box.max_scroll_y  # at the end: followed
+            assert notes_list.scroll_offset.y == notes_list.max_scroll_y  # at the end: followed
 
 
 @pytest.mark.parametrize("keys, follows", [
@@ -625,17 +626,17 @@ async def test_the_list_follows_new_notes_only_from_its_end(keys, follows):
             await pilot.pause()
             await panel._refresh()
             await pilot.pause()
-            box = panel.query_one("#notes-list")
-            box.focus()
+            notes_list = panel.query_one("#notes-list")
+            notes_list.focus()
             await pilot.press(*keys)
             await pilot.wait_for_animation()
             await pilot.pause()
-            before = box.scroll_offset.y
+            before = notes_list.scroll_offset.y
             notes.append(_note("vrd-new", "new"))
             await panel._refresh()
             await pilot.pause()
-            assert (box.scroll_offset.y == box.max_scroll_y) is follows
-            assert follows or box.scroll_offset.y == before
+            assert (notes_list.scroll_offset.y == notes_list.max_scroll_y) is follows
+            assert follows or notes_list.scroll_offset.y == before
 
 
 @pytest.mark.asyncio
@@ -648,16 +649,16 @@ async def test_the_wheel_at_the_end_still_follows_new_notes():
             await pilot.pause()
             await panel._refresh()
             await pilot.pause()
-            box = panel.query_one("#notes-list")
+            notes_list = panel.query_one("#notes-list")
             for _ in range(3):
-                box.post_message(MouseScrollDown(box, 1, 1, 0, 1, 0, False, False, False))
+                notes_list.post_message(MouseScrollDown(notes_list, 1, 1, 0, 1, 0, False, False, False))
             await pilot.pause()
             await pilot.wait_for_animation()
             for i in range(2):
                 notes.append(_note(f"vrd-new{i}", "new"))
                 await panel._refresh()
                 await pilot.pause()
-            assert box.scroll_offset.y == box.max_scroll_y
+            assert notes_list.scroll_offset.y == notes_list.max_scroll_y
 
 
 @pytest.mark.asyncio
@@ -668,12 +669,12 @@ async def test_a_refresh_does_not_stop_a_reader_who_is_leaving_the_end():
             await pilot.pause()
             await panel._refresh()
             await pilot.pause()
-            box = panel.query_one("#notes-list")
-            box.scroll_to(y=0, duration=0.3, immediate=True)
-            assert box.scroll_y == box.max_scroll_y  # on its way, not yet moved
+            notes_list = panel.query_one("#notes-list")
+            notes_list.scroll_to(y=0, duration=0.3, immediate=True)
+            assert notes_list.scroll_y == notes_list.max_scroll_y  # on its way, not yet moved
             await panel._refresh()
             await pilot.wait_for_animation()
-            assert box.scroll_offset.y == 0
+            assert notes_list.scroll_offset.y == 0
 
 
 @pytest.mark.parametrize("keys", [["down"], ["pagedown"], ["up", "down", "down"]])
@@ -687,8 +688,8 @@ async def test_down_at_the_end_still_follows_when_the_list_then_shrinks(keys):
             await pilot.pause()
             await panel._refresh()
             await pilot.pause()
-            box = panel.query_one("#notes-list")
-            box.focus()
+            notes_list = panel.query_one("#notes-list")
+            notes_list.focus()
             await pilot.press(*keys)
             await pilot.wait_for_animation()
             await pilot.resize_terminal(80, 15)
@@ -696,7 +697,7 @@ async def test_down_at_the_end_still_follows_when_the_list_then_shrinks(keys):
             notes.append(_note("vrd-new", "new"))
             await panel._refresh()
             await pilot.pause()
-            assert box.scroll_offset.y == box.max_scroll_y
+            assert notes_list.scroll_offset.y == notes_list.max_scroll_y
 
 
 @pytest.mark.parametrize("keys", [["down"], ["pagedown"]])
@@ -708,13 +709,13 @@ async def test_down_scrolls_a_list_that_is_not_at_its_end(keys):
             await pilot.pause()
             await panel._refresh()
             await pilot.pause()
-            box = panel.query_one("#notes-list")
-            box.focus()
+            notes_list = panel.query_one("#notes-list")
+            notes_list.focus()
             await pilot.press("home")
             await pilot.wait_for_animation()
             await pilot.press(*keys)
             await pilot.wait_for_animation()
-            assert box.scroll_offset.y > 0
+            assert notes_list.scroll_offset.y > 0
 
 
 @pytest.mark.asyncio
@@ -797,6 +798,7 @@ async def test_the_list_follows_what_core_holds():
 
 @pytest.mark.parametrize("failure", [
     CaseNotFoundError("case-123"),
+    AnchorVerdictMissingError("vrd-a"),
     ReasoningCaptureError("refused"),
     CoreUnreachableError("down"),  # no queue: nothing to hold the note
     RuntimeError("boom"),
@@ -837,6 +839,9 @@ async def test_a_refused_note_is_kept_or_shown(failure, typed, left, said):
                 assert note.cursor_position == len(left)
             assert said in message
             assert ("Note kept" in message) == (left.strip() == "first note")
+            gone = isinstance(failure, (CaseNotFoundError, AnchorVerdictMissingError))
+            assert ("not found" in message) == gone  # what, not only its id
+            assert not (gone and "try again" in message)
             assert str(panel.query_one("#status").content) == ""  # not "Submitting…"
 
 
@@ -880,6 +885,11 @@ async def test_an_unsaved_note_outlives_the_text_typed_over_it():
             assert "first" in error() and "second" in error()
             assert len(error().splitlines()) == 2  # no blank line above them
             panel._render_error("Core unreachable — retrying.")
+            assert "first" in error() and "second" in error()
+
+            # Never over what the operator is typing.
+            await send("another", "fourth")
+            assert note.value == "fourth"
             assert "first" in error() and "second" in error()
 
             # Each comes back once the input is free, oldest first.

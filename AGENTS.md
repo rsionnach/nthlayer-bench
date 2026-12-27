@@ -34,7 +34,8 @@ Ecosystem testing conventions: [../nthlayer/docs/testing.md](../nthlayer/docs/te
 ## CI / release
 
 - `.github/workflows/ci.yml` runs on push/PR to `main`: `test` (Python 3.11 /
-  3.12 / 3.13, ruff then pytest) and `lint` (3.12). Ruff runs in `test` as
+  3.12 / 3.13: ruff, pytest, then pytest again on the declared `textual`
+  and `httpx` floors) and `lint` (3.12). Ruff runs in `test` as
   well because the main ruleset requires only the `test (3.x)` checks.
   nthlayer-common is checked out as a sibling at the tag `v<floor>` that
   `scripts/common_floor_tag.py` reads from `pyproject.toml` (core's script,

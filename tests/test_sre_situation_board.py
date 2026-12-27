@@ -398,7 +398,7 @@ async def test_non_dict_breach_row_dropped_silently():
 @pytest.mark.asyncio
 async def test_breach_with_non_dict_subject_judgment_metadata_does_not_crash():
     """Subject/judgment/metadata as non-dict (string, list, None) flow
-    through `_safe_dict` to defaults — projection emits a BreachEvent
+    through `safe_dict` to defaults — projection emits a BreachEvent
     with safe values rather than raising AttributeError."""
     weird = {
         "id": "vrd-weird",

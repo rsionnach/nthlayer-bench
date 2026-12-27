@@ -14,8 +14,9 @@ This module backs a write queue on :class:`BenchApp`:
   synchronous submit: the one already sent if core did not confirm it,
   else one built from the panel's cached case data.
 - An app-level drain timer calls :meth:`WriteQueue.drain` every 5s.
-  Each pending verdict is replayed; success and 409 (already accepted)
-  both drop the entry, transient errors keep it queued.
+  Each pending verdict is replayed, up to the first answer that says core
+  cannot take any now; success and 409 (already accepted) both drop the
+  entry, other errors keep it queued.
 - Verdicts are built once at enqueue time, so the queued ID is stable
   across replays — letting core return 409 cleanly on the duplicate
   rather than a queued note appearing twice in the audit trail.
