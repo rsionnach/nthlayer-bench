@@ -176,6 +176,16 @@ def _verdict_summary(v: dict) -> str:
     return subject.get("summary") or judgment.get("reasoning", "")
 
 
+def _role(v: dict) -> str:
+    """What ``v`` is: its ``subject.type``, or its own ``type`` where the
+    subject says nothing or only ``custom``, as an operator note's and an
+    approval's do."""
+    subject_type = (v.get("subject") or {}).get("type")
+    if subject_type and subject_type != "custom":
+        return subject_type
+    return v.get("type", "")
+
+
 def _is_outcome_resolution(v: dict) -> bool:
     """Whether ``v`` is an outcome child rather than a decision.
 
@@ -210,22 +220,21 @@ def _lacks_derived(chain: list[dict]) -> bool:
 
 
 def _verdict_to_entry(v: dict) -> TimelineEntry:
-    subject = v.get("subject") or {}
     judgment = v.get("judgment") or {}
     producer = v.get("producer") or {}
     return TimelineEntry(
         verdict_id=v.get("id", ""),
         timestamp=v.get("created_at", ""),
         actor=producer.get("system", "unknown"),
-        role=subject.get("type", ""),
+        role=_role(v),
         summary=_verdict_summary(v),
         confidence=judgment.get("confidence"),
     )
 
 
 def _build_accuracy(chain: list[dict]) -> list[VerdictAccuracy]:
-    """For each decision in the chain (outcome children are skipped), its
-    outcome as core reads it.
+    """For each decision in the chain, its outcome as core reads it. Outcome
+    children and operator notes decide nothing, so they are skipped.
 
     Core returns every verdict with its outcome in effect, read from its
     outcome children, and names the child in ``derived.outcome_in_effect_id``
@@ -241,7 +250,7 @@ def _build_accuracy(chain: list[dict]) -> list[VerdictAccuracy]:
     """
     accuracy: list[VerdictAccuracy] = []
     for v in chain:
-        if _is_outcome_resolution(v):
+        if _is_outcome_resolution(v) or _role(v) == "operator_note":
             continue
         original_id = v.get("id", "")
         if not original_id:
@@ -271,7 +280,7 @@ def _build_accuracy(chain: list[dict]) -> list[VerdictAccuracy]:
         accuracy.append(
             VerdictAccuracy(
                 verdict_id=original_id,
-                role=(v.get("subject") or {}).get("type", ""),
+                role=_role(v),
                 confidence=judgment.get("confidence"),
                 outcome_status=outcome_status,
                 override_by=override_by,
