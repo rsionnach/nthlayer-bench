@@ -11,6 +11,7 @@ from track_record_fixtures import Core, ago, ok, proposal, rejection
 from nthlayer_bench.app import BenchApp, ConnectionStatus
 from nthlayer_bench.screens.case_bench import CaseBenchScreen
 from nthlayer_bench.screens.case_detail import CaseDetailScreen
+from nthlayer_bench.screens.situation_board import SituationBoardScreen
 from nthlayer_bench.screens.track_record import TrackRecordScreen
 from nthlayer_bench.sre.brief import CoreUnreachableError
 from nthlayer_bench.widgets.track_record import TrackRecordPanel
@@ -21,13 +22,16 @@ CASE = {"id": "case-1", "kind": "incident", "priority": "P2", "state": "resolved
 
 
 def _app() -> BenchApp:
-    """The Bench over a core with one rejected proposal, just made."""
+    """The Bench over a core with two rejected proposals, ``p`` the last rejected."""
     now = datetime.now(timezone.utc)
     core = Core(proposal("p", made=now - timedelta(hours=1)),
-                rejection("p", at=now - timedelta(minutes=5)), cases=(CASE,))
+                rejection("p", at=now - timedelta(minutes=5)),
+                proposal("q", made=now - timedelta(hours=2)),
+                rejection("q", at=now - timedelta(minutes=9)), cases=(CASE,))
     core.get_case = AsyncMock(return_value=ok(CASE))
     core.get_verdict = AsyncMock(return_value=ok(core.rows[0]))
     core.get_descendants = AsyncMock(return_value=ok([]))
+    core.get_assessments = AsyncMock(return_value=ok([]))
     core.aclose = AsyncMock()
     app = BenchApp()
     app._client = core
@@ -85,12 +89,13 @@ async def test_enter_opens_the_rejected_proposal_s_case():
         assert app.screen.case_id == "case-1"
 
 
-@pytest.mark.parametrize(("lookup", "severity"), [
-    (AsyncMock(return_value=None), "warning"),
-    (AsyncMock(side_effect=CoreUnreachableError({"error": "x"})), "error"),
-    (AsyncMock(side_effect=RuntimeError("bug")), "error"),
+@pytest.mark.parametrize(("lookup", "severity", "logged"), [
+    (AsyncMock(return_value=None), "warning", False),
+    (AsyncMock(side_effect=CoreUnreachableError({"error": "x"})), "error", False),
+    (AsyncMock(side_effect=RuntimeError("bug")), "error", True),
 ])
-async def test_a_case_that_cannot_be_opened_is_a_toast_and_the_screen_stays(lookup, severity):
+async def test_a_case_that_cannot_be_opened_is_a_toast_and_the_screen_stays(
+        lookup, severity, logged, caplog):
     app = _app()
     async with app.run_test() as pilot:
         await _open(pilot)
@@ -100,9 +105,29 @@ async def test_a_case_that_cannot_be_opened_is_a_toast_and_the_screen_stays(look
             await pilot.pause()
         assert isinstance(app.screen, TrackRecordScreen)
         assert [call.kwargs["severity"] for call in notify.call_args_list] == [severity]
+        assert any(r.exc_info for r in caplog.records) is logged
 
 
-async def test_two_enters_open_the_case_once():
+async def test_the_last_proposal_entered_is_the_one_opened():
+    release = asyncio.Event()
+
+    async def lookup(_client, proposal):
+        await release.wait()
+        return f"case-{proposal.verdict_id}"
+
+    app = _app()
+    async with app.run_test() as pilot:
+        await _open(pilot)
+        with patch(FIND, new=lookup):
+            await pilot.press("enter", "down", "enter")
+            release.set()
+            await pilot.pause()
+            await pilot.pause()
+        assert [type(s) for s in app.screen_stack[-2:]] == [TrackRecordScreen, CaseDetailScreen]
+        assert app.screen.case_id == "case-q"
+
+
+async def test_a_lookup_that_ends_under_another_screen_opens_nothing():
     release = asyncio.Event()
 
     async def lookup(_client, _proposal):
@@ -113,11 +138,12 @@ async def test_two_enters_open_the_case_once():
     async with app.run_test() as pilot:
         await _open(pilot)
         with patch(FIND, new=lookup):
-            await pilot.press("enter", "enter")
+            await pilot.press("enter")
+            await app.push_screen(SituationBoardScreen(app._client))
             release.set()
             await pilot.pause()
             await pilot.pause()
-        assert [type(s) for s in app.screen_stack[-2:]] == [TrackRecordScreen, CaseDetailScreen]
+        assert isinstance(app.screen, SituationBoardScreen)
 
 
 async def test_a_lookup_that_ends_after_the_operator_left_opens_nothing():

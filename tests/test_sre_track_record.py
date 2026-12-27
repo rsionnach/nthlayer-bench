@@ -12,6 +12,8 @@ from track_record_fixtures import NOW, Core, ago, approval, ok, proposal, reject
 
 import nthlayer_bench.sre.track_record as tr
 from nthlayer_bench.sre.brief import CoreUnreachableError
+from nthlayer_bench.sre.remediation_proposal import proposed_action
+from nthlayer_bench.sre.stamps import UNDATED
 from nthlayer_bench.sre.track_record import (
     Decision,
     ProposalRecord,
@@ -137,6 +139,22 @@ async def test_rows_core_stored_as_sent_do_not_break_the_count():
         Decision.WAITING, None)
 
 
+async def test_a_proposal_with_an_unreadable_date_is_counted_as_the_oldest():
+    core = Core()
+    core.get_verdicts = AsyncMock(return_value=ok([proposal("p") | {"created_at": "x", "service": ""}]))
+    (record,) = (await fetch_track_record(core, now=NOW)).proposals
+
+    assert (record.created_at, record.service) == (UNDATED, None)
+
+
+def test_only_a_remediation_proposes_an_action():
+    verdict = proposal("p")
+    assert proposed_action(verdict) == "rollback"
+
+    verdict["type"] = verdict["subject"]["type"] = "triage"
+    assert proposed_action(verdict) is None
+
+
 # -- which proposals are counted ----------------------------------------------
 
 @pytest.mark.parametrize(("range_", "counted"), [
@@ -174,8 +192,8 @@ def pages_of_three(monkeypatch):
     monkeypatch.setattr(tr, "PAGE", 3)
 
 
-def test_a_page_is_the_most_core_returns():
-    assert tr.PAGE == 1000
+def test_a_refresh_reads_up_to_five_pages_of_the_most_core_returns():
+    assert (tr.PAGE, tr.MAX_PAGES) == (1000, 5)
 
 
 async def test_every_page_is_read_and_a_shared_stamp_is_neither_lost_nor_counted_twice(pages_of_three):
@@ -217,6 +235,16 @@ async def test_a_proposal_whose_approval_may_be_unread_is_not_counted_as_waiting
 
     assert record.counted_since == ago(minutes=30)
     assert [p.verdict_id for p in record.proposals] == ["new"]
+
+
+async def test_when_both_lists_are_cut_the_later_cut_is_the_one_stated(pages_of_three, monkeypatch):
+    monkeypatch.setattr(tr, "MAX_PAGES", 1)
+    record = await _read(
+        *(proposal(f"p{m}", made=ago(minutes=m)) for m in (10, 50, 90, 95)),
+        *(approval("x", at=ago(minutes=m)) | {"id": f"a{m}"} for m in (20, 30, 40, 45)))
+
+    assert record.counted_since == ago(minutes=40)
+    assert [p.verdict_id for p in record.proposals] == ["p10"]
 
 
 async def test_more_rows_at_one_instant_than_a_page_holds_ends_the_read(pages_of_three):
@@ -329,6 +357,21 @@ def test_the_screen_gives_the_totals_and_the_simulator_s_share():
         "rollback", "4", "proposed", "2", "approved", "1", "rejected", "1", "waiting"]
 
 
+def test_one_is_written_as_one():
+    rows = (_record("1", decision=Decision.APPROVED, reviewer="nthlayer-sim"),)
+    lines = render_track_record(TrackRecord(Range.DAY, rows)).split("\n")
+
+    assert lines[0].endswith("   1 proposal")
+    assert lines[2] == "1 of 1 decision was made by a simulator (nthlayer-sim)."
+
+
+def test_an_empty_range_says_there_are_no_proposals():
+    lines = render_track_record(TrackRecord(Range.DAY)).split("\n")
+
+    assert lines[0].endswith("   0 proposals")
+    assert lines[-1] == "  (no proposals)"
+
+
 def test_nothing_is_said_of_simulators_when_people_decided():
     rows = (_record("1", decision=Decision.APPROVED, reviewer="alice"),)
 
@@ -369,6 +412,20 @@ def test_a_rejected_row_marks_a_simulator_and_names_no_person():
     assert row(reviewer="alice") == "payment-api   rollback at 0.82   rejected 2026-12-27 12:00 UTC"
 
 
+def test_a_rejected_row_says_what_core_did_not_record():
+    row = rejected_line(_record(service=None, decision=Decision.REJECTED))
+
+    assert row == "unknown service   rollback at 0.82   rejected at an unknown time"
+
+
+def test_a_rejected_row_shortens_a_long_action_and_gives_the_time_in_utc():
+    dublin_summer = datetime(2026, 7, 1, 0, 30, tzinfo=timezone(timedelta(hours=1)))
+    row = rejected_line(_record(action="a" * 500, decided_at=dublin_summer))
+
+    assert len(row) < 120
+    assert row.endswith("rejected 2026-06-30 23:30 UTC")
+
+
 # -- opening a proposal's case ------------------------------------------------
 
 def _case(cid: str, anchor: str, service: str = "payment-api") -> dict:
@@ -385,6 +442,14 @@ CHAIN = (
 @pytest.mark.parametrize("anchor", ["breach", "triage", "p"])
 async def test_the_case_is_the_one_anchored_on_the_proposal_s_chain(anchor):
     core = Core(*CHAIN, cases=(_case("other", "elsewhere"), _case("mine", anchor)))
+
+    assert await find_case_id(core, _record("p")) == "mine"
+
+
+async def test_the_case_is_found_among_many():
+    others = [_case(f"other-{i}", "elsewhere", service="checkout") for i in range(1000)]
+    same_service = [_case(f"same-{i}", "elsewhere") for i in range(200)]
+    core = Core(*CHAIN, cases=(*others, *same_service, _case("mine", "breach")))
 
     assert await find_case_id(core, _record("p")) == "mine"
 

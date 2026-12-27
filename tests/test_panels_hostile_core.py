@@ -168,8 +168,11 @@ async def test_a_panel_answers_the_operator_while_core_is_slow(name, slow):
     core = MagicMock(get_case=held, get_cases=held, get_verdicts=held, get_assessments=held)
     panel = PANELS[name](core if slow == "the first read" else _core())
     panel._refresh_seconds = 0.05
-    async with _Harness(panel).run_test():
+    async with _Harness(panel).run_test() as pilot:
         try:
+            if slow == "a later read":
+                await pilot.pause()
+                await pilot.pause()  # the first one is over
             panel._client = core
             async with asyncio.timeout(5):
                 await reading.wait()
