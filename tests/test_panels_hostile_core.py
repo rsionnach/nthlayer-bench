@@ -113,9 +113,16 @@ async def test_a_dropped_connection_is_shown_and_the_next_refresh_recovers(name,
         assert len(error) < 300
         assert any(r.levelname == "ERROR" and r.exc_info[0] is httpx.ReadError
                    for r in caplog.records)
+        broken = panel._client
+        caplog.clear()
+        await panel._refresh()
+        assert not caplog.records  # logged once while it lasts
         panel._client = _core()
         await panel._refresh()
         assert _error(panel) == ""
+        panel._client = broken
+        await panel._refresh()
+        assert any(r.exc_info for r in caplog.records)  # a new outage is news
 
 
 @pytest.mark.parametrize("name", PANELS)
@@ -326,14 +333,15 @@ async def test_failing_breach_alerts_are_announced_once_until_core_answers(
         dropped = httpx.ReadError("dropped")
         unreachable = APIResult(ok=False, status_code=0, error="connection_failed")
         quiet_app._client.get_verdicts = AsyncMock(
-            side_effect=[dropped, dropped, unreachable, dropped, _ok([]), dropped])
+            side_effect=[_ok([]), dropped, dropped, unreachable, dropped, _ok([]), _ok([]), dropped])
         # conftest.py stubs poll for every test but the monitor's own.
         monkeypatch.setattr(EscalationMonitor, "poll", REAL_POLL)
-        for _ in range(6):
+        for _ in range(8):
             await quiet_app._poll_escalations()
         await pilot.pause()
-        assert [severity for _, _, severity in _toasts(quiet_app)] == ["error", "error"]
-        assert len([r for r in caplog.records if r.exc_info and r.exc_info[1] is dropped]) == 4
+        assert [severity for _, _, severity in _toasts(quiet_app)] == [
+            "error", "information", "error"]
+        assert len([r for r in caplog.records if r.exc_info and r.exc_info[1] is dropped]) == 2
 
 
 async def test_a_failing_drain_does_not_end_the_app(quiet_app, caplog):
@@ -358,9 +366,26 @@ async def test_a_health_check_that_raises_reads_as_no_connection_and_goes_on(exc
         patch.object(status, "set_timer") as set_timer,
     ):
         await status._check_health()
+        await status._check_health()
     assert status.state is ConnectionState.DISCONNECTED
-    set_timer.assert_called_once()
-    assert any(r.exc_info for r in caplog.records) is logged
+    assert set_timer.call_count == 2
+    assert len([r for r in caplog.records if r.exc_info]) == (1 if logged else 0)
+
+
+async def test_a_health_check_failure_that_comes_back_is_logged_again(caplog):
+    status = ConnectionStatus("http://test:8000")
+    healthy = MagicMock()
+    healthy.__aenter__.return_value.get = AsyncMock(return_value=httpx.Response(200))
+    boom = RuntimeError("boom")
+    with (
+        patch("nthlayer_bench.app.httpx.AsyncClient", side_effect=[boom, healthy, boom]),
+        patch.object(status, "set_timer"),
+    ):
+        await status._check_health()
+        await status._check_health()
+        assert status.state is ConnectionState.CONNECTED
+        await status._check_health()
+    assert len([r for r in caplog.records if r.exc_info]) == 2
 
 
 # ------------------------------------------------------------------ #

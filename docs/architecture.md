@@ -26,7 +26,7 @@ src/nthlayer_bench/
                 #   _consecutive_failures counter reset on success or
                 #   non-200. ConnectionState: CHECKING (no answer yet),
                 #   CONNECTED (200), DEGRADED (non-200), DISCONNECTED
-                #   (httpx.RequestError/OSError). The widget sits on the
+                #   (any exception). The widget sits on the
                 #   base screen, which other screens always cover, so the
                 #   app watches its `state` and shows it before the
                 #   operator in the header subtitle, on every screen
@@ -58,6 +58,8 @@ src/nthlayer_bench/
                 # - _notify_escalation() maps severity via
                 #   _SEVERITY_TO_TEXTUAL ("critical"→"error"/red
                 #   persistent, "high"→"warning"/orange).
+                # - notify() override: every toast is plain text with its
+                #   control characters escaped.
   screens/      # Textual Screens — see "Per-feature design" below
   sre/          # Pure async logic (no Textual imports), one file per
                 # operator command
@@ -151,7 +153,9 @@ src/nthlayer_bench/
   (public case fetch, used to prime write-queue cache);
   `fetch_operator_notes(client, case_id) -> list[OperatorNote]`;
   `submit_operator_note(client, case_id, text, *, author) ->
-  OperatorNote`; `build_operator_note_verdict(case, text, *, author)
+  OperatorNote` (a 409 is a stored note: the id is new, so core holds it
+  from an attempt whose answer was lost; `NoteNotConfirmedError`, with the
+  verdict sent, when core did not confirm it); `build_operator_note_verdict(case, text, *, author)
   -> Verdict` (pure factory, no I/O, stable ID at build time for
   409-idempotent queue replay; raises ValueError empty text /
   AnchorVerdictMissingError missing anchor);
@@ -171,7 +175,7 @@ src/nthlayer_bench/
   RejectTarget | Ineligible`; pure `reject_target(case_id, case, chain)`;
   `build_reject_override(target, reason, *, now, reviewer)` (OverrideEvent
   body); `reject_and_close(client, target, body) -> RejectResult`
-  (`outcome`, `core_reason`); `outcome_message(result)`;
+  (`outcome`, `core_reason`, `exc`); `outcome_message(result)`;
   `INELIGIBLE_MESSAGES`, `OUTCOME_MESSAGES`, `RETRYABLE`,
   `describe_proposal`. Design under "Per-feature design".
 - `remediation_proposal.py` — what the reject and the approve share:
@@ -276,7 +280,8 @@ src/nthlayer_bench/
   the oldest note's beside the pending count. Stable verdict IDs at enqueue time
   (build_operator_note_verdict called once before queuing) make 409
   reply idempotent. In-memory only — no persistence across restarts
-  (v2 deferred). `PendingNote(verdict, case_id, enqueued_at)`,
+  (v2 deferred). `PendingNote(verdict, case_id, enqueued_at,
+  last_error)`,
   `DrainResult(submitted, duplicates, remaining)`. Spec:
   opensrm-81rn.1 acceptance gap.
 
@@ -285,7 +290,7 @@ src/nthlayer_bench/
 - `polling.py` — `PollingPanel`, the mixin every panel below lists before
   its widget class: refresh on mount and every 5s (REFRESH_SECONDS),
   skip-if-locked, timer stopped on unmount. An unexpected exception in
-  `_do_refresh` is logged and shown through `_render_error`, and the next
+  `_do_refresh` is logged (once while it lasts) and shown through `_render_error`, and the next
   tick tries again [opensrm-6ec6].
 - `core_text.py` — `CoreText`, the Static for text from core: no markup,
   control characters escaped, line breaks kept [opensrm-hqe8].
@@ -365,6 +370,9 @@ src/nthlayer_bench/
   producers, not to bench.
 - `test_sre_*.py` — one file per SRE logic module; defensive guards
   pinned.
+- `test_panels_hostile_core.py` — every panel, screen and toast against
+  payloads core accepts but bench does not expect, escape sequences, and
+  connections dropped mid-answer.
 - `test_widgets_*.py` — one file per widget; lifecycle, error states,
   `markup=False`, reentrant guard, double-submit guard, timer
   unmount.
@@ -571,8 +579,8 @@ viewing.
   inline-error UX on primary panels; `_baseline_done` NOT set on failure
   so a failed first poll doesn't suppress real future events.
 - An unexpected exception is logged and announced with one toast until a
-  poll works again: no panel would show that alerts have stopped
-  [opensrm-6ec6].
+  poll works again, which a second toast says: no panel would show that
+  alerts have stopped [opensrm-6ec6].
 - `BenchApp.notify` shows every toast as plain text with control
   characters escaped; the breach summary is one line, so that it cannot
   forge a breaching row [opensrm-hqe8].

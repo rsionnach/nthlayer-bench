@@ -11,6 +11,9 @@ Two shapes come from nthlayer-workers' measure module (opensrm-g32d):
   ``{"bound", "measured", "limit"}``, plus ``"segment"`` for a segments
   threshold (workers ``measure/thresholds/phase.py::breach_readout``).
 
+The helpers that make any text from core safe to show live here too:
+``one_line``, ``plain_text``, ``short_reason`` and ``describe_exception``, used across the bench.
+
 Pure: no I/O and no Textual. Spec: OPENSRM-CORE-v2 §5.5.6 (E3: a bound
 that cannot be measured MUST be reported as not evaluable, never shown as
 within bounds; E4: breach > not evaluable > within). Bead: opensrm-56ks.
@@ -279,17 +282,20 @@ def _str(value: object) -> str:
 
 def one_line(value: object) -> str:
     """``value`` as display text on a single line: a str as is, anything
-    else via ``repr``, with control characters escaped and a tab or a
-    no-break space shown as a space. Threshold keys and
+    else via ``repr``, with control characters escaped and a tab or
+    any Unicode space shown as a plain one. Threshold keys and
     segment names are author-chosen, and a newline in one must not forge
     a row of its own."""
     text = value if isinstance(value, str) else repr(value)
-    return "".join(
-        ch if ch.isprintable()
-        else " " if ch == "\t" or unicodedata.category(ch) == "Zs"
-        else ch.encode("unicode_escape").decode("ascii")
-        for ch in text
-    )
+    return "".join(_shown(ch) for ch in text)
+
+
+def _shown(ch: str) -> str:
+    if ch.isprintable():
+        return ch
+    if ch == "\t" or unicodedata.category(ch) == "Zs":
+        return " "
+    return ch.encode("unicode_escape").decode("ascii")
 
 
 def plain_text(text: str) -> str:
@@ -298,9 +304,14 @@ def plain_text(text: str) -> str:
     return "\n".join(one_line(line) for line in text.replace("\r\n", "\n").split("\n"))
 
 
+def short_reason(text: str) -> str:
+    """``text`` on one line, short enough to follow another message."""
+    return one_line(text)[:200]
+
+
 def describe_exception(exc: BaseException) -> str:
-    """What an unexpected exception was, short enough for an error line."""
-    return one_line(f"{type(exc).__name__}: {exc}")[:200]
+    """What an unexpected exception was, as a :func:`short_reason`."""
+    return short_reason(f"{type(exc).__name__}: {exc}")
 
 
 def format_value(value: object, *, seconds: bool = False) -> str:

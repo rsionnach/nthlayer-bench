@@ -33,6 +33,8 @@ class PollingPanel:
         # running. That tick is dropped, so that two never write to the same
         # widgets.
         self._refresh_lock = asyncio.Lock()
+        # The failure last logged, so that one that lasts is logged once.
+        self._logged_failure = ""
 
     def on_mount(self) -> None:
         self._timer = self.set_interval(self._refresh_seconds, self._refresh)
@@ -61,8 +63,13 @@ class PollingPanel:
                 # An exception leaving a timer callback ends the app, and the
                 # same data would end it again on every relaunch. Say so here
                 # and let the next tick try again [opensrm-9t7p, opensrm-6ec6].
-                logger.exception("panel_refresh_failed panel=%s", type(self).__name__)
+                failure = describe_exception(exc)
+                if failure != self._logged_failure:
+                    logger.exception("panel_refresh_failed panel=%s", type(self).__name__)
+                self._logged_failure = failure
                 # The panel's own widgets are gone if it was closing.
                 with contextlib.suppress(NoMatches):
                     # The log goes nowhere in a default run: say what it was.
-                    self._render_error(f"Refresh failed ({describe_exception(exc)}) — retrying.")
+                    self._render_error(f"Refresh failed ({failure}) — retrying.")
+            else:
+                self._logged_failure = ""

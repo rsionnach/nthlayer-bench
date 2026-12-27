@@ -149,14 +149,14 @@ class CaseBenchPanel(PollingPanel, Vertical):
         await self._render_view(view)
 
     async def _render_view(self, view: CaseBenchView) -> None:
-        self.query_one("#error", Static).update("")
+        self.query_one("#error", CoreText).update("")
         if not view.flat:
-            self.query_one("#status", Static).update("No active cases.")
+            self.query_one("#status", CoreText).update("No active cases.")
         else:
             counts = ", ".join(
                 f"{p}: {len(view.cases_by_priority[p])}" for p in view.ordered_priorities
             )
-            self.query_one("#status", Static).update(counts)
+            self.query_one("#status", CoreText).update(counts)
 
         await self._show_rows(view)
 
@@ -211,8 +211,8 @@ class CaseBenchPanel(PollingPanel, Vertical):
             list_view.call_after_refresh(_restore_scroll, list_view, place)
 
     def _render_error(self, message: str) -> None:
-        self.query_one("#status", Static).update("")
-        self.query_one("#error", Static).update(message)
+        self.query_one("#status", CoreText).update("")
+        self.query_one("#error", CoreText).update(message)
 
     def on_list_view_selected(self, event: ListView.Selected) -> None:
         """Translate the ListView selection into a CaseSelected message.

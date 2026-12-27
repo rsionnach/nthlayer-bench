@@ -19,10 +19,10 @@ of "what's already there" and returns no events, so an operator opening
 the bench isn't immediately spammed with every breach in the recent
 history. Subsequent polls return only IDs not seen on prior cycles.
 
-Connection failures are swallowed at the monitor boundary — the toast
-surface must not crash on transient core unavailability. The other
-panels (case bench, situation board, case detail) already render their
-own inline error states for the operator's primary view.
+An answer that is not ok is skipped: the panels (case bench, situation
+board, case detail) already show it inline. Anything the client raises
+reaches ``BenchApp._poll_escalations``, which tells the operator that
+alerts have stopped.
 
 Spec: opensrm-81rn.5 (Phase 4 — notification escalation).
 """

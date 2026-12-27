@@ -11,11 +11,11 @@ import logging
 from enum import Enum
 
 import httpx
-from textual import events
 from textual.app import App, ComposeResult
 from textual.containers import Container
 from textual.content import Content
 from textual.reactive import reactive
+from textual.events import DeliveryComplete
 from textual.notifications import SeverityLevel
 from textual.timer import Timer
 from textual.widgets import Footer, Header, Static
@@ -122,6 +122,9 @@ class ConnectionStatus(Static):
         # _compute_next_interval. Reset to 0 on every successful check
         # (whether 200 or non-200; only network-level failures count).
         self._consecutive_failures = 0
+        # The unexpected failure last logged, so that one that lasts is
+        # logged once.
+        self._logged_failure = ""
         # The wait for the next check; None while a check is running.
         self._timer: Timer | None = None
 
@@ -155,10 +158,14 @@ class ConnectionStatus(Static):
         except Exception as exc:
             # Whatever went wrong, core did not answer. An exception leaving
             # a timer callback ends the app [opensrm-6ec6].
-            if not isinstance(exc, (httpx.RequestError, OSError)):
+            failure = describe_exception(exc)
+            if not isinstance(exc, (httpx.RequestError, OSError)) and failure != self._logged_failure:
                 logger.exception("health_check_failed")
+            self._logged_failure = failure
             self.state = ConnectionState.DISCONNECTED
             self._consecutive_failures += 1
+        else:
+            self._logged_failure = ""
 
         next_seconds = _compute_next_interval(self._consecutive_failures)
         self._timer = self.set_timer(next_seconds, self._check_health)
@@ -345,7 +352,7 @@ class BenchApp(App):
                 self.notify(f"Press {key} to quit the app", title="Do you want to quit?")
                 return
 
-    def on_delivery_complete(self, event: events.DeliveryComplete) -> None:
+    def on_delivery_complete(self, event: DeliveryComplete) -> None:
         """Textual's word on a saved screenshot, without its markup."""
         if event.name == "screenshot" and event.path is not None:
             event.prevent_default()
@@ -377,15 +384,15 @@ class BenchApp(App):
             return
         async with self._escalation_lock:
             try:
-                events = await self._escalation_monitor.poll(self.client)
-                for event in events:
+                escalations = await self._escalation_monitor.poll(self.client)
+                for event in escalations:
                     self._notify_escalation(event)
             except Exception as exc:
                 # An exception leaving a timer callback ends the app
                 # [opensrm-6ec6]. No panel shows that alerts have stopped, so
                 # say it, but once: this runs every few seconds.
-                logger.exception("escalation_poll_failed")
                 if not self._escalations_failing:
+                    logger.exception("escalation_poll_failed")
                     self.notify(
                         f"New breaches may not be announced ({describe_exception(exc)}). Retrying.",
                         title="Breach alerts",
@@ -393,8 +400,9 @@ class BenchApp(App):
                     )
                 self._escalations_failing = True
             else:
-                if self._escalation_monitor.last_poll_answered:
+                if self._escalations_failing and self._escalation_monitor.last_poll_answered:
                     self._escalations_failing = False
+                    self.notify("New breaches are announced again.", title="Breach alerts")
 
     async def _drain_write_queue(self) -> None:
         """Try to replay any queued operator-note submissions.
@@ -433,9 +441,6 @@ class BenchApp(App):
         """
         toast_severity = _SEVERITY_TO_TEXTUAL.get(event.severity, "information")
         title = f"{event.severity.upper()}: {event.service}"
-        # markup=False on the message — verdict summaries embed text from
-        # LLM agents and external systems; Rich-markup parsing on those
-        # would let stray brackets reformat the toast.
         self.notify(
             escalation_message(event),
             title=title,

@@ -10,8 +10,9 @@ re-submit later.
 This module backs a write queue on :class:`BenchApp`:
 
 - The panel calls :meth:`WriteQueue.enqueue` with a pre-built
-  :class:`Verdict` (constructed from the panel's cached case data) when
-  it sees :class:`CoreUnreachableError` from a synchronous submit.
+  :class:`Verdict` when it sees :class:`CoreUnreachableError` from a
+  synchronous submit: the one already sent if core did not confirm it,
+  else one built from the panel's cached case data.
 - An app-level drain timer calls :meth:`WriteQueue.drain` every 5s.
   Each pending verdict is replayed; success and 409 (already accepted)
   both drop the entry, transient errors keep it queued.
@@ -37,7 +38,7 @@ from nthlayer_common.api_client import CoreAPIClient
 from nthlayer_common.verdicts import Verdict
 
 from nthlayer_bench.sre.reasoning_capture import submit_operator_note_verdict
-from nthlayer_bench.sre.thresholds import describe_exception, one_line
+from nthlayer_bench.sre.thresholds import describe_exception, short_reason
 
 logger = logging.getLogger(__name__)
 
@@ -152,9 +153,12 @@ class WriteQueue:
                 # distinguish permanent 4xx from transient 5xx — the
                 # operator can manually clear the input if a sticky
                 # error builds up.
-                # The status goes first: a gateway's error can be a whole page.
-                self._kept(item, "core unreachable" if result.status_code == 0
-                           else one_line(f"status={result.status_code}: {result.error}")[:200])
+                if result.status_code == 0:
+                    reason = "core unreachable"
+                else:
+                    # The status first: a gateway's error can be a whole page.
+                    reason = short_reason(f"status={result.status_code}: {result.error}")
+                self._kept(item, reason)
                 still_pending.append(item)
 
             self._pending = still_pending

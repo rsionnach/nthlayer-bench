@@ -89,6 +89,8 @@ class ReasoningCapturePanel(PollingPanel, Vertical):
         # In-flight write guard: operator double-clicking the submit
         # binding must not trigger two POSTs for the same text.
         self._submit_in_flight = False
+        # Why the last submit failed, while its note is still in the input;
+        # each refresh shows it again. "" otherwise.
         self._submit_error = ""
         # Most-recent successful case fetch. Cached so the panel can
         # build operator-note verdicts for the offline write queue
@@ -136,7 +138,7 @@ class ReasoningCapturePanel(PollingPanel, Vertical):
         self._refresh_pending_status()
 
     async def _render_notes(self, notes: list[OperatorNote]) -> None:
-        self.query_one("#error", Static).update(self._submit_error)
+        self.query_one("#error", CoreText).update(self._submit_error)
         notes_list = self.query_one("#notes-list", VerticalScroll)
         await notes_list.remove_children()
         if not notes:
@@ -153,7 +155,7 @@ class ReasoningCapturePanel(PollingPanel, Vertical):
         # Don't clear the input — the operator may have just typed
         # something they want to keep. Don't clear the notes list either:
         # stale notes are more useful than a blank pane during a glitch.
-        self.query_one("#error", Static).update(message)
+        self.query_one("#error", CoreText).update(message)
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
         """Operator pressed enter in the note input — submit the note.
@@ -180,8 +182,8 @@ class ReasoningCapturePanel(PollingPanel, Vertical):
         asyncio.create_task(self._do_submit(event.input, text))
 
     async def _do_submit(self, input_widget: Input, text: str) -> None:
-        status = self.query_one("#status", Static)
-        error = self.query_one("#error", Static)
+        status = self.query_one("#status", CoreText)
+        error = self.query_one("#error", CoreText)
         status.update("Submitting…")
         self._show_submit_error(error, "")
         success = False
@@ -238,7 +240,7 @@ class ReasoningCapturePanel(PollingPanel, Vertical):
             await self._refresh()
 
     def _enqueue_for_retry(
-        self, text: str, sent: Verdict | None, error: Static, status: Static
+        self, text: str, sent: Verdict | None, error: CoreText, status: CoreText
     ) -> bool:
         """Enqueue the note on the app's write queue: the verdict already
         ``sent``, or one built from the cached case. Returns True if queued,
@@ -267,16 +269,19 @@ class ReasoningCapturePanel(PollingPanel, Vertical):
         self._show_submit_error(error, "")
         return True
 
-    def _show_submit_error(self, error: Static, message: str) -> None:
+    def _show_submit_error(self, error: CoreText, message: str) -> None:
         """Say how the last submit failed; "" when it did not. It stays while
         its note is in the input. If the operator emptied the input during the
-        submit, the next refresh wipes it."""
+        submit, it is shown but not kept, and the next refresh wipes it.
+
+        ``error`` is passed in, and the input held, because the panel may have
+        closed since the submit began: a query would find neither."""
         self._submit_error = message if self._note_input.value else ""
         error.update(message)
 
     def on_input_changed(self, event: Input.Changed) -> None:
         if not event.value and self._submit_error:
-            self._show_submit_error(self.query_one("#error", Static), "")
+            self._show_submit_error(self.query_one("#error", CoreText), "")
 
     def _refresh_pending_status(self) -> None:
         """Update the status line with the current queued-write count.
@@ -289,7 +294,7 @@ class ReasoningCapturePanel(PollingPanel, Vertical):
         if self._write_queue is None:
             return
         pending = len(self._write_queue)
-        status = self.query_one("#status", Static)
+        status = self.query_one("#status", CoreText)
         if pending == 0:
             # Only clear when the current message was set by *this*
             # method (i.e. starts with "Pending"). Other writers may
