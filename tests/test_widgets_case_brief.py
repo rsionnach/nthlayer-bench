@@ -9,7 +9,10 @@ from __future__ import annotations
 
 from unittest.mock import AsyncMock, patch
 
+import httpx
 import pytest
+from case_fixtures import Core
+from nthlayer_common.api_client import APIResult
 from textual.app import App, ComposeResult
 from textual.widgets import Static
 
@@ -33,7 +36,7 @@ class _Harness(App):
         yield self._panel
 
 
-_WIDGET_IDS = ("header", "status", "summary", "cause", "blast", "recommended", "error")
+_WIDGET_IDS = ("header", "status", "summary", "cause", "blast", "recommended", "context", "error")
 
 
 async def _run_panel(
@@ -77,7 +80,7 @@ async def test_widget_renders_minimal_state_with_anchor_summary():
         severity=None,
         summary="anchor reasoning",
         state="minimal",
-        awaiting=["triage", "correlation", "remediation"],
+        awaiting=["triage", "investigation", "remediation"],
     )
     text = await _run_with_brief(brief)
     assert "Severity: unknown" in text["header"]
@@ -96,7 +99,7 @@ async def test_widget_renders_triage_complete_state():
         summary="SEV-2 triage",
         blast_radius=["fraud-detect"],
         state="triage_complete",
-        awaiting=["correlation", "remediation"],
+        awaiting=["investigation", "remediation"],
     )
     text = await _run_with_brief(brief)
     assert "P2" in text["header"]
@@ -290,7 +293,7 @@ async def test_widget_unmount_stops_refresh_timer():
         severity=2,
         summary="s",
         state="triage_complete",
-        awaiting=["correlation", "remediation"],
+        awaiting=["investigation", "remediation"],
     )
     with patch(
         "nthlayer_bench.widgets.case_brief.build_paging_brief",
@@ -309,3 +312,127 @@ async def test_widget_unmount_stops_refresh_timer():
             # the public reference doesn't already cover.
             assert panel._timer is None
             del timer  # silence unused-variable hints; captured for future debugging only
+
+
+# ------------------------------------------------------------------ #
+# The context block (opensrm-tko8.6)                                   #
+# ------------------------------------------------------------------ #
+
+def _text(panel: CaseBriefPanel, widget_id: str = "context") -> str:
+    return str(panel.query_one(f"#{widget_id}", Static).content)
+
+
+def _panel(core: Core, case: int = 0) -> CaseBriefPanel:
+    return CaseBriefPanel(core.client, core.cases[case]["id"])
+
+
+@pytest.mark.parametrize("scenario", ["ordinary", "infrastructure"])
+async def test_the_context_is_shown_and_its_snapshot_read_once(scenario):
+    core = Core(scenario)
+    panel = _panel(core)
+    async with _Harness(panel).run_test() as pilot:
+        await pilot.pause()
+        await pilot.pause()
+        assert _text(panel).split("\n")[1].split() == [
+            "Runbook", "https://runbooks.example.com/payment-api", "(manifest:", "ownership.runbook)"]
+        shown = _text(panel)
+        await panel._refresh()
+        await panel._refresh()
+        assert _text(panel) == shown
+        assert core.client.get_assessments.await_count == 1
+        assert core.client.get_descendants.await_count >= 3
+
+
+async def test_a_case_with_no_respond_verdict_yet_reads_no_snapshot_until_it_has_one():
+    core = Core("ordinary")
+    core.verdicts, later = core.verdicts[:1], core.verdicts
+    panel = _panel(core)
+    async with _Harness(panel).run_test() as pilot:
+        await pilot.pause()
+        await panel._refresh()
+        assert _text(panel) == ""
+        assert core.client.get_assessments.await_count == 0
+        core.verdicts = later
+        await panel._refresh()
+        assert _text(panel).startswith("Context")
+
+
+@pytest.mark.parametrize("change", ["no snapshot", "no context"])
+async def test_a_case_without_context_shows_no_block_and_no_error(change):
+    core = Core("ordinary")
+    if change == "no snapshot":
+        core.assessments = []
+    else:
+        core.assessments[0]["data"]["context"] = []
+    panel = _panel(core)
+    async with _Harness(panel).run_test() as pilot:
+        await pilot.pause()
+        await panel._refresh()
+        await panel._refresh()
+        assert (_text(panel), _text(panel, "error")) == ("", "")
+        assert core.client.get_assessments.await_count == 1
+
+
+@pytest.mark.parametrize("failure", [
+    {"side_effect": httpx.ReadError("dropped")},
+    {"return_value": APIResult(ok=False, status_code=503, error="dropped")},
+])
+async def test_a_context_that_cannot_be_read_says_so_and_leaves_the_brief(failure, caplog):
+    core = Core("ordinary")
+    works = core.client.get_assessments
+    core.client.get_assessments = AsyncMock(**failure)
+    panel = _panel(core)
+    async with _Harness(panel).run_test() as pilot:
+        await pilot.pause()
+        await panel._refresh()
+        await panel._refresh()
+        assert "dropped" in _text(panel)
+        assert _text(panel, "error") == ""
+        assert _text(panel, "recommended") == "Recommended: rollback on payment-api"
+        assert len([r for r in caplog.records if r.exc_info]) == 1  # not once a refresh
+        core.client.get_assessments = works
+        await panel._refresh()
+        assert "Runbook" in _text(panel)
+
+
+async def test_the_context_goes_and_comes_back_with_the_brief():
+    core = Core("ordinary")
+    panel = _panel(core)
+    async with _Harness(panel).run_test() as pilot:
+        await pilot.pause()
+        await panel._refresh()
+        reads = core.client.get_verdict.side_effect
+        core.client.get_verdict.side_effect = httpx.ReadError("dropped")
+        await panel._refresh()
+        assert "dropped" in _text(panel, "error")
+        assert _text(panel) == ""
+        core.client.get_verdict.side_effect = reads
+        await panel._refresh()
+        assert "Runbook" in _text(panel)
+        assert core.client.get_assessments.await_count == 1
+
+
+async def test_text_from_a_manifest_is_shown_as_text():
+    core = Core("ordinary")
+    core.assessments[0]["data"]["context"][0].update(ref="[/red]\x1b[2J", title="[bold]")
+    panel = _panel(core)
+    async with _Harness(panel).run_test() as pilot:
+        await pilot.pause()
+        await panel._refresh()
+        assert _text(panel).split("\n")[1].startswith("  [bold]  [/red]\\x1b[2J")
+
+
+async def test_a_long_context_can_be_scrolled_to_its_end():
+    core = Core("ordinary")
+    core.assessments[0]["data"]["context"][2]["ref"] = "sum(x) + " * 400
+    panel = _panel(core)
+    async with _Harness(panel).run_test(size=(80, 24)) as pilot:
+        await pilot.pause()
+        await panel._refresh()
+        await pilot.pause()
+        assert panel.max_scroll_y > 0
+        panel.focus()
+        await pilot.press("end")
+        await pilot.pause()
+        await pilot.wait_for_animation()
+        assert panel.scroll_y == panel.max_scroll_y
