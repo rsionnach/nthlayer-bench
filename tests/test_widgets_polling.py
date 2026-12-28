@@ -79,6 +79,9 @@ async def test_a_covered_panel_does_not_read_and_reads_at_once_when_shown_again(
     assert panel.reads == 2
     await panel._tick()
     assert panel.reads == 3
+    await pilot.app.push_screen(Screen())  # being covered again is no reason to read
+    await _settle(pilot)
+    assert panel.reads == 3
 
 
 async def test_a_panel_covered_for_less_than_a_tick_waits_for_its_next(shown):
