@@ -8,7 +8,6 @@ is ``remediation_reject``, the approve ``remediation_approve``.
 from __future__ import annotations
 
 import enum
-import math
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -90,8 +89,9 @@ def proposal_confidence(verdict: dict) -> float | None:
     value = judgment.get("confidence") if isinstance(judgment, dict) else None
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    value = float(value)
-    return value if math.isfinite(value) and 0.0 <= value <= 1.0 else None
+    # Compared before it is converted: float() raises on a huge integer. A NaN
+    # is in no range.
+    return float(value) if 0.0 <= value <= 1.0 else None
 
 
 class Ineligible(enum.Enum):

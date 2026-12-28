@@ -33,6 +33,8 @@ from nthlayer_bench.widgets.polling import PollingPanel
 # Slower than the other panels: a refresh can read thousands of verdicts, and
 # a track record changes by a handful in an hour.
 TRACK_RECORD_REFRESH_SECONDS = 30.0
+# Rebuilding a list of thousands of rows stalls the terminal for seconds.
+MAX_ROWS = 200
 
 
 class RejectedRow(ListItem):
@@ -82,34 +84,42 @@ class TrackRecordPanel(PollingPanel, Vertical):
     def next_range(self) -> None:
         """Count over the next range: 24 h, 7 d, all, and round again."""
         self._range = self._range.next()
-        self.query_one("#status", CoreText).update(f"Reading {self._range.label}…")
+        self.show_status(f"Reading {self._range.label}…")
         self.refresh_soon()
 
-    async def _do_refresh(self) -> None:
-        # A range picked meanwhile is read next: its own refresh was dropped,
-        # and the timer's is half a minute away.
+    def show_status(self, text: str) -> None:
+        self.query_one("#status", CoreText).update(text)
+
+    async def _refresh(self) -> None:
+        # A range picked during a read, even one that fails, is read next: its
+        # own refresh was dropped, and the timer's is half a minute away.
         range_ = None
         while range_ is not self._range:
             range_ = self._range
-            try:
-                record = await fetch_track_record(self._client, range_)
-            except CoreUnreachableError:
-                self._render_error("Core unreachable — retrying.")
-            except TrackRecordError as exc:
-                self._render_error(f"Track record unavailable: {exc}")
-            else:
-                if range_ is self._range:
-                    await self._render_record(record)
+            await super()._refresh()
+
+    async def _do_refresh(self) -> None:
+        range_ = self._range
+        try:
+            record = await fetch_track_record(self._client, range_)
+        except CoreUnreachableError:
+            self._render_error("Core unreachable — retrying.")
+        except TrackRecordError as exc:
+            self._render_error(f"Track record unavailable: {exc}")
+        else:
+            if range_ is self._range:
+                await self._render_record(record)
 
     async def _render_record(self, record: TrackRecord) -> None:
         self.query_one("#error", CoreText).update("")
-        self.query_one("#status", CoreText).update("")
+        self.show_status("")
         self.query_one("#body", CoreText).update(render_track_record(record))
         rejected = confident_rejected(record.proposals)
+        shown = f"; the last {MAX_ROWS} are listed" if len(rejected) > MAX_ROWS else ""
         self.query_one("#rejected-title", Static).update(
-            f"Confident and rejected ({len(rejected)}), at {CONFIDENT:.2f} or above"
+            f"Confident and rejected ({len(rejected)}), at {CONFIDENT:.2f} or above{shown}"
         )
-        await self._show_rejected(rejected)
+        await self._show_rejected(rejected[:MAX_ROWS])
 
     async def _show_rejected(self, rejected: list[ProposalRecord]) -> None:
         """Rebuild the list only when it changed, with the cursor kept on its
@@ -128,7 +138,7 @@ class TrackRecordPanel(PollingPanel, Vertical):
 
     def _render_error(self, message: str) -> None:
         # The last counts stay: they are still the newest there are.
-        self.query_one("#status", CoreText).update("")
+        self.show_status("")
         self.query_one("#error", CoreText).update(message)
 
     def on_list_view_selected(self, event: ListView.Selected) -> None:

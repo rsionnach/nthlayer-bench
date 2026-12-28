@@ -17,7 +17,7 @@ from nthlayer_bench.sre.track_record import (
     TrackRecord,
     TrackRecordError,
 )
-from nthlayer_bench.widgets.track_record import TrackRecordPanel
+from nthlayer_bench.widgets.track_record import MAX_ROWS, TrackRecordPanel
 
 FETCH = "nthlayer_bench.widgets.track_record.fetch_track_record"
 
@@ -176,6 +176,44 @@ async def test_a_range_picked_during_a_read_is_the_one_shown():
                 await pilot.pause()
             assert asked == [Range.DAY, Range.ALL]
             assert [call.args[0].range for call in shown.call_args_list] == [Range.ALL]
+
+
+@pytest.mark.parametrize("failure", [TrackRecordError("x"), RuntimeError("bug")])
+async def test_a_range_picked_during_a_read_that_fails_is_still_read(failure):
+    release = asyncio.Event()
+
+    async def fetch(_client, range_):
+        if range_ is Range.DAY:
+            await release.wait()
+            raise failure
+        return _record(_rejected(range_.name), range_=range_)
+
+    app = _Harness()
+    with patch(FETCH, new=fetch):
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            app.panel.next_range()
+            release.set()
+            await pilot.pause()
+            await pilot.pause()
+            assert (_ids(app.panel), _text(app.panel, "#error")) == (["WEEK"], "")
+
+
+async def test_a_long_list_is_cut_to_the_last_rejected_and_says_so():
+    rows = [_rejected(f"p{i}", i) for i in range(MAX_ROWS + 1)]
+    fetch = AsyncMock(return_value=_record(*rows))
+    app = _Harness()
+    with patch(FETCH, new=fetch):
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            await pilot.pause()
+            assert _ids(app.panel) == [f"p{i}" for i in range(MAX_ROWS)]
+            title = _text(app.panel, "#rejected-title")
+            assert f"({MAX_ROWS + 1})" in title and f"last {MAX_ROWS} " in title
+
+            fetch.return_value = _record(*rows[:MAX_ROWS])
+            await app.panel._refresh()
+            assert "last" not in _text(app.panel, "#rejected-title")
 
 
 async def test_text_from_core_is_not_read_as_markup():

@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from textual.widgets import Static
 from track_record_fixtures import Core, ago, ok, proposal, rejection
 
 from nthlayer_bench.app import BenchApp, ConnectionStatus
@@ -107,6 +108,31 @@ async def test_a_case_that_cannot_be_opened_is_a_toast_and_the_screen_stays(
         assert any(r.exc_info for r in caplog.records) is logged
 
 
+async def test_a_lookup_says_so_and_a_repeated_enter_does_not_restart_it():
+    release = asyncio.Event()
+    asked = []
+
+    async def lookup(_client, proposal):
+        asked.append(proposal.verdict_id)
+        await release.wait()
+
+    def status() -> str:
+        return str(app.screen.query_one("#status", Static).content)
+
+    app = _app()
+    async with app.run_test() as pilot:
+        await _open(pilot)
+        with patch(FIND, new=lookup):
+            await pilot.press("enter", "enter")
+            assert (asked, bool(status())) == (["p"], True)
+            release.set()
+            await pilot.pause()
+            await pilot.pause()
+            assert status() == ""
+            await pilot.press("enter")  # over: it can be asked again
+            assert asked == ["p", "p"]
+
+
 async def test_the_last_proposal_entered_is_the_one_opened():
     release = asyncio.Event()
 
@@ -119,6 +145,8 @@ async def test_the_last_proposal_entered_is_the_one_opened():
         await _open(pilot)
         with patch(FIND, new=lookup):
             await pilot.press("enter", "down", "enter")
+            await pilot.pause()
+            assert str(app.screen.query_one("#status", Static).content)  # still looking
             release.set()
             await pilot.pause()
             await pilot.pause()

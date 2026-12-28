@@ -223,7 +223,7 @@ async def test_more_than_a_refresh_reads_is_counted_up_to_a_stated_time(pages_of
     assert record.counted_since == ago(minutes=5)
     assert [p.verdict_id for p in record.proposals] == ["p1", "p2", "p3", "p4"]
     assert len([q for q in core.queries if q["type"] == "remediation"]) == 2
-    assert core.queries[-1]["after"] == ago(minutes=5).isoformat()
+    assert core.queries[-1]["after"] == (ago(minutes=5) - tr.CLOCK_SKEW).isoformat()
 
 
 async def test_a_proposal_whose_approval_may_be_unread_is_not_counted_as_waiting(
@@ -234,7 +234,7 @@ async def test_a_proposal_whose_approval_may_be_unread_is_not_counted_as_waiting
         proposal("new", made=ago(minutes=5)),
         *(approval("x", at=ago(minutes=m)) | {"id": f"a{m}"} for m in (10, 20, 30)))
 
-    assert record.counted_since == ago(minutes=30)
+    assert record.counted_since == ago(minutes=30) + tr.CLOCK_SKEW
     assert [p.verdict_id for p in record.proposals] == ["new"]
 
 
@@ -244,8 +244,22 @@ async def test_when_both_lists_are_cut_the_later_cut_is_the_one_stated(pages_of_
         *(proposal(f"p{m}", made=ago(minutes=m)) for m in (10, 50, 90, 95)),
         *(approval("x", at=ago(minutes=m)) | {"id": f"a{m}"} for m in (20, 30, 40, 45)))
 
-    assert record.counted_since == ago(minutes=40)
+    assert record.counted_since == ago(minutes=40) + tr.CLOCK_SKEW
     assert [p.verdict_id for p in record.proposals] == ["p10"]
+
+
+async def test_an_approval_a_slow_clock_dated_before_its_proposal_counts(
+        pages_of_three, monkeypatch):
+    monkeypatch.setattr(tr, "MAX_PAGES", 1)
+    # The proposal opens the range; its approval is dated before it.
+    first = await _read(proposal("p", made=ago(hours=24)), approval("p", at=ago(hours=24, minutes=4)))
+    # The approvals are cut just above such an approval: not shown as waiting.
+    cut = await _read(
+        proposal("p", made=ago(minutes=28)), approval("p", at=ago(minutes=31)),
+        *(approval("x", at=ago(minutes=m)) | {"id": f"a{m}"} for m in (10, 20, 30)))
+
+    assert [p.decision for p in first.proposals] == [Decision.APPROVED]
+    assert cut.proposals == ()
 
 
 async def test_more_rows_at_one_instant_than_a_page_holds_ends_the_read(pages_of_three):

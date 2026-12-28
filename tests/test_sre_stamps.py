@@ -39,7 +39,10 @@ def test_a_naive_stamp_is_utc_not_local(monkeypatch):
         time.tzset()
 
 
-@pytest.mark.parametrize("raw", ["not a date", "", None, 1765535400, {"at": "x"}])
+@pytest.mark.parametrize("raw", [
+    "not a date", "", None, 1765535400, {"at": "x"},
+    "0001-01-01T00:00:00+01:00", "9999-12-31T23:59:59-01:00",  # no such time in UTC
+])
 def test_unreadable_stamps_are_none(raw):
     assert parse_stamp(raw) is None
 

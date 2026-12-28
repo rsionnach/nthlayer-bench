@@ -48,6 +48,9 @@ PAGE = 1000
 MAX_PAGES = 5
 # A rejected proposal is "confident" from here up.
 CONFIDENT = 0.7
+# Respond stamps a proposal and the Bench its approval, each by its own clock:
+# an approval may be dated this much before what it approves.
+CLOCK_SKEW = timedelta(minutes=5)
 # How much of an action's name a row shows.
 _NAME_LIMIT = 32
 
@@ -176,9 +179,13 @@ async def fetch_track_record(
     default the current time)."""
     start = None if range_.span is None else (now or datetime.now(timezone.utc)) - range_.span
     remediations, remediations_cut = await _fetch_verdicts(client, REMEDIATION, start)
-    # An approval is newer than what it approves, so the approvals since the
+    # An approval is made after what it approves, so the approvals since the
     # oldest proposal read are all that can count.
-    approvals, approvals_cut = await _fetch_verdicts(client, APPROVAL, remediations_cut or start)
+    oldest = remediations_cut or start
+    approvals, approvals_cut = await _fetch_verdicts(
+        client, APPROVAL, oldest - CLOCK_SKEW if oldest is not None else None)
+    if approvals_cut is not None:
+        approvals_cut += CLOCK_SKEW
 
     approval_of: dict[str, dict] = {}
     for approval in approvals:  # newest first, so the one made first is kept

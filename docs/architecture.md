@@ -364,7 +364,8 @@ src/nthlayer_bench/
   SituationBoardError render inline.
 - `track_record.py` — TrackRecordPanel (Vertical): the counts as text in
   `#body`, the confident and rejected proposals as a ListView,
-  `#rejected`, whose cursor stays on its proposal across a refresh.
+  `#rejected`, whose cursor stays on its proposal across a refresh; at
+  most `MAX_ROWS` are listed.
   Refreshes every 30 s; `next_range()`.
 
 ## Test suite
@@ -854,7 +855,9 @@ an operator rejected, over the last 24 hours, 7 days or all time.
   and joined on `parent_ids`. A refresh reads at most `MAX_PAGES` of
   `PAGE` each. Past that it counts only the proposals made after the point
   it reached in both lists, and says so (`counted_since`): a proposal
-  whose approval may be unread is never shown as waiting.
+  whose approval may be unread is never shown as waiting. An approval may
+  be dated `CLOCK_SKEW` before its proposal, respond and the Bench having
+  a clock each.
 - `find_case_id` reads the case by the id respond gives it,
   `case-<incident id>`, the incident being the proposal's `subject.ref`.
   The proposal's ancestors would not do: two cases can share a breach.
