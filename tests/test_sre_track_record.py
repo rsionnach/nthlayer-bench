@@ -126,6 +126,9 @@ async def test_rows_core_stored_as_sent_do_not_break_the_count():
         proposal("no-judgment") | {"judgment": None},
         proposal("no-service") | {"service": None},
         proposal("list-outcome") | {"outcome": ["x"]},
+        proposal("blank-action", action=""),
+        proposal("number-action", action=7),
+        approval("list-outcome") | {"id": "a0", "judgment": None},
         approval("no-judgment") | {"id": "a1", "metadata": ["x"]},
         approval("no-service") | {"id": "a2", "parent_ids": "no-service"},
         approval("no-service") | {"id": "a3", "parent_ids": [["no-service"], 3]},
@@ -134,6 +137,7 @@ async def test_rows_core_stored_as_sent_do_not_break_the_count():
 
     assert set(records) == {"no-judgment", "no-service", "list-outcome"}
     assert records["no-judgment"].confidence is None
+    assert records["list-outcome"].decision is not Decision.APPROVED
     assert (records["no-judgment"].decision, records["no-judgment"].reviewer) == (
         Decision.APPROVED, None)
     assert (records["no-service"].decision, records["no-service"].service) == (
@@ -172,6 +176,21 @@ async def test_a_range_counts_the_proposals_made_in_it(range_, counted):
     assert (record.range, record.counted_since) == (range_, None)
 
 
+@pytest.mark.parametrize(("range_", "remediations", "approvals"), [
+    (Range.DAY, ago(hours=24), ago(hours=24, minutes=5)),
+    (Range.WEEK, ago(days=7), ago(days=7, minutes=5)),
+    (Range.ALL, None, None),
+])
+async def test_core_is_asked_for_the_range_and_no_more(range_, remediations, approvals):
+    """Approvals from five minutes earlier, for clocks that disagree."""
+    core = Core()
+    await fetch_track_record(core, range_, now=NOW)
+
+    assert [(q["type"], q["after"]) for q in core.queries] == [
+        (kind, after and after.isoformat())
+        for kind, after in (("remediation", remediations), ("approval", approvals))]
+
+
 def test_the_range_key_goes_round_the_three_ranges():
     assert [Range.DAY.next(), Range.WEEK.next(), Range.ALL.next()] == [
         Range.WEEK, Range.ALL, Range.DAY]
@@ -195,6 +214,7 @@ def pages_of_three(monkeypatch):
 
 def test_a_refresh_reads_up_to_five_pages_of_the_most_core_returns():
     assert (tr.PAGE, tr.MAX_PAGES) == (1000, 5)
+    assert tr.CLOCK_SKEW == timedelta(minutes=5)
 
 
 async def test_every_page_is_read_and_a_shared_stamp_is_neither_lost_nor_counted_twice(pages_of_three):
@@ -334,12 +354,16 @@ def test_confident_and_rejected_is_the_last_rejected_first():
                        decided_at=None if minutes is None else ago(minutes=minutes))
 
     rows = [
-        rejected("undated", 0.9, None), rejected("older", 0.95, 9), rejected("at the line", 0.7, 3),
+        rejected("undated", 0.9, None), rejected("tied a", 0.9, 9), rejected("tied b", 0.9, 9),
+        rejected("older", 0.95, 12), rejected("at the line", 0.7, 3),
         rejected("below", 0.69, 1), rejected("none given", None, 1),
         _record("approved", confidence=0.99, decision=Decision.APPROVED, decided_at=NOW),
     ]
 
-    assert [p.verdict_id for p in confident_rejected(rows)] == ["at the line", "older", "undated"]
+    assert [p.verdict_id for p in confident_rejected(rows)] == [
+        "at the line", "tied b", "tied a", "older", "undated"]
+    assert [p.verdict_id for p in confident_rejected(reversed(rows))] == [
+        "at the line", "tied b", "tied a", "older", "undated"]
     assert [p.verdict_id for p in confident_rejected(rows, threshold=0.95)] == ["older"]
 
 
@@ -370,6 +394,23 @@ def test_the_screen_gives_the_totals_and_the_simulator_s_share():
     assert "answer key" in lines[3]
     assert lines[-1].split() == [
         "rollback", "4", "proposed", "2", "approved", "1", "rejected", "1", "waiting"]
+
+
+def test_the_actions_are_a_table():
+    text = render_track_record(TrackRecord(Range.DAY, (
+        *DECIDED, *(_record(f"long {i}", action="a" * 500) for i in range(10)))))
+    head, *rows = text.split("\n")[3:]
+
+    assert head == "By action"
+    assert rows[1:] == [
+        "  rollback                             3 proposed     2 approved     1 rejected     0 waiting",
+        "  disable_canary                       2 proposed     0 approved     1 rejected     1 waiting",
+        "  scale_up                             2 proposed     0 approved     0 rejected     1 waiting"
+        "   1 settled otherwise",
+    ]
+    # A long name is cut to the column, not left to push the counts out of it.
+    assert rows[0].index(" proposed") == rows[1].index(" proposed")
+    assert len(rows[0]) == len(rows[1])
 
 
 def test_one_is_written_as_one():

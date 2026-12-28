@@ -63,7 +63,8 @@ async def test_the_list_holds_the_confident_rejected_and_nothing_else():
             await pilot.pause()
             await pilot.pause()
             assert _ids(app.panel) == ["new", "old"]
-            assert "(2)" in _text(app.panel, "#rejected-title")
+            title = _text(app.panel, "#rejected-title")
+            assert "(2)" in title and "0.70" in title
             assert _text(app.panel, "#body")
 
 
@@ -104,9 +105,12 @@ async def test_a_refresh_keeps_the_cursor_on_its_proposal():
             assert _ids(app.panel) == []
 
 
-@pytest.mark.parametrize("failure", [
-    CoreUnreachableError({"error": "x"}), TrackRecordError("get_verdicts failed"), RuntimeError("bug")])
-async def test_a_failed_refresh_says_so_and_keeps_the_last_counts(failure):
+@pytest.mark.parametrize(("failure", "said", "logged"), [
+    (CoreUnreachableError({"error": "x"}), "Core unreachable", False),
+    (TrackRecordError("get_verdicts failed"), "get_verdicts failed", False),
+    (RuntimeError("bug"), "bug", True),
+])
+async def test_a_failed_refresh_says_so_and_keeps_the_last_counts(failure, said, logged, caplog):
     fetch = AsyncMock(return_value=_record(_rejected("a")))
     app = _Harness()
     with patch(FETCH, new=fetch):
@@ -118,7 +122,8 @@ async def test_a_failed_refresh_says_so_and_keeps_the_last_counts(failure):
 
             fetch.side_effect = failure
             await app.panel._refresh()
-            assert _text(app.panel, "#error")
+            assert said in _text(app.panel, "#error")
+            assert any(r.exc_info for r in caplog.records) is logged
             assert (_text(app.panel, "#body"), _ids(app.panel)) == (body, ["a"])
 
             fetch.side_effect = None
@@ -150,6 +155,31 @@ async def test_next_range_reads_the_next_range_and_says_it_is_reading():
             await pilot.pause()
             assert _text(app.panel, "#status") == ""
             assert asked == [Range.DAY, Range.WEEK]
+
+
+async def test_a_failed_read_no_longer_says_it_is_reading():
+    fetch = AsyncMock(return_value=_record())
+    app = _Harness()
+    with patch(FETCH, new=fetch):
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            await pilot.pause()
+            fetch.side_effect = TrackRecordError("x")
+            app.panel.next_range()
+            assert _text(app.panel, "#status")
+            await pilot.pause()
+            await pilot.pause()
+            assert (_text(app.panel, "#status"), bool(_text(app.panel, "#error"))) == ("", True)
+
+
+async def test_it_reads_core_every_half_minute():
+    app = _Harness()
+    app.panel = TrackRecordPanel(AsyncMock())
+    with patch(FETCH, new=AsyncMock(return_value=_record())), \
+            patch.object(TrackRecordPanel, "set_interval") as set_interval:
+        async with app.run_test() as pilot:
+            await pilot.pause()
+    assert [call.args[0] for call in set_interval.call_args_list] == [30.0]
 
 
 async def test_a_range_picked_during_a_read_is_the_one_shown():

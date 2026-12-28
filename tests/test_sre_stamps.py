@@ -6,7 +6,7 @@ the ``Z``, naive and unreadable shapes are the defensive ones.
 """
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import UTC, datetime, timezone
 
 import pytest
 
@@ -33,7 +33,7 @@ def test_a_naive_stamp_is_utc_not_local(monkeypatch):
     monkeypatch.setenv("TZ", "America/New_York")
     time.tzset()
     try:
-        assert parse_stamp("2026-12-12T10:15:00").utcoffset() == timedelta(0)
+        assert parse_stamp("2026-12-12T10:15:00") == INSTANT
     finally:
         monkeypatch.undo()
         time.tzset()
