@@ -131,11 +131,12 @@ def _parents(verdict: dict) -> set[str]:
 
 def trigger_ids(case_id: str, chain: list[dict]) -> frozenset[str]:
     """The ids respond's verdicts on case ``case_id`` name as what opened its
-    incident: the breach verdicts and, when correlate's snapshot did, the snapshot
-    (``lineage.context``, workers ``respond/agents/base.py::_emit_verdict``)."""
+    incident (``lineage.context``, workers ``respond/agents/base.py::_submit_verdict``),
+    without those in ``chain``: correlate's snapshot, when it opened the
+    incident, and the breaches in it that the case is not anchored on."""
     ids: set[str] = set()
     for verdict in chain:
         if case_of(verdict) == case_id:
             named = safe_dict(verdict.get("lineage")).get("context")
             ids.update(i for i in (named if isinstance(named, list) else []) if isinstance(i, str))
-    return frozenset(ids)
+    return frozenset(ids - {v.get("id") for v in chain})
