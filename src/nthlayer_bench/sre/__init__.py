@@ -42,9 +42,11 @@ from nthlayer_bench.sre.operator_identity import (
     DEFAULT_OPERATOR,
     OPERATOR_ENV,
     OperatorIdentity,
+    is_simulator,
     note_author_label,
     operator_identity,
     resolve_operator,
+    reviewer_label,
 )
 from nthlayer_bench.sre.reasoning_capture import (
     DEFAULT_AUTHOR,
@@ -136,9 +138,11 @@ __all__ = [
     "DEFAULT_OPERATOR",
     "OPERATOR_ENV",
     "OperatorIdentity",
+    "is_simulator",
     "note_author_label",
     "operator_identity",
     "resolve_operator",
+    "reviewer_label",
     # remediation reject
     "Ineligible",
     "RejectOutcome",

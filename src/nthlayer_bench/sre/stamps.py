@@ -13,7 +13,7 @@ UNDATED = datetime.min.replace(tzinfo=timezone.utc)
 
 
 def parse_stamp(raw: object) -> datetime | None:
-    """``raw`` as an aware datetime, or None when it is not an ISO 8601
+    """``raw`` as a UTC datetime, or None when it is not an ISO 8601
     string. A naive stamp is read as UTC (core and the workers write aware
     ones); a trailing ``Z`` is UTC (``fromisoformat`` reads it since Python
     3.11, this package's floor)."""
@@ -21,11 +21,11 @@ def parse_stamp(raw: object) -> datetime | None:
         return None
     try:
         stamp = datetime.fromisoformat(raw)
-    except ValueError:
+        if stamp.tzinfo is None:
+            return stamp.replace(tzinfo=timezone.utc)
+        return stamp.astimezone(timezone.utc)
+    except (ValueError, OverflowError):  # in UTC, before year 1 or after 9999
         return None
-    if stamp.tzinfo is None:
-        stamp = stamp.replace(tzinfo=timezone.utc)
-    return stamp
 
 
 __all__ = ["UNDATED", "parse_stamp"]

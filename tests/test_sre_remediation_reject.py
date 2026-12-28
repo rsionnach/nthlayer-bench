@@ -31,6 +31,7 @@ from remediation_fixtures import (
 
 from nthlayer_bench.sre.brief import AnchorVerdictMissingError, BriefError
 from nthlayer_bench.sre.reasoning_capture import build_operator_note_verdict
+from nthlayer_bench.sre.remediation_proposal import proposal_confidence
 from nthlayer_bench.sre.remediation_reject import (
     INELIGIBLE_MESSAGES,
     OUTCOME_MESSAGES,
@@ -181,7 +182,11 @@ class TestRejectTarget:
         assert isinstance(target, RejectTarget)
         assert target.decision_id == "dec-1"
 
-    @pytest.mark.parametrize("confidence", [True, float("nan"), 1.5, -0.1, "0.8", None])
+    @pytest.mark.parametrize("confidence", [0, 0.0, 0.5, 1.0, 1])
+    def test_a_confidence_is_read_up_to_both_ends_of_its_range(self, confidence):
+        assert proposal_confidence({"judgment": {"confidence": confidence}}) == confidence
+
+    @pytest.mark.parametrize("confidence", [True, float("nan"), 1.5, 10**400, -0.1, "0.8", None])
     def test_unusable_confidence_is_dropped(self, confidence):
         rem = produced("remediation_proposed", 2)
         rem["judgment"]["confidence"] = confidence

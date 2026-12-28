@@ -28,8 +28,11 @@ from nthlayer_bench.sre.brief import (
     CaseNotFoundError,
     CoreUnreachableError,
 )
+from nthlayer_bench.sre.operator_identity import is_simulator, reviewer_label
 from nthlayer_bench.sre.reasoning_capture import is_operator_note
-from nthlayer_bench.sre.thresholds import one_line
+from nthlayer_bench.sre.remediation_approve import APPROVAL
+from nthlayer_bench.sre.remediation_proposal import custom_of
+from nthlayer_bench.sre.thresholds import one_line, safe_dict
 
 ReviewState = Literal["in_progress", "resolved"]
 
@@ -44,6 +47,7 @@ class TimelineEntry:
     role: str                 # what the verdict is, e.g. "triage" (_role)
     summary: str              # subject.summary or judgment.reasoning fallback
     confidence: float | None  # judgment.confidence, may be None
+    simulator: str | None = None  # who decided, when that is a simulator
 
 
 @dataclass
@@ -227,7 +231,17 @@ def _verdict_to_entry(v: dict) -> TimelineEntry:
         role=_role(v),
         summary=_verdict_summary(v),
         confidence=judgment.get("confidence"),
+        simulator=_simulator(v),
     )
+
+
+def _simulator(v: dict) -> str | None:
+    """The simulator that made decision ``v``, an approval or an override
+    [opensrm-7hdo]. ``producer`` does not say: it is the system that wrote it."""
+    override = safe_dict(safe_dict(v.get("outcome")).get("override"))
+    decided_by = {APPROVAL: custom_of(v).get("reviewer"), "outcome_resolution": override.get("by")}
+    reviewer = decided_by.get(_role(v))
+    return reviewer if is_simulator(reviewer) else None
 
 
 def _build_accuracy(chain: list[dict]) -> list[VerdictAccuracy]:
@@ -452,8 +466,9 @@ def render_post_incident_review(review: PostIncidentReview) -> str:
                 if entry.confidence is not None
                 else ""
             )
+            by = f", {reviewer_label(entry.simulator)}" if entry.simulator else ""
             lines.append(
-                f"- `{entry.timestamp}` — **{entry.role}** ({entry.actor}): "
+                f"- `{entry.timestamp}` — **{entry.role}** ({entry.actor}{by}): "
                 f"{entry.summary}{confidence}"
             )
     else:
@@ -510,7 +525,7 @@ def render_post_incident_review(review: PostIncidentReview) -> str:
             )
             lines.append(
                 f"- {record.role} (`{record.verdict_id}`): "
-                f"overridden by {record.override_by}{at_part}{reason_part}{action_part}"
+                f"overridden by {reviewer_label(record.override_by)}{at_part}{reason_part}{action_part}"
             )
 
     # A line break in a verdict's text must not forge a line of the review.
