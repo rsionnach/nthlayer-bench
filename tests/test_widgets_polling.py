@@ -106,10 +106,19 @@ async def test_a_panel_shown_again_during_an_old_read_reads_once_more_after_it(s
     await pilot.app.pop_screen()
     await pilot.pause()
     assert panel.reads == 2  # one read at a time
+    panel.core_answers.set()  # ends that read, and not the one after it
+    panel.core_answers.clear()
+    await pilot.pause()
+    assert panel.reads == 3
+    # The same again, during that one.
+    await pilot.app.push_screen(Screen())
+    await panel._tick()
+    await pilot.app.pop_screen()
+    await pilot.pause()
     panel.core_answers.set()
     await slow
     await _settle(pilot)
-    assert panel.reads == 3
+    assert panel.reads == 4
 
 
 async def test_a_read_that_ends_under_a_cover_is_not_followed_by_another(shown):
