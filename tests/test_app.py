@@ -8,7 +8,10 @@ import pytest
 from textual.widgets import Header
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from core_auth import WHOAMI
+
 from nthlayer_bench.app import (
+    OPERATOR_CHECK_SECONDS,
     BenchApp,
     ConnectionState,
     ConnectionStatus,
@@ -16,7 +19,7 @@ from nthlayer_bench.app import (
     RECONNECT_MAX_INTERVAL,
     _compute_next_interval,
 )
-from nthlayer_bench.sre import OperatorIdentity
+from nthlayer_bench.sre import OperatorCheck, OperatorIdentity, check_operator
 from nthlayer_bench.sre.brief import CoreUnreachableError
 from nthlayer_bench.sre.case_bench import CaseBenchView
 from nthlayer_bench.widgets.case_bench import CaseBenchPanel
@@ -390,19 +393,19 @@ class TestBenchApp:
     def test_operator_defaults_to_the_role_label(self):
         """opensrm-4ohq: with no --operator the app records the role label."""
         app = BenchApp(core_url="http://test:8000")
-        assert (app.operator, app.sub_title) == ("operator", "operator: operator")
+        assert (app.identity.recorded, app.sub_title) == ("operator", "operator: operator")
 
     def test_a_hashed_operator_is_recorded_as_the_hash_and_shown_by_name(self):
         """opensrm-mww9: core gets the hash; the header, local only, shows
         the name and says it is hashed."""
         identity = OperatorIdentity("alice", hashlib.sha256(b"alice").hexdigest())
         app = BenchApp(core_url="http://test:8000", identity=identity)
-        assert (app.operator, app.identity, app.sub_title) == (
-            identity.recorded, identity, "operator: alice (hashed)")
+        assert (app.identity, app.named_operator, app.sub_title) == (
+            identity, identity, "operator: alice (hashed)")
 
     def test_a_plaintext_operator_is_recorded_and_shown_as_given(self):
         app = BenchApp(core_url="http://test:8000", identity=OperatorIdentity("alice", "alice"))
-        assert (app.operator, app.sub_title) == ("alice", "operator: alice")
+        assert (app.identity.recorded, app.sub_title) == ("alice", "operator: alice")
 
     def test_app_stores_initial_case_id(self):
         """--case-id passes through to the app constructor and is held
@@ -815,3 +818,120 @@ class TestBenchApp:
                 await app.pop_screen()
                 await pilot.pause()
                 assert isinstance(app.screen, CaseBenchScreen)
+
+
+class TestOperatorFromCore:
+    """opensrm-hz6y: the header names the principal core authenticated."""
+
+    PRINCIPAL = OperatorIdentity("alice-oncall", "alice-oncall")
+    NAMED = OperatorIdentity("alice", "a" * 64)
+
+    @contextlib.contextmanager
+    def _core(self, *answers):
+        """A connected core whose /whoami gives ``answers`` in turn, the last
+        one from then on."""
+        app = BenchApp(core_url="http://test:8000", identity=self.NAMED)
+        given = list(answers)
+
+        async def whoami():
+            return WHOAMI[given.pop(0) if len(given) > 1 else given[0]]
+
+        app._client = AsyncMock(whoami=AsyncMock(side_effect=whoami))
+        with (
+            _empty_case_bench(),
+            patch("nthlayer_bench.app.httpx.AsyncClient", return_value=_health(200)),
+            patch("nthlayer_bench.app.check_operator", check_operator),
+        ):
+            yield app
+
+    async def test_connecting_asks_core_who_the_operator_is(self):
+        with self._core("token_operator") as app:
+            async with app.run_test() as pilot:
+                await pilot.pause()
+                await pilot.pause()
+                assert app.identity == self.PRINCIPAL
+                assert app.named_operator == self.NAMED
+                assert app.sub_title == (
+                    f"{ConnectionState.CONNECTED.value} · operator: alice-oncall")
+
+    async def test_core_is_asked_again_while_the_bench_runs(self, monkeypatch):
+        monkeypatch.setattr("nthlayer_bench.app.OPERATOR_CHECK_SECONDS", 0.01)
+        with self._core("open", "token_operator") as app:
+            async with app.run_test() as pilot:
+                await pilot.pause()
+                for _ in range(100):
+                    if app.identity == self.PRINCIPAL:
+                        break
+                    await pilot.pause(0.01)
+                assert app.identity == self.PRINCIPAL
+        assert OPERATOR_CHECK_SECONDS == 30.0  # as documented, before the patch above
+
+    @pytest.mark.parametrize(("health", "asked"), [
+        (200, 1), (503, 0), (httpx.ConnectError("refused"), 0),
+    ])
+    async def test_only_a_connected_core_is_asked(self, health, asked):
+        with self._core("open") as app, patch(
+            "nthlayer_bench.app.httpx.AsyncClient", return_value=_health(health),
+        ):
+            async with app.run_test() as pilot:
+                await pilot.pause()
+                await pilot.pause()
+                assert app.client.whoami.await_count == asked
+
+    async def test_a_core_that_stops_authenticating_gives_the_name_back(self):
+        with self._core("token_operator", "open") as app:
+            async with app.run_test() as pilot:
+                await pilot.pause()
+                await pilot.pause()
+                await app._check_operator()
+                assert app.identity == self.NAMED
+
+    @pytest.mark.parametrize(("check", "same_header"), [
+        (OperatorCheck(NAMED, problem="no answer"), True),
+        # Core refuses everything the Bench asks: the header says so.
+        (OperatorCheck(NAMED, problem="refused", unauthorized=True), False),
+    ])
+    async def test_a_core_that_does_not_say_changes_no_identity(self, check, same_header):
+        with self._core("token_operator") as app:
+            async with app.run_test() as pilot:
+                await pilot.pause()
+                await pilot.pause()
+                before = app.sub_title
+                app.operator_checked(check)
+                assert app.identity == self.PRINCIPAL
+                assert (app.sub_title == before) is same_header
+
+    async def test_one_check_at_a_time(self):
+        with self._core("open") as app:
+            async with app.run_test() as pilot:
+                await pilot.pause()
+                await pilot.pause()
+                asked = app.client.whoami.await_count
+                async with app._operator_lock:
+                    await app._check_operator()
+                assert app.client.whoami.await_count == asked
+
+    async def test_a_slow_check_does_not_undo_a_newer_answer(self):
+        """An a or x asks core itself, without waiting for the app's check."""
+        with self._core("open") as app:
+            async with app.run_test() as pilot:
+                await pilot.pause()
+                await pilot.pause()
+                newer = OperatorCheck(self.PRINCIPAL, WHOAMI["token_operator"].data)
+
+                async def answered_meanwhile():
+                    app.operator_checked(newer)
+                    return WHOAMI["open"]
+
+                app.client.whoami.side_effect = answered_meanwhile
+                await app._check_operator()
+                assert app.identity == self.PRINCIPAL
+
+    async def test_a_principal_cannot_break_the_header(self):
+        """Core refuses only a blank name or space around it (auth.parse_tokens)."""
+        hostile = OperatorIdentity("a\x1b[2J\nb", "a\x1b[2J\nb")
+        with self._core("open") as app:
+            async with app.run_test() as pilot:
+                await pilot.pause()
+                app.operator_checked(OperatorCheck(hostile))
+                assert app.sub_title.isprintable()

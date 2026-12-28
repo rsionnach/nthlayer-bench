@@ -38,6 +38,13 @@ from nthlayer_bench.sre.case_bench import (
     fetch_case_bench,
     render_case_bench,
 )
+from nthlayer_bench.sre.operator_check import (
+    OperatorCheck,
+    Refusal,
+    check_operator,
+    decision_refusal,
+    refusal_message,
+)
 from nthlayer_bench.sre.operator_identity import (
     DEFAULT_OPERATOR,
     OPERATOR_ENV,
@@ -134,6 +141,12 @@ __all__ = [
     "operator_note_from_verdict",
     "submit_operator_note",
     "submit_operator_note_verdict",
+    # operator check
+    "OperatorCheck",
+    "Refusal",
+    "check_operator",
+    "decision_refusal",
+    "refusal_message",
     # operator identity
     "DEFAULT_OPERATOR",
     "OPERATOR_ENV",

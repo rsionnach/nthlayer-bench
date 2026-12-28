@@ -1,10 +1,12 @@
 """Who is operating the Bench [opensrm-4ohq].
 
-The Bench records its operator in two places: the author of an operator
-note and the reviewer of a reject override. Both used the role label
-``DEFAULT_OPERATOR`` ("operator") until the operator could name themselves;
-it is still the name when none is given (``reasoning_capture.DEFAULT_AUTHOR``
-is the same label, under the name the note code has always used).
+The Bench records its operator as the author of a note and the reviewer of a
+decision. Where core authenticates the Bench's token, that is the token's
+principal (``operator_check``) [opensrm-hz6y]. This module is about the name
+the operator gives, used where core authenticates no one. With none given it
+is the role label ``DEFAULT_OPERATOR`` ("operator"), which may write notes but
+not decide (``reasoning_capture.DEFAULT_AUTHOR`` is the same label, under the
+name the note code has always used).
 
 The name comes from, in order: the ``--operator`` flag, the
 ``NTHLAYER_OPERATOR`` environment variable, then the role label. A blank
@@ -65,9 +67,9 @@ def resolve_operator(flag: str | None, environ: Mapping[str, str]) -> str:
 
 @dataclass(frozen=True)
 class OperatorIdentity:
-    """The operator as given (``name``, shown only on this machine) and as
-    recorded in core (``recorded``, the author of notes and the reviewer of
-    overrides)."""
+    """The operator as shown on this machine (``name``) and as recorded in
+    core (``recorded``, the author of notes and the reviewer of
+    decisions)."""
 
     name: str
     recorded: str

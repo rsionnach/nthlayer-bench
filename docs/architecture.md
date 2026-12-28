@@ -19,6 +19,7 @@ src/nthlayer_bench/
                 #   (resolve_operator); a non-printable name exits.
                 #   Recorded hashed unless --plaintext-operator
                 #   (operator_identity, opensrm-mww9).
+                # A token common's client could never send exits too.
   app.py        # BenchApp (Textual App):
                 # - ConnectionStatus widget polls core /health with
                 #   exponential backoff (base=5s, doubles per failure,
@@ -36,11 +37,17 @@ src/nthlayer_bench/
                 #   write-queue drainer (WRITE_QUEUE_DRAIN_SECONDS=5.0),
                 #   then pushes CaseDetailScreen on top if
                 #   initial_case_id set (deferred imports).
-                # - operator (opensrm-4ohq): what core records as author of
-                #   notes and reviewer of rejects and approvals (the hash unless plain
-                #   text, opensrm-mww9); identity holds the name.
+                # - named_operator: who the operator says they are
+                #   (opensrm-4ohq). identity: who core gets as author of
+                #   notes and reviewer of decisions: the same, until core
+                #   names the token's principal (opensrm-hz6y).
+                #   _check_operator() asks core on connecting and every
+                #   OPERATOR_CHECK_SECONDS=30, skip-if-locked;
+                #   operator_checked() takes the answer, also from a
+                #   screen's a or x.
                 #   Header subtitle: the connection state, then the
-                #   name, "(hashed)" when hashed. The title is coloured
+                #   name, "(hashed)" when hashed, or "not accepted by
+                #   core" when it refuses the token. The title is coloured
                 #   while core is degraded or out of reach.
                 # - Lazy CoreAPIClient property (shared pool, single
                 #   instance per app run).
@@ -79,11 +86,12 @@ src/nthlayer_bench/
 - `case_detail.py` — CaseDetailScreen: two-pane layout (36-col context
   pane + CaseBriefPanel right pane). Left pane: Static "Case Context",
   Static `case_id`, live `ReasoningCapturePanel(client, case_id,
-  author=app.operator, own=app.identity, write_queue=app.write_queue)`.
+  operator=<app.identity now>, write_queue=app.write_queue)`. `a` and `x`
+  ask core who the operator is first (`operator_check`, `last_refusal`).
   Passes `write_queue` via
   `getattr(self.app, "write_queue", None)` — falls back to None for
-  legacy inline-error behaviour if app doesn't expose one. `own` is
-  None unless the app holds an OperatorIdentity (opensrm-ss3b). escape/q →
+  legacy inline-error behaviour if app doesn't expose one. An app
+  that holds no OperatorIdentity gives the role label. escape/q →
   `pop_screen`; r → push CaseReviewScreen (deferred import); x →
   `action_reject_proposal` (see `remediation_reject` below); a →
   `action_approve_proposal` (see `remediation_approve` below). `case_id`
@@ -145,6 +153,17 @@ src/nthlayer_bench/
   operator, and the name shown for a decision's reviewer, with
   "(simulated)" after a simulator's. Used by the post-incident review
   (timeline and overrides) and the track record.
+- `operator_check.py` (opensrm-hz6y) — `check_operator(client, named) ->
+  OperatorCheck(identity, whoami, problem, unauthorized)`: `GET /whoami`.
+  In token mode `identity` is the principal, in plain text (core stores it
+  so as `recorded_by`); from a core that authenticates no one (`open`,
+  `insecure-no-auth`, or a 404: older than /whoami) it is `named`. A 401, an
+  unreadable answer or none is a `problem`, never an open core.
+  `decision_refusal(check, approving) -> Refusal | None`:
+  UNKNOWN_OPERATOR (a problem), UNNAMED_OPERATOR (no authentication and the
+  role label), NOT_ALLOWED (approving needs core's `operator` role,
+  rejecting a role that can write). `refusal_message()` words it. Core
+  enforces the roles itself.
 - `post_incident.py` — `build_post_incident_review(client, case_id) ->
   PostIncidentReview`; `render_post_incident_review(review) -> str`.
   Chronological timeline (asc by `created_at`, ties by `verdict_id`).
@@ -343,8 +362,9 @@ src/nthlayer_bench/
   `build_post_incident_review`; BriefError renders inline.
 - `reasoning_capture.py` — ReasoningCapturePanel (Vertical): mounts in
   case-detail left context pane; params: client,
-  case_id, author, own (OperatorIdentity|None: names the operator's
-  own notes via `note_author_label`, opensrm-ss3b), refresh_seconds,
+  case_id, operator (a callable giving the OperatorIdentity now: the author
+  of a note, and whose own notes `note_author_label` names,
+  opensrm-ss3b), refresh_seconds,
   write_queue (WriteQueue|None).
   compose: Static #notes-title, Vertical #notes-box (holds VerticalScroll
   #notes-list, no taller than its notes), Input
@@ -387,6 +407,8 @@ src/nthlayer_bench/
   `test_sre_escalation.py` (exempted by `request.node.path.name`
   check); prevents unmocked `get_verdicts` round-trips from doubling
   suite runtime when escalation poller fires during `BenchApp.run_test`.
+  Autouse `_quiet_operator_check` does the same for the app's `GET /whoami`,
+  and clears `NTHLAYER_CORE_TOKEN`.
 - `smoke/test_imports.py` — walks every module under `nthlayer_bench`
   via `pkgutil`; asserts every `__all__` symbol resolves via
   `getattr`.
@@ -409,7 +431,8 @@ src/nthlayer_bench/
   `--plaintext-operator`, a non-printable name exits.
 - `test_screens_*.py` — one file per screen (`test_screens_reject_proposal.py`
   and `test_screens_approve_proposal.py` drive the reject and approve
-  flows through CaseDetailScreen).
+  flows through CaseDetailScreen; `test_screens_operator_check.py` drives
+  both against each answer core gives about who the operator is).
 - `core_read.py`, `threshold_fixtures.py`, `remediation_fixtures.py`,
   `track_record_fixtures.py`, `case_fixtures.py`, `respond_read.py` — fixture helpers traced to core, to respond (its
   `read_decision`, copied from nthlayer-workers 5.4.0) and to the
@@ -417,6 +440,9 @@ src/nthlayer_bench/
 - `fixtures/case_producer_outputs.json` — cases as measure, correlate and
   respond write them; `fixtures/generate_case_fixtures.py` runs their code to
   make it, and `case_fixtures.py` serves it as core would.
+- `fixtures/core_auth_answers.json` — core's own answers about who calls;
+  `fixtures/generate_core_auth_answers.py` asks it, and `core_auth.py`
+  reads them through nthlayer-common's client.
 - `test_sre_*.py` — one file per SRE logic module; defensive guards
   pinned. Across the modules that read a case: `test_sre_case_chain.py`
   (against what the producers write) and `test_sre_case_hostile.py` (every
@@ -796,9 +822,10 @@ opensrm-5rjv, 2026-12-12.
   reopened case is a new screen while the first reject may still be
   writing. It is released when the read ends without handing off, when
   the write ends, or on unmount if the read never started.
-- Reviewer is the app's operator as core records it (opensrm-4ohq:
-  `--operator`, else `NTHLAYER_OPERATOR`, else the role label
-  `operator`): a SHA-256 hex of the name unless `--plaintext-operator`
+- Reviewer is the principal core authenticated (opensrm-hz6y,
+  `operator_check`), in plain text. Where core authenticates no one, it is
+  the name given (opensrm-4ohq: `--operator`, else `NTHLAYER_OPERATOR`, else the role label
+  `operator`, which may not decide): a SHA-256 hex of the name unless `--plaintext-operator`
   (opensrm-mww9; the role label is never hashed). Note authors use the
   same value. Core trusts this wire (`pre_redacted`), so the Bench is
   where the privacy default is applied. The hash is a pseudonym, not
@@ -945,7 +972,7 @@ an operator rejected, over the last 24 hours, 7 days or all time.
 
 ## Runtime dependencies
 
-- `nthlayer-common>=0.1.8` (editable local) — shared utilities.
+- `nthlayer-common` (editable local) — shared utilities.
 - `textual>=6.0` — Textual TUI framework (6.0 is the first with
   `Static.content`; CI tests the floor).
 - `httpx>=0.27` — HTTP client for core API.

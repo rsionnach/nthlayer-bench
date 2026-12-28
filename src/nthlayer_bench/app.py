@@ -28,6 +28,7 @@ from nthlayer_bench.sre.escalation import (
     EscalationMonitor,
     escalation_message,
 )
+from nthlayer_bench.sre.operator_check import OperatorCheck, check_operator
 from nthlayer_bench.sre.operator_identity import (
     DEFAULT_OPERATOR,
     OperatorIdentity,
@@ -46,6 +47,11 @@ ESCALATION_POLL_SECONDS = 5.0
 # Write-queue drain cadence. Same 5s tick — operator gets queued notes
 # replayed within one polling cycle of core recovering.
 WRITE_QUEUE_DRAIN_SECONDS = 5.0
+
+# How often the Bench asks core who the operator is, besides on connecting and
+# at each decision: a restarted core may have other tokens. It keeps the header
+# and the author of new notes right; a decision asks core itself.
+OPERATOR_CHECK_SECONDS = 30.0
 
 # Map breach severity to Textual's toast severity (which controls
 # colour/persistence). Hoisted to module scope so the mapping is
@@ -175,6 +181,12 @@ class ConnectionStatus(Static):
         return self.state is ConnectionState.CONNECTED
 
 
+def _operator_label(identity: OperatorIdentity) -> str:
+    """The operator in the header: the name, on this machine only, and
+    whether core gets a hash of it instead (opensrm-mww9)."""
+    return f"operator: {one_line(identity.name)}{' (hashed)' if identity.hashed else ''}"
+
+
 class BenchApp(App):
     """NthLayer Bench — operator terminal UI."""
 
@@ -207,20 +219,20 @@ class BenchApp(App):
         super().__init__()
         self.core_url = core_url
         self._initial_case_id = initial_case_id
-        # Who is operating (opensrm-4ohq). ``self.identity`` holds the name
-        # as given and as recorded; ``self.operator`` is the recorded string
-        # the screens send to core as the author of notes and the reviewer
-        # of rejects: a hash of the name unless they opted in to plain text
-        # (opensrm-mww9). The header shows the name as given, on this
-        # machine only, and says when core gets a hash; Textual renders the
-        # subtitle as plain text, never markup.
+        # Who is operating. ``named_operator`` is who they say they are
+        # (opensrm-4ohq); ``identity`` is who core gets as the author of notes
+        # and the reviewer of decisions: the same until core names the
+        # token's principal (opensrm-hz6y).
         if identity is None:
             identity = operator_identity(DEFAULT_OPERATOR)
+        self.named_operator = identity
         self.identity = identity
-        self.operator = identity.recorded
-        hashed = " (hashed)" if identity.hashed else ""
-        self._operator_label = f"operator: {identity.name}{hashed}"
+        self._operator_label = _operator_label(identity)
         self.sub_title = self._operator_label
+        # Skip-if-locked guard, as for the escalation poll below.
+        self._operator_lock = asyncio.Lock()
+        # How many answers operator_checked has taken.
+        self._operator_answers = 0
         # CoreAPIClient is async-managed; instantiated lazily so screens
         # share a single client instance per app run.
         self._client: CoreAPIClient | None = None
@@ -315,6 +327,8 @@ class BenchApp(App):
         self.set_interval(ESCALATION_POLL_SECONDS, self._poll_escalations)
         self.call_later(self._poll_escalations)
 
+        self.set_interval(OPERATOR_CHECK_SECONDS, self._check_operator)
+
         # Start the write-queue drainer. Operator notes that couldn't
         # be submitted live (core unreachable) replay automatically
         # within one tick of core recovering.
@@ -364,9 +378,36 @@ class BenchApp(App):
         It comes before the operator so a narrow terminal cuts the name, not
         the warning.
         """
-        self.sub_title = f"{state.value} · {self._operator_label}"
+        self._show_header()
+        if state is ConnectionState.CONNECTED:
+            # In a worker: awaited here, a slow core would hold up the app.
+            self.run_worker(self._check_operator(), group="operator-check")
         self.set_class(state is ConnectionState.DEGRADED, "-core-degraded")
         self.set_class(state is ConnectionState.DISCONNECTED, "-core-disconnected")
+
+    def _show_header(self) -> None:
+        self.sub_title = f"{self._connection.state.value} · {self._operator_label}"
+
+    async def _check_operator(self) -> None:
+        if self._operator_lock.locked():
+            return
+        async with self._operator_lock:
+            answers = self._operator_answers
+            check = await check_operator(self.client, self.named_operator)
+            # An a or x may have asked, and been answered, since: that is newer.
+            if self._operator_answers == answers:
+                self.operator_checked(check)
+
+    def operator_checked(self, check: OperatorCheck) -> None:
+        """Take core's word on who the operator is, and show it. When core did
+        not say, whoever it was before stands."""
+        self._operator_answers += 1
+        if not check.problem:
+            self.identity = check.identity
+            self._operator_label = _operator_label(check.identity)
+        elif check.unauthorized:
+            self._operator_label = "operator: not accepted by core"
+        self._show_header()
 
     def on_case_bench_panel_core_answered(self) -> None:
         self._connection.check_now()

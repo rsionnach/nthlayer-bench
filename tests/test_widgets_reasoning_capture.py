@@ -10,6 +10,7 @@ from textual.app import App, ComposeResult
 from textual.events import MouseScrollDown
 from textual.widgets import Input, Static
 
+from nthlayer_bench.sre.operator_identity import OperatorIdentity
 from nthlayer_bench.sre.reasoning_capture import (
     AnchorVerdictMissingError,
     CaseNotFoundError,
@@ -87,12 +88,17 @@ async def test_widget_renders_placeholder_when_no_notes():
 # Submit flow                                                          #
 # ------------------------------------------------------------------ #
 
+def test_a_panel_given_no_operator_writes_as_the_role_label():
+    panel = ReasoningCapturePanel(AsyncMock(), "case-123")
+    assert panel._operator() == OperatorIdentity("operator", "operator")
+
+
 @pytest.mark.asyncio
 async def test_widget_submits_note_via_input_and_clears_on_success():
     """End-to-end happy path: operator types a note, presses enter,
     submit_operator_note is awaited, the input clears, the notes list
     refreshes."""
-    panel = ReasoningCapturePanel(AsyncMock(), "case-123", author="alice@x")
+    panel = ReasoningCapturePanel(AsyncMock(), "case-123", operator=lambda: OperatorIdentity("alice@x", "alice@x"))
     app = _Harness(panel)
 
     submit_mock = AsyncMock(return_value=_note("vrd-new", "investigated"))
@@ -345,7 +351,7 @@ async def test_widget_enqueues_note_when_core_unreachable_during_submit():
 
     queue = WriteQueue()
     panel = ReasoningCapturePanel(
-        AsyncMock(), "case-123", author="alice", write_queue=queue,
+        AsyncMock(), "case-123", operator=lambda: OperatorIdentity("alice", "a" * 64), write_queue=queue,
     )
     app = _Harness(panel)
 
@@ -382,6 +388,7 @@ async def test_widget_enqueues_note_when_core_unreachable_during_submit():
             assert input_widget.value == ""
             queued = queue.pending()[0]
             assert queued.case_id == "case-123"
+            assert queued.verdict.metadata.custom["author"] == "a" * 64
             assert queued.verdict.judgment.reasoning == (
                 "investigated, looks like the deploy"
             )
@@ -527,10 +534,10 @@ async def test_widget_names_notes_through_the_operator_identity():
     note_author_label with the panel's own identity."""
     from unittest.mock import MagicMock
 
-    from nthlayer_bench.sre.operator_identity import OperatorIdentity, note_author_label
+    from nthlayer_bench.sre.operator_identity import note_author_label
 
     own = OperatorIdentity("alice", "a" * 64)
-    panel = ReasoningCapturePanel(AsyncMock(), "case-123", author="a" * 64, own=own)
+    panel = ReasoningCapturePanel(AsyncMock(), "case-123", operator=lambda: own)
     app = _Harness(panel)
     notes = [_note("vrd-1", author="a" * 64), _note("vrd-2", author="bob")]
     spy = MagicMock(side_effect=note_author_label)

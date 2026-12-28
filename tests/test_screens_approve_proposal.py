@@ -14,6 +14,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 from nthlayer_common.api_client import APIResult, CoreAPIClient
+from core_auth import WHOAMI
 from remediation_fixtures import CASE_ID, a_case, chain, produced
 from respond_read import Decision, read_decision
 from textual.app import App, ComposeResult
@@ -23,6 +24,7 @@ from nthlayer_bench.screens.approve_proposal import ApproveProposalScreen
 from nthlayer_bench.screens.case_detail import CaseDetailScreen
 from nthlayer_bench.screens.reject_proposal import RejectProposalScreen
 from nthlayer_bench.sre.brief import PagingBrief
+from nthlayer_bench.sre.operator_identity import OperatorIdentity, operator_identity
 from nthlayer_bench.sre.remediation_approve import ApproveOutcome
 from nthlayer_bench.sre.remediation_reject import RejectOutcome
 
@@ -30,6 +32,9 @@ OK_SUBMIT = APIResult(ok=True, status_code=201, data={"id": "x"})
 UNREACHABLE = APIResult(ok=False, status_code=0, error="connection_failed")
 OK_OVERRIDE = APIResult(ok=True, status_code=200, data={"status": "overridden"})
 OK_RESOLVE = APIResult(ok=True, status_code=200, data={"resolved": True})
+
+# Who the operator says they are: core records the hash.
+ALICE = operator_identity("alice")
 
 
 class _Harness(App):
@@ -50,6 +55,7 @@ def _rows() -> list[dict]:
 
 def _client(rows: list[dict], *, submit: list[APIResult] | None = None) -> AsyncMock:
     client = AsyncMock(spec=CoreAPIClient)
+    client.whoami.return_value = WHOAMI["open"]
     client.get_case.return_value = APIResult(ok=True, status_code=200, data=a_case())
     client.get_verdict.return_value = APIResult(ok=True, status_code=200, data=rows[0])
     client.get_descendants.return_value = APIResult(ok=True, status_code=200, data=rows[1:])
@@ -64,11 +70,11 @@ def _brief() -> PagingBrief:
                        summary="breach", state="remediation_proposed")
 
 
-async def _run(client, steps, *, operator: str | None = None):
+async def _run(client, steps, *, named: OperatorIdentity | None = ALICE):
     screen = CaseDetailScreen(client, CASE_ID)
     app = _Harness(screen)
-    if operator is not None:
-        app.operator = operator
+    if named is not None:
+        app.named_operator = named  # as BenchApp holds it
     with patch("nthlayer_bench.widgets.case_brief.build_paging_brief",
                new=AsyncMock(return_value=_brief())):
         async with app.run_test() as pilot:
@@ -109,11 +115,11 @@ async def test_confirm_writes_the_approval_respond_reads():
         await _settle(pilot)
         assert app.screen is screen
 
-    screen = await _run(client, steps, operator="op-hash")
+    screen = await _run(client, steps)
     assert screen.last_approve_outcome is ApproveOutcome.APPROVED
     ((verdict,), _) = client.submit_verdict.await_args
     assert verdict["judgment"]["reasoning"] == "ok"
-    assert verdict["metadata"]["custom"]["reviewer"] == "op-hash"
+    assert verdict["metadata"]["custom"]["reviewer"] == ALICE.recorded
     read = chain(rem, verdict)
     assert read_decision(rem["id"], read[1], read[2:]).decision is Decision.APPROVE
     # Approving neither overrides nor closes the case.

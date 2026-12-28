@@ -104,3 +104,16 @@ class TestOperatorFlag:
         with pytest.raises(SystemExit) as caught:
             self._main(monkeypatch, argv, env=env)
         assert isinstance(caught.value.code, str)
+
+    @pytest.mark.parametrize("token", ["two words", "t\u00f6ken"])
+    def test_a_token_no_request_can_carry_exits_before_the_app_starts(self, monkeypatch, token):
+        """nthlayer-common refuses it when the client is made [opensrm-hz6y]."""
+        with pytest.raises(SystemExit) as caught:
+            self._main(monkeypatch, [], env={"NTHLAYER_CORE_TOKEN": token})
+        assert isinstance(caught.value.code, str)
+        assert token not in caught.value.code
+
+    @pytest.mark.parametrize("token", ["", "t0ken"])
+    def test_a_usable_token_or_none_starts_the_app(self, monkeypatch, token):
+        bench_app = self._main(monkeypatch, [], env={"NTHLAYER_CORE_TOKEN": token})
+        bench_app.return_value.run.assert_called_once_with()

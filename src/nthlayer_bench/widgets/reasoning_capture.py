@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Callable
+from functools import partial
 
 from textual.app import ComposeResult
 from textual.containers import Vertical, VerticalScroll
@@ -19,12 +21,16 @@ from textual.widgets import Input, Label, Static
 from nthlayer_common.api_client import CoreAPIClient
 from nthlayer_common.verdicts import Verdict
 
-from nthlayer_bench.sre.operator_identity import OperatorIdentity, note_author_label
+from nthlayer_bench.sre.operator_identity import (
+    DEFAULT_OPERATOR,
+    OperatorIdentity,
+    note_author_label,
+    operator_identity,
+)
 from nthlayer_bench.sre.reasoning_capture import (
     AnchorVerdictMissingError,
     CaseNotFoundError,
     CoreUnreachableError,
-    DEFAULT_AUTHOR,
     NoteNotConfirmedError,
     OperatorNote,
     ReasoningCaptureError,
@@ -91,20 +97,17 @@ class ReasoningCapturePanel(PollingPanel, Vertical):
         client: CoreAPIClient,
         case_id: str,
         *,
-        author: str = DEFAULT_AUTHOR,
-        own: OperatorIdentity | None = None,
+        operator: Callable[[], OperatorIdentity] = partial(operator_identity, DEFAULT_OPERATOR),
         refresh_seconds: float = REFRESH_SECONDS,
         write_queue: WriteQueue | None = None,
     ) -> None:
         super().__init__(refresh_seconds=refresh_seconds)
         self._client = client
         self._case_id = case_id
-        self._author = author
-        # Whose notes read as "<name> (you)" in the feed (opensrm-ss3b);
-        # display only, ``author`` is what is sent. When both are given,
-        # ``author`` is ``own.recorded``: the screen passes the app's
-        # recorded operator and its identity.
-        self._own = own
+        # Who the operator is now: the author of a new note, and whose notes
+        # read as "<name> (you)" in the feed (opensrm-ss3b). Asked each time,
+        # because core may name them after the panel opened [opensrm-hz6y].
+        self._operator = operator
         # In-flight write guard: operator double-clicking the submit
         # binding must not trigger two POSTs for the same text.
         self._submit_in_flight = False
@@ -165,7 +168,7 @@ class ReasoningCapturePanel(PollingPanel, Vertical):
     async def _render_notes(self, notes: list[OperatorNote]) -> None:
         self._render_error(self._submit_error)
         notes_list = self.query_one("#notes-list", VerticalScroll)
-        lines = [_format_note_line(note, self._own) for note in notes] or ["(no notes yet)"]
+        lines = [_format_note_line(note, self._operator()) for note in notes] or ["(no notes yet)"]
         labels = list(notes_list.query(Label))
         # Follow the newest note, unless the reader has scrolled away. Asked
         # each time: Textual 6's mouse wheel at the end drops the anchor, which
@@ -225,7 +228,7 @@ class ReasoningCapturePanel(PollingPanel, Vertical):
         try:
             try:
                 await submit_operator_note(
-                    self._client, self._case_id, text, author=self._author
+                    self._client, self._case_id, text, author=self._operator().recorded
                 )
             except CaseNotFoundError:
                 why = f"case {self._case_id!r} not found"
@@ -304,7 +307,7 @@ class ReasoningCapturePanel(PollingPanel, Vertical):
             return False
         try:
             verdict = sent or build_operator_note_verdict(
-                self._cached_case, text, author=self._author
+                self._cached_case, text, author=self._operator().recorded
             )
         except (ValueError, AnchorVerdictMissingError) as exc:
             self._submit_failed(str(exc), text, error, status)
@@ -387,6 +390,6 @@ class ReasoningCapturePanel(PollingPanel, Vertical):
             status.update(f"Pending submission{plural}: {pending}{why}")
 
 
-def _format_note_line(note: OperatorNote, own: OperatorIdentity | None = None) -> str:
+def _format_note_line(note: OperatorNote, own: OperatorIdentity) -> str:
     # One line: a line break in a note must not look like another note.
     return one_line(f"[{note.created_at}] {note_author_label(note.author, own)}: {note.text}")

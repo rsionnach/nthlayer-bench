@@ -18,6 +18,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import pytest
+from core_auth import WHOAMI
 from nthlayer_common.api_client import APIResult
 from textual import events
 from textual.app import App, ComposeResult
@@ -452,7 +453,8 @@ async def detail(quiet_app):
 async def test_a_failed_read_reports_and_frees_the_case(detail, caplog, key, answer, reason, logged):
     app, screen, pilot = detail
     caplog.clear()
-    screen._client = MagicMock(get_case=AsyncMock(**answer))
+    screen._client = MagicMock(get_case=AsyncMock(**answer),
+                               whoami=AsyncMock(return_value=WHOAMI["token_operator"]))
     await pilot.press(key)
     await pilot.pause()
     ((_, message, severity),) = _toasts(app)

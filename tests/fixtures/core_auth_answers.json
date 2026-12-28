@@ -1,0 +1,38 @@
+{
+  "approval_by_writer": {
+    "body": "{\"error\":\"forbidden\",\"detail\":{\"required_roles\":[\"operator\"]}}",
+    "status": 403
+  },
+  "whoami_absent": {
+    "body": "Not Found",
+    "status": 404
+  },
+  "whoami_insecure": {
+    "body": "{\"principal\":\"anonymous\",\"roles\":[\"operator\",\"reader\",\"writer\"],\"auth\":\"insecure-no-auth\"}",
+    "status": 200
+  },
+  "whoami_no_token": {
+    "body": "{\"error\":\"unauthorized\"}",
+    "status": 401
+  },
+  "whoami_open": {
+    "body": "{\"principal\":\"anonymous\",\"roles\":[\"operator\",\"reader\",\"writer\"],\"auth\":\"open\"}",
+    "status": 200
+  },
+  "whoami_token_operator": {
+    "body": "{\"principal\":\"alice-oncall\",\"roles\":[\"operator\"],\"auth\":\"token\"}",
+    "status": 200
+  },
+  "whoami_token_reader": {
+    "body": "{\"principal\":\"dashboards\",\"roles\":[\"reader\"],\"auth\":\"token\"}",
+    "status": 200
+  },
+  "whoami_token_writer": {
+    "body": "{\"principal\":\"workers\",\"roles\":[\"writer\"],\"auth\":\"token\"}",
+    "status": 200
+  },
+  "whoami_unknown_token": {
+    "body": "{\"error\":\"unauthorized\"}",
+    "status": 401
+  }
+}

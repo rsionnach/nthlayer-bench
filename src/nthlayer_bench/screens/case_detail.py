@@ -12,7 +12,8 @@ Reachable directly via ``--case-id`` (BenchApp pushes this screen on
 mount) or by selecting a case in the case bench. Press ``r`` for the
 post-incident review, ``x`` to reject respond's pending remediation
 proposal and close the case (opensrm-5rjv), ``a`` to approve it
-(opensrm-bjay); ``escape`` returns to the previous screen.
+(opensrm-bjay), each once core has said who the operator is
+(opensrm-hz6y); ``escape`` returns to the previous screen.
 """
 from __future__ import annotations
 
@@ -32,7 +33,18 @@ from nthlayer_common.api_client import CoreAPIClient
 from nthlayer_bench.screens.approve_proposal import ApproveProposalScreen
 from nthlayer_bench.screens.reject_proposal import RejectProposalScreen
 from nthlayer_bench.sre.brief import BriefError
-from nthlayer_bench.sre.operator_identity import DEFAULT_OPERATOR, OperatorIdentity
+from nthlayer_bench.sre.operator_check import (
+    OperatorCheck,
+    Refusal,
+    check_operator,
+    decision_refusal,
+    refusal_message,
+)
+from nthlayer_bench.sre.operator_identity import (
+    DEFAULT_OPERATOR,
+    OperatorIdentity,
+    operator_identity,
+)
 from nthlayer_bench.sre.remediation_approve import (
     INELIGIBLE_MESSAGES as APPROVE_INELIGIBLE_MESSAGES,
     RETRYABLE as APPROVE_RETRYABLE,
@@ -134,6 +146,8 @@ class CaseDetailScreen(Screen):
         # the next ``a`` replays this exact verdict, fixed id and all.
         self._pending_approval: tuple[ApproveTarget, dict] | None = None
         self.last_approve_outcome: ApproveOutcome | None = None
+        # Why the last x or a was not offered, None if it was [opensrm-hz6y].
+        self.last_refusal: Refusal | None = None
         # True from x or a until the read worker ends or hands off to the writes.
         self._reading = False
 
@@ -154,17 +168,32 @@ class CaseDetailScreen(Screen):
         selection without reaching into private attrs."""
         return self._case_id
 
-    def _operator(self) -> str:
-        """Who is operating (opensrm-4ohq): the app's operator, or the role
-        label on an app that has none (tests mount screens on bare apps)."""
-        operator = getattr(self.app, "operator", None)
-        return operator if isinstance(operator, str) and operator else DEFAULT_OPERATOR
+    def _app_identity(self, attribute: str) -> OperatorIdentity:
+        """An identity the app holds, or the role label on an app that has
+        none (tests mount screens on bare apps)."""
+        identity = getattr(self.app, attribute, None)
+        if isinstance(identity, OperatorIdentity):
+            return identity
+        return operator_identity(DEFAULT_OPERATOR)
 
-    def _identity(self) -> OperatorIdentity | None:
-        """The app's operator identity (opensrm-mww9), for showing their own
-        notes by name (opensrm-ss3b); None on an app that has none."""
-        identity = getattr(self.app, "identity", None)
-        return identity if isinstance(identity, OperatorIdentity) else None
+    async def _identify(self, *, approving: bool) -> OperatorIdentity | None:
+        """Who decides, asked of core now: a restarted core may have other
+        tokens. None, having said why, when they may not."""
+        check = await check_operator(self._client, self._app_identity("named_operator"))
+        self._tell_app(check)
+        self.last_refusal = decision_refusal(check, approving=approving)
+        if self.last_refusal is None:
+            return check.identity
+        self.app.notify(refusal_message(self.last_refusal, check, approving=approving),
+                        severity="warning", markup=False)
+        return None
+
+    def _tell_app(self, check: OperatorCheck) -> None:
+        """Have the app's identity, and so its header and the author of new
+        notes, follow what core just said."""
+        operator_checked = getattr(self.app, "operator_checked", None)
+        if callable(operator_checked):
+            operator_checked(check)
 
     def action_reject_proposal(self) -> None:
         """Offer to reject respond's pending remediation proposal.
@@ -205,6 +234,9 @@ class CaseDetailScreen(Screen):
         app = self.app
         handed_off = False
         try:
+            operator = await self._identify(approving=False)
+            if operator is None:
+                return
             try:
                 target = await load_reject_target(self._client, self._case_id)
             except Exception as exc:
@@ -232,7 +264,7 @@ class CaseDetailScreen(Screen):
             self._pending_reject = None
             self.app.push_screen(
                 RejectProposalScreen(target),
-                callback=partial(self._on_reject_confirmed, target),
+                callback=partial(self._on_reject_confirmed, target, operator),
             )
         finally:
             # Also on cancellation (the screen popped mid-read).
@@ -240,7 +272,9 @@ class CaseDetailScreen(Screen):
             if not handed_off:
                 self._release_decision(app)
 
-    def _on_reject_confirmed(self, target: RejectTarget, reason: str | None) -> None:
+    def _on_reject_confirmed(
+        self, target: RejectTarget, operator: OperatorIdentity, reason: str | None,
+    ) -> None:
         if reason is None:
             return
         if not self._claim_decision():
@@ -249,7 +283,7 @@ class CaseDetailScreen(Screen):
             return
         # Built once: a retry must replay this body exactly.
         body = build_reject_override(target, reason, now=datetime.now(timezone.utc),
-                                     reviewer=self._operator())
+                                     reviewer=operator.recorded)
         self._start_write(target, body)
 
     def _report_unread(self, exc: Exception) -> None:
@@ -300,6 +334,9 @@ class CaseDetailScreen(Screen):
         app = self.app
         handed_off = False
         try:
+            operator = await self._identify(approving=True)
+            if operator is None:
+                return
             try:
                 target = await load_approve_target(self._client, self._case_id)
             except Exception as exc:
@@ -320,14 +357,16 @@ class CaseDetailScreen(Screen):
             self._pending_approval = None
             self.app.push_screen(
                 ApproveProposalScreen(target),
-                callback=partial(self._on_approve_confirmed, target),
+                callback=partial(self._on_approve_confirmed, target, operator),
             )
         finally:
             self._reading = False
             if not handed_off:
                 self._release_decision(app)
 
-    def _on_approve_confirmed(self, target: ApproveTarget, reason: str | None) -> None:
+    def _on_approve_confirmed(
+        self, target: ApproveTarget, operator: OperatorIdentity, reason: str | None,
+    ) -> None:
         if reason is None:
             return
         if not self._claim_decision():
@@ -336,7 +375,7 @@ class CaseDetailScreen(Screen):
             return
         # Built once: a retry must replay this verdict exactly.
         verdict = build_approval_verdict(target, reason, now=datetime.now(timezone.utc),
-                                         reviewer=self._operator())
+                                         reviewer=operator.recorded)
         self._start_approve_write(target, verdict)
 
     def _start_approve_write(self, target: ApproveTarget, verdict: dict) -> None:
@@ -373,8 +412,9 @@ class CaseDetailScreen(Screen):
                 # doesn't expose one.
                 write_queue = getattr(self.app, "write_queue", None)
                 yield ReasoningCapturePanel(
-                    self._client, self._case_id, author=self._operator(),
-                    own=self._identity(), write_queue=write_queue,
+                    self._client, self._case_id,
+                    operator=partial(self._app_identity, "identity"),
+                    write_queue=write_queue,
                 )
             yield CaseBriefPanel(self._client, self._case_id)
         yield Footer()
