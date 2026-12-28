@@ -21,7 +21,7 @@ async def test_the_brief_shows_what_respond_found_and_proposes(scenario):
     core = Core(scenario)
     (case,) = core.cases
     brief = await build_paging_brief(core.client, case["id"])
-    assert (brief.state, brief.awaiting) == ("remediation_proposed", [])
+    assert (brief.state, brief.awaiting, brief.handed_over) == ("remediation_proposed", [], False)
     assert (brief.severity, brief.blast_radius) == (2, ["payment-api"])
     assert brief.likely_cause == "The breach began after deploy 2."
     assert brief.cause_confidence == 0.8
@@ -96,6 +96,7 @@ async def test_when_an_agent_failed_the_operator_is_told_to_take_over(scenario, 
     core = Core(scenario)
     brief = await build_paging_brief(core.client, core.cases[0]["id"])
     assert (brief.state, brief.awaiting, brief.summary) == (state, [], summary)
+    assert brief.handed_over
     assert (brief.likely_cause, brief.cause_confidence) == (None, None)
     lines = render_brief(brief).split("\n")
     assert f"Status: {state}" in lines
