@@ -77,14 +77,14 @@ async def test_an_unreadable_answer_names_no_one(body, monkeypatch):
     assert decision_refusal(check, approving=True) is Refusal.UNKNOWN_OPERATOR
 
 
-@pytest.mark.parametrize("result", [
-    APIResult(ok=False, status_code=0, error="connection_failed"),
-    APIResult(ok=False, status_code=503, error="unavailable"),
-    APIResult(ok=False, status_code=403, error="forbidden"),
+@pytest.mark.parametrize(("result", "problem"), [
+    (APIResult(ok=False, status_code=0, error="connection_failed"), "no answer"),
+    (APIResult(ok=False, status_code=503, error="unavailable"), "status=503: unavailable"),
+    (APIResult(ok=False, status_code=403, error="forbidden"), "status=403: forbidden"),
 ])
-async def test_no_answer_is_a_problem_not_an_open_core(result):
+async def test_no_answer_is_a_problem_not_an_open_core(result, problem):
     check = await check_operator(AsyncMock(whoami=AsyncMock(return_value=result)), ALICE)
-    assert check.problem and not check.unauthorized
+    assert (check.problem, check.unauthorized) == (problem, False)
     assert decision_refusal(check, approving=False) is Refusal.UNKNOWN_OPERATOR
 
 

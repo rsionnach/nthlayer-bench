@@ -102,6 +102,17 @@ async def test_the_reviewer_is_the_principal_when_core_authenticates(
     assert screen.last_refusal is None
 
 
+async def test_a_writer_s_token_may_reject(run):
+    """Core lets any role that can write override; only an approval takes more."""
+    client = _core("token_writer")
+
+    async def steps(app, screen, pilot):
+        await _decide(pilot, "x")
+
+    await run(client, steps, named=ALICE)
+    assert _reviewer(client, "x") == "workers"
+
+
 @pytest.mark.parametrize(("key", "whoami", "named", "refusal"), [
     ("a", "open", UNNAMED, Refusal.UNNAMED_OPERATOR),
     ("x", "open", UNNAMED, Refusal.UNNAMED_OPERATOR),
