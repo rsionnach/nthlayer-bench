@@ -578,6 +578,7 @@ async def test_a_severity_that_is_not_an_integer_is_unknown(severity):
 # What core accepts in a verdict's own fields (it checks id, type and
 # created_at only): none of it may take the brief away [opensrm-ao2x].
 MALFORMED = ["text", 7, ["a"], {"a": {"b": 1}}, {"type": ["triage"]}]
+NOT_TEXT = [7, ["a"], {"a": {"b": 1}}]
 
 
 @pytest.mark.parametrize("value", MALFORMED)
@@ -623,7 +624,7 @@ async def test_only_a_list_is_a_blast_radius(blast_radius, shown):
     assert (await build_paging_brief(client, "case-INC-TEST")).blast_radius == shown
 
 
-@pytest.mark.parametrize("value", MALFORMED[1:])
+@pytest.mark.parametrize("value", NOT_TEXT)
 async def test_an_action_or_a_reason_that_is_not_text_is_not_shown(value):
     rows = [_verdict(verdict_id="t", subject_type="triage"),
             _verdict(verdict_id="i", subject_type="investigation"),
