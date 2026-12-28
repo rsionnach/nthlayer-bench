@@ -89,11 +89,11 @@ def test_an_item_with_less_to_say_is_still_shown(snapshot, odd):
 
 def test_no_text_from_a_manifest_adds_a_line_of_its_own(snapshot):
     item = snapshot["data"]["context"][2]
-    item.update(ref="sum(\n  rate(x[5m])\n)", title="a\n  Changes  9", source="b\nc")
+    item.update(ref="sum(\n  rate(x[5m])\n)\x1b[2J", title="a\n  Changes  9", source="b\nc")
     item["applies_to"]["service"] = "d\ne"
     lines = render_context(snapshot, "payment-api").split("\n")
     assert len(lines) == 5
-    assert "  sum( rate(x[5m]) )  " in lines[3]
+    assert "  sum( rate(x[5m]) )\\x1b[2J  " in lines[3]
 
 
 # -- finding it ---------------------------------------------------------------
@@ -125,7 +125,7 @@ async def test_a_snapshot_core_no_longer_holds_is_not_an_error():
     assert core.client.get_assessments.await_count == 1
 
 
-@pytest.mark.parametrize("data", [None, {}, "text", [None, "text", {"id": None}]])
+@pytest.mark.parametrize("data", [None, {}, "text", 7, [None, "text", {"id": None}]])
 async def test_an_answer_that_is_not_a_list_of_assessments_finds_nothing(data):
     core = Core("ordinary")
     core.client.get_assessments.side_effect = None

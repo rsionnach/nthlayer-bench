@@ -1096,3 +1096,17 @@ async def test_an_override_field_that_is_not_text_is_left_out(field):
     (record,) = [a for a in review.accuracy if a.verdict_id == "vrd-r"]
     assert getattr(record, f"override_{field}") is None
     assert "['x']" not in render_post_incident_review(review)
+
+
+@pytest.mark.parametrize("outcome", [
+    {"status": ["overridden"]}, {"status": "overridden", "override": ["alice"]},
+    {"status": "overridden", "override": "alice"}])
+async def test_an_outcome_that_cannot_be_read_is_not_an_override(outcome):
+    row = _verdict(verdict_id="vrd-r", subject_type="remediation", created_at="2026-04-28T10:00:00Z")
+    row.update(outcome=outcome, derived={"outcome_in_effect_id": "out-vrd-r"})
+    client = _make_client(case=_case(), anchor=_anchor())
+    client.get_descendants.return_value = APIResult(ok=True, status_code=200, data=[row])
+    review = await build_post_incident_review(client, "case-INC-TEST")
+    (record,) = [a for a in review.accuracy if a.verdict_id == "vrd-r"]
+    assert record.override_by is None
+    assert record.outcome_status == (None if isinstance(outcome["status"], list) else "overridden")

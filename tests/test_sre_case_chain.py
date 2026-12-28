@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 from case_fixtures import Core
+from nthlayer_common.verdicts import to_dict
 from track_record_fixtures import approval, rejection
 
 from nthlayer_bench.sre.brief import build_paging_brief
@@ -11,9 +12,7 @@ from nthlayer_bench.sre.post_incident import build_post_incident_review
 from nthlayer_bench.sre.reasoning_capture import build_operator_note_verdict, fetch_operator_notes
 from nthlayer_bench.sre.remediation_approve import load_approve_target
 from nthlayer_bench.sre.remediation_reject import load_reject_target
-from nthlayer_bench.sre.verdict_fields import own_chain
-
-from nthlayer_common.verdicts import to_dict
+from nthlayer_bench.sre.verdict_fields import own_chain, trigger_ids
 
 
 @pytest.mark.parametrize("scenario", ["ordinary", "infrastructure"])
@@ -26,6 +25,15 @@ async def test_the_brief_shows_what_respond_found_and_proposes(scenario):
     assert brief.likely_cause == "The breach began after deploy 2."
     assert brief.cause_confidence == 0.8
     assert (brief.recommended_action, brief.recommended_target) == ("rollback", "payment-api")
+    assert brief.summary == "Reversals doubled; rollback may help."  # not the subject's summary
+
+
+async def test_the_review_words_a_verdict_by_its_subject_summary():
+    core = Core("ordinary")
+    review = await build_post_incident_review(core.client, core.cases[0]["id"])
+    (triage,) = [e for e in review.timeline if e.role == "triage"]
+    assert triage.summary == core.of(core.cases[0], "triage")["subject"]["summary"]
+    assert triage.summary.startswith("SEV-2: ")
 
 
 async def test_a_new_case_shows_the_breach_as_measure_worded_it():
@@ -137,3 +145,16 @@ def test_a_breach_that_names_its_slo_is_not_taken_for_another_case():
 def test_parents_that_cannot_be_read_drop_nothing(parents):
     rows = [_by_respond("theirs", incident="INC-2"), {"id": "odd", "parent_ids": parents}, "text", None]
     assert _kept(*rows) == ["odd"]
+
+
+def test_what_opened_another_incident_is_not_named():
+    rows = [{**_by_respond("mine", incident="INC-1"), "lineage": {"context": ["a", "b"]}},
+            {**_by_respond("theirs", incident="INC-2"), "lineage": {"context": ["c"]}},
+            {**_row("breach"), "lineage": {"context": ["d"]}}]
+    assert trigger_ids("case-INC-1", rows) == {"a", "b"}
+
+
+@pytest.mark.parametrize("context", [None, 7, "csn-1", {"csn-1": 1}, [None, 7, ["csn-1"]]])
+def test_a_context_that_is_not_a_list_of_ids_names_nothing(context):
+    row = {**_by_respond("mine", incident="INC-1"), "lineage": {"context": context}}
+    assert trigger_ids("case-INC-1", [row]) == frozenset()

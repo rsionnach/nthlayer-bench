@@ -577,7 +577,7 @@ async def test_a_severity_that_is_not_an_integer_is_unknown(severity):
 
 # What core accepts in a verdict's own fields (it checks id, type and
 # created_at only): none of it may take the brief away [opensrm-ao2x].
-MALFORMED = ["text", 7, ["a"], {"a": {"b": 1}}]
+MALFORMED = ["text", 7, ["a"], {"a": {"b": 1}}, {"type": ["triage"]}]
 
 
 @pytest.mark.parametrize("value", MALFORMED)
