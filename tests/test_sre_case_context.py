@@ -94,7 +94,7 @@ def test_an_item_that_cannot_be_shown_does_not_hide_the_others(snapshot, broken)
 
 
 @pytest.mark.parametrize("odd", [{"source": None}, {"source": 7}, {"applies_to": None},
-                                 {"applies_to": {"service": 7}}])
+                                 {"applies_to": {"service": 7}}, {"applies_to": "text"}])
 def test_an_item_with_less_to_say_is_still_shown(snapshot, odd):
     snapshot["data"]["context"][0].update(odd)
     source = "" if "source" in odd else "  (manifest: ownership.runbook)"

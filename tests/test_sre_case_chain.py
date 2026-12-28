@@ -98,6 +98,7 @@ async def test_when_an_agent_failed_the_operator_is_told_to_take_over(scenario, 
     assert (brief.state, brief.awaiting, brief.summary) == (state, [], summary)
     assert (brief.likely_cause, brief.cause_confidence) == (None, None)
     lines = render_brief(brief).split("\n")
+    assert f"Status: {state}" in lines
     assert "Likely cause: not known" in lines
     assert "Recommended: manual intervention required" in lines
     assert "degraded" not in render_brief(brief)

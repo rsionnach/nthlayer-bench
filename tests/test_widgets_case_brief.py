@@ -179,6 +179,7 @@ async def test_widget_renders_what_became_of_an_approved_action():
 async def test_widget_tells_the_operator_to_take_over_when_no_agent_is_to_come(state):
     text = await _run_with_brief(PagingBrief(
         case_id="case-123", service="fraud-detect", severity=2, summary="SEV-2", state=state))
+    assert text["status"] == ("" if state == "remediation_proposed" else f"Status: {state}")
     assert text["cause"] == "Likely cause: not known"
     assert text["recommended"] == "Recommended: manual intervention required"
 
