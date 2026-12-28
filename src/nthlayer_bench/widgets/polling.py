@@ -21,6 +21,9 @@ class PollingPanel:
     List it before the widget class. The panel supplies ``_do_refresh``, which
     fetches and shows, and ``_render_error``, which shows a message in its place.
 
+    The timer does not call ``_do_refresh`` while another screen covers the
+    panel, so nothing outside the panel may depend on it.
+
     Textual runs the mount and unmount handlers of every class a widget
     inherits from, so a panel may have its own as well.
     """
@@ -41,7 +44,9 @@ class PollingPanel:
 
     def on_mount(self) -> None:
         self._timer = self.set_interval(self._refresh_seconds, self._tick)
-        # Textual changes it each time the panel's screen is covered or shown.
+        # Textual changes stack_updates each time the screen is covered or
+        # shown. Its ScreenResume event goes to the screen, and does not reach
+        # a panel on it.
         self.watch(self.screen, "stack_updates", self._catch_up)
         # The interval first fires a whole period from now; do not make the
         # operator wait for it.

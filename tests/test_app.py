@@ -301,14 +301,14 @@ class TestConnectionInHeader:
         """At 40 columns the title leaves room for four characters."""
         assert len({state.value[:4] for state in ConnectionState}) == len(ConnectionState)
 
-    @pytest.mark.parametrize("answer, state", [
-        (APIResult(ok=True, status_code=200, data=[]), ConnectionState.CONNECTED),
+    @pytest.mark.parametrize("answer, state, checks", [
+        (APIResult(ok=True, status_code=200, data=[]), ConnectionState.CONNECTED, 1),
         # an error is an answer too
-        (APIResult(ok=False, status_code=500, error="internal"), ConnectionState.CONNECTED),
-        (APIResult(ok=False, status_code=0, error="connection_failed"), ConnectionState.DISCONNECTED),
+        (APIResult(ok=False, status_code=500, error="internal"), ConnectionState.CONNECTED, 1),
+        (APIResult(ok=False, status_code=0, error="connection_failed"), ConnectionState.DISCONNECTED, 0),
     ])
     async def test_an_answer_to_the_breach_poll_ends_the_wait_for_the_next_health_check(
-            self, monkeypatch, answer, state):
+            self, monkeypatch, answer, state, checks):
         """The backoff reaches 60 s; the poll runs every 5, whatever screen is open."""
         monkeypatch.setattr(EscalationMonitor, "poll", REAL_POLL)
         app = BenchApp(core_url="http://test:8000")
@@ -325,10 +325,10 @@ class TestConnectionInHeader:
                 await app._poll_escalations()
                 await pilot.pause()
                 assert app._connection.state is state
-                # Connected: a further answer asks for no extra check.
+                # Once connected, a further answer asks for no extra check.
                 await app._poll_escalations()
                 await pilot.pause()
-                assert healthy.get.await_count == (state is ConnectionState.CONNECTED)
+                assert healthy.get.await_count == checks
 
     async def test_a_check_in_flight_is_not_doubled(self):
         """Each check starts the timer for the next: two would poll twice."""

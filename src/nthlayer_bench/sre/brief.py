@@ -29,7 +29,7 @@ from nthlayer_bench.sre.verdict_fields import (
     severity_of,
     subject_summary_of,
     subject_type_of,
-    trigger_ids,
+    triggers_outside_chain,
 )
 
 BriefState = Literal[
@@ -39,7 +39,8 @@ BriefState = Literal[
     "remediation_proposed",     # Triage + investigation + remediation present
 ]
 
-# respond's agents, in the order it runs them.
+# respond's agents, in the order of its steps (investigation and communication
+# are one step).
 _AGENTS = ("triage", "investigation", "communication", "remediation")
 
 # Shown when no agent will give a cause any more.
@@ -66,12 +67,12 @@ class PagingBrief:
     state: BriefState = "minimal"
     # The respond agents still to answer.
     awaiting: list[str] = field(default_factory=list)
-    # The respond agents that failed, in the order respond runs them.
+    # The respond agents that failed, in ``_AGENTS`` order.
     failed: list[str] = field(default_factory=list)
     # What opened the incident and is not in the case's own chain: correlate's
     # snapshot, when there is one (sre/case_context.py finds it), and any other
     # breach in it.
-    trigger_ids: frozenset[str] = frozenset()
+    triggers_outside_chain: frozenset[str] = frozenset()
 
     @property
     def handed_over(self) -> bool:
@@ -191,7 +192,7 @@ async def build_paging_brief(
         state=state,
         awaiting=awaiting,
         failed=failed,
-        trigger_ids=trigger_ids(case_id, chain),
+        triggers_outside_chain=triggers_outside_chain(case_id, chain),
     )
 
 
@@ -295,7 +296,7 @@ def render_brief(brief: PagingBrief) -> str:
     """Render a ``PagingBrief`` to plain text.
 
     Used by tests and any future text-only consumer (CLI wrapper, log
-    emission). The Textual widget renders independently using primitives.
+    emission). The Textual widget shares ``status_line`` and renders the rest itself.
     """
     if brief.severity is None:
         header = f"Severity: unknown — {brief.service}"

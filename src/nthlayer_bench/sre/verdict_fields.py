@@ -129,7 +129,7 @@ def _parents(verdict: dict) -> set[str]:
     return {p for p in parents if isinstance(p, str)} if isinstance(parents, list) else set()
 
 
-def trigger_ids(case_id: str, chain: list[dict]) -> frozenset[str]:
+def triggers_outside_chain(case_id: str, chain: list[dict]) -> frozenset[str]:
     """The ids respond's verdicts on case ``case_id`` name as what opened its
     incident (``lineage.context``, workers ``respond/agents/base.py::_submit_verdict``),
     without those in ``chain``: correlate's snapshot, when it opened the

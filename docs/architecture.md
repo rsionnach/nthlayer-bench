@@ -122,7 +122,7 @@ src/nthlayer_bench/
   `render_brief(brief) -> str`. PagingBrief fields: `case_id`,
   `service`, `severity`, `summary`, `likely_cause`, `cause_confidence`,
   `blast_radius`, `recommended_action`, `recommended_target`,
-  `approval_result`, `state`, `awaiting`, `failed`, `trigger_ids`, and the
+  `approval_result`, `state`, `awaiting`, `failed`, `triggers_outside_chain`, and the
   property `handed_over`. `status_line(brief)` is the line the text and the
   widget share. BriefError hierarchy: CaseNotFoundError,
   AnchorVerdictMissingError, CoreUnreachableError.
@@ -222,7 +222,7 @@ src/nthlayer_bench/
   `severity_of`, `confidence_of`, `reasoning_of`, `subject_type_of`,
   `subject_summary_of`, `is_from_respond`, `is_degraded` (the agent failed),
   `approval_result_of`; and a case's chain: `case_of`, `own_chain(case_id,
-  chain)`, `trigger_ids(case_id, chain)`. Imports no other `sre/` module but
+  chain)`, `triggers_outside_chain(case_id, chain)`. Imports no other `sre/` module but
   `thresholds`.
 - `case_context.py` — `find_snapshot(client, service, ids) -> dict | None`,
   `render_context(snapshot, service) -> str` ("" when there is nothing to
@@ -529,12 +529,13 @@ Highest-priority SRE command.
   the reasoning, and respond then hands the incident to a person, whichever
   agent it was. The brief does not show that error, awaits no proposal, asks
   for manual intervention, and names the agent in its status line
-  (`Status: investigation failed`). Only a failed agent escalates: a
+  (`Status: investigation failed`). When respond's closing communication fails,
+  after the proposal, only the status line changes. Only a failed agent escalates: a
   low-confidence answer goes on to approval. An incident respond gives up on
   (a step timeout) has no verdict to say so, and the brief goes on waiting
   (opensrm-g8eaa) [opensrm-m81ag]. When the failed triage is itself the anchor (no
   breach verdict), the summary is the case's `briefing`.
-- `trigger_ids`: what opened the incident and is not in the case's chain, for
+- `triggers_outside_chain`: what opened the incident and is not in the case's chain, for
   the Context block. Empty when respond's fallback opened it from a breach
   alone, and then no snapshot is looked for [opensrm-1krqj].
 - `BriefState`: minimal → triage_complete → investigation_complete →

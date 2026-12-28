@@ -86,9 +86,9 @@ class EscalationMonitor:
     poll_limit: int = DEFAULT_POLL_LIMIT
     _seen_ids: set[str] = field(default_factory=set)
     _baseline_done: bool = False
-    # Whether core answered the last poll that returned: poll gives an empty
+    # Whether the last poll that returned got the verdicts: poll gives an empty
     # list either way.
-    last_poll_answered: bool = False
+    last_poll_ok: bool = False
     # Whether that poll reached core at all, if only for an error.
     core_reached: bool = False
 
@@ -104,7 +104,7 @@ class EscalationMonitor:
         result = await client.get_verdicts(
             verdict_type="quality_breach", limit=self.poll_limit
         )
-        self.last_poll_answered = result.ok
+        self.last_poll_ok = result.ok
         self.core_reached = result.status_code != 0
         if not result.ok:
             # Connection failure or 5xx — skip this cycle and try again

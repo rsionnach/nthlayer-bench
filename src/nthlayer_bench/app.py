@@ -443,7 +443,7 @@ class BenchApp(App):
             else:
                 if self._escalation_monitor.core_reached:
                     self._connection.check_now()
-                if self._escalations_failing and self._escalation_monitor.last_poll_answered:
+                if self._escalations_failing and self._escalation_monitor.last_poll_ok:
                     self._escalations_failing = False
                     self.notify("New breaches are announced again.", title="Breach alerts")
 

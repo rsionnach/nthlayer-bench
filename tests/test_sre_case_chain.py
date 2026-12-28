@@ -13,7 +13,7 @@ from nthlayer_bench.sre.reasoning_capture import build_operator_note_verdict, fe
 from nthlayer_bench.sre.remediation_approve import load_approve_target
 from nthlayer_bench.sre.remediation_proposal import Ineligible
 from nthlayer_bench.sre.remediation_reject import load_reject_target
-from nthlayer_bench.sre.verdict_fields import own_chain, trigger_ids
+from nthlayer_bench.sre.verdict_fields import own_chain, triggers_outside_chain
 
 
 @pytest.mark.parametrize("scenario", ["ordinary", "infrastructure"])
@@ -47,13 +47,13 @@ async def test_a_new_case_shows_the_breach_as_measure_worded_it():
     brief = await build_paging_brief(core.client, core.cases[0]["id"])
     assert brief.state == "minimal"
     assert brief.summary == "reversal_rate breach on payment-api: 0.12 vs target 0.05"
-    assert brief.trigger_ids == frozenset()
+    assert brief.triggers_outside_chain == frozenset()
 
 
 async def test_the_brief_names_what_opened_the_incident():
     core = Core("ordinary")
     brief = await build_paging_brief(core.client, core.cases[0]["id"])
-    assert brief.trigger_ids == {core.assessments[0]["id"]}  # the breach is in the chain
+    assert brief.triggers_outside_chain == {core.assessments[0]["id"]}  # the breach is in the chain
 
 
 @pytest.mark.parametrize("scenario, result", [
@@ -218,7 +218,7 @@ async def test_only_the_case_correlate_opened_names_its_snapshot(shared):
     core, case, _, action = shared
     brief = await build_paging_brief(core.client, case["id"])
     named = {"rollback": set(), "scale_up": {"vrd-breach-2", core.assessments[0]["id"]}}[action]
-    assert brief.trigger_ids == named  # the fallback's case names only the breach it is anchored on
+    assert brief.triggers_outside_chain == named  # the fallback's case names only the breach it is anchored on
 
 
 @pytest.mark.parametrize("decide", [approval, rejection])
@@ -288,17 +288,17 @@ def test_what_opened_another_incident_is_not_named():
     rows = [{**_by_respond("mine", incident="INC-1"), "lineage": {"context": ["a", "b"]}},
             {**_by_respond("theirs", incident="INC-2"), "lineage": {"context": ["c"]}},
             {**_row("breach"), "lineage": {"context": ["d"]}}]
-    assert trigger_ids("case-INC-1", rows) == {"a", "b"}
+    assert triggers_outside_chain("case-INC-1", rows) == {"a", "b"}
 
 
 def test_what_the_chain_holds_is_not_named():
     """Core holds it as a verdict, so it is not the snapshot."""
     rows = [_row("breach"), {**_by_respond("mine", incident="INC-1"),
                              "lineage": {"context": ["breach", "another breach", "snapshot"]}}]
-    assert trigger_ids("case-INC-1", rows) == {"another breach", "snapshot"}
+    assert triggers_outside_chain("case-INC-1", rows) == {"another breach", "snapshot"}
 
 
 @pytest.mark.parametrize("context", [None, 7, "csn-1", {"csn-1": 1}, [None, 7, ["csn-1"]]])
 def test_a_context_that_is_not_a_list_of_ids_names_nothing(context):
     row = {**_by_respond("mine", incident="INC-1"), "lineage": {"context": context}}
-    assert trigger_ids("case-INC-1", [row]) == frozenset()
+    assert triggers_outside_chain("case-INC-1", [row]) == frozenset()
