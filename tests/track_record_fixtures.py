@@ -18,6 +18,7 @@ Fixture provenance:
 """
 from __future__ import annotations
 
+import re
 from datetime import datetime, timedelta, timezone
 from urllib.parse import unquote
 
@@ -94,8 +95,9 @@ class Core:
         return ok(rows[:min(limit, LIMIT_CAP)])
 
     async def get_case(self, case_id: str) -> APIResult:
+        asked = unquote(re.split("[?#]", case_id)[0])  # where a path ends
         for case in self.cases:
-            if case["id"] == unquote(case_id):
+            if case["id"] == asked:
                 return ok(case)
         return APIResult(ok=False, status_code=404, error="not_found")
 
