@@ -17,7 +17,7 @@ from nthlayer_bench.sre.brief import CoreUnreachableError
 from nthlayer_bench.widgets.track_record import TrackRecordPanel
 
 FIND = "nthlayer_bench.screens.track_record.find_case_id"
-CASE = {"id": "case-1", "kind": "incident", "priority": "P2", "state": "resolved",
+CASE = {"id": "case-INC-2026-0001", "kind": "incident", "priority": "P2", "state": "resolved",
         "created_at": ago(hours=1).isoformat(), "underlying_verdict": "p", "service": "payment-api"}
 
 
@@ -28,7 +28,6 @@ def _app() -> BenchApp:
                 rejection("p", at=now - timedelta(minutes=5)),
                 proposal("q", made=now - timedelta(hours=2)),
                 rejection("q", at=now - timedelta(minutes=9)), cases=(CASE,))
-    core.get_case = AsyncMock(return_value=ok(CASE))
     core.get_verdict = AsyncMock(return_value=ok(core.rows[0]))
     core.get_descendants = AsyncMock(return_value=ok([]))
     core.get_assessments = AsyncMock(return_value=ok([]))
@@ -86,7 +85,7 @@ async def test_enter_opens_the_rejected_proposal_s_case():
         await pilot.pause()
         await pilot.pause()
         assert isinstance(app.screen, CaseDetailScreen)
-        assert app.screen.case_id == "case-1"
+        assert app.screen.case_id == "case-INC-2026-0001"
 
 
 @pytest.mark.parametrize(("lookup", "severity", "logged"), [

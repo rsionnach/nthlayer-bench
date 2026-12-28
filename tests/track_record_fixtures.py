@@ -10,13 +10,16 @@ Fixture provenance:
 - ``Core``: nthlayer-core store.py ``query_verdicts`` (``created_after`` and
   ``created_before`` both inclusive, ordered by ``created_at`` then ``id``,
   newest first) with server.py's ``LIMIT_CAP`` of 1000, over
-  ``core_read.read_all``; ``ancestors_of`` over ``parent_ids``, the verdict
-  itself not included; ``query_cases`` by service. Stamps are compared as
-  instants, core storing them normalised to UTC.
+  ``core_read.read_all``; ``get_case`` by the id in the path, decoded, 404
+  when there is none. Stamps are compared as instants, core storing them
+  normalised to UTC.
+- a case's id: workers ``respond/worker.py`` ``_case_id``, ``case-<incident
+  id>``; the incident id is the ``subject.ref`` of respond's own output.
 """
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+from urllib.parse import unquote
 
 from core_read import read_all
 from nthlayer_common.api_client import APIResult
@@ -36,11 +39,13 @@ def ago(**span) -> datetime:
 def proposal(
     vid: str, *, made: datetime = NOW - timedelta(hours=1), action: str = "rollback",
     confidence: float = 0.82, service: str = "payment-api", parents: tuple[str, ...] = (),
+    incident: str = "INC-2026-0001",
 ) -> dict:
     verdict = produced("remediation_proposed", 0)
     verdict.update(id=vid, created_at=made.isoformat(), service=service, parent_ids=list(parents))
     verdict["metadata"]["custom"]["proposed_action"] = action
     verdict["judgment"]["confidence"] = confidence
+    verdict["subject"]["ref"] = incident
     return verdict
 
 
@@ -88,16 +93,11 @@ class Core:
         rows.sort(key=lambda v: (_instant(v["created_at"]), v["id"]), reverse=True)
         return ok(rows[:min(limit, LIMIT_CAP)])
 
-    async def get_ancestors(self, verdict_id: str, max_hops=None) -> APIResult:
-        by_id = {v["id"]: v for v in self.rows}
-        found: list[str] = []
-        frontier = [verdict_id]
-        while frontier:
-            for parent in by_id.get(frontier.pop(0), {}).get("parent_ids") or []:
-                if parent in by_id and parent not in found:
-                    found.append(parent)
-                    frontier.append(parent)
-        return ok([by_id[v] for v in found])
+    async def get_case(self, case_id: str) -> APIResult:
+        for case in self.cases:
+            if case["id"] == unquote(case_id):
+                return ok(case)
+        return APIResult(ok=False, status_code=404, error="not_found")
 
-    async def get_cases(self, *, state=None, priority=None, service=None, limit=100) -> APIResult:
-        return ok([c for c in self.cases if service is None or c["service"] == service][:limit])
+    async def get_cases(self, **_) -> APIResult:
+        return ok(self.cases)

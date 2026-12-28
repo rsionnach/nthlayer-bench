@@ -24,6 +24,7 @@ import enum
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from urllib.parse import quote
 
 from nthlayer_common.api_client import APIResult, CoreAPIClient
 
@@ -94,6 +95,8 @@ class ProposalRecord:
     # Who decided, as core records them; None when undecided or not recorded.
     reviewer: str | None = None
     decided_at: datetime | None = None
+    # Respond's incident, which names the case.
+    incident_id: str | None = None
 
     @property
     def simulated(self) -> bool:
@@ -229,13 +232,15 @@ async def _fetch_verdicts(
     return list(rows.values()), parse_stamp(before)
 
 
-def _rows(result: APIResult, kind: str) -> list:
+def _check(result: APIResult, call: str) -> None:
     if result.status_code == 0:
         raise CoreUnreachableError(result.detail or {"error": result.error})
     if not result.ok:
-        raise TrackRecordError(
-            f"get_verdicts({kind}) failed: {result.error} (status={result.status_code})"
-        )
+        raise TrackRecordError(f"{call} failed: {result.error} (status={result.status_code})")
+
+
+def _rows(result: APIResult, kind: str) -> list:
+    _check(result, f"get_verdicts({kind})")
     if not isinstance(result.data, list):
         raise TrackRecordError(f"get_verdicts({kind}) returned no list")
     return result.data
@@ -266,26 +271,25 @@ def _record(verdict: dict, action: str, approval: dict | None) -> ProposalRecord
         decision=decision,
         reviewer=nonempty_str(reviewer),
         decided_at=parse_stamp(decided_at),
+        incident_id=nonempty_str(safe_dict(verdict.get("subject")).get("ref")),
     )
 
 
 async def find_case_id(client: CoreAPIClient, proposal: ProposalRecord) -> str | None:
     """The case ``proposal`` was made on, or None when core has none.
 
-    A case names the verdict it is anchored on, which is the proposal's own or
-    one of its ancestors; no verdict names its case.
+    Read by its id, not looked for among the proposal's ancestors: two cases
+    can share a breach.
     """
-    ancestors = await client.get_ancestors(proposal.verdict_id)
-    chain = {proposal.verdict_id}
-    chain.update(
-        row_id for row in _rows(ancestors, "ancestors")
-        if (row_id := nonempty_str(safe_dict(row).get("id"))) is not None
-    )
-    cases = await client.get_cases(service=proposal.service, limit=PAGE)
-    for case in map(safe_dict, _rows(cases, "cases")):
-        if case.get("underlying_verdict") in chain:
-            return nonempty_str(case.get("id"))
-    return None
+    if proposal.incident_id is None:
+        return None
+    # Respond opens every case, under this id (workers ``_case_id``). Quoted,
+    # because the client puts it in a path.
+    result = await client.get_case(quote(f"case-{proposal.incident_id}", safe=""))
+    if result.status_code == 404:
+        return None
+    _check(result, "get_case")
+    return nonempty_str(safe_dict(result.data).get("id"))
 
 
 # ------------------------------------------------------------------ #

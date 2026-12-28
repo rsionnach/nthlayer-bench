@@ -855,8 +855,9 @@ an operator rejected, over the last 24 hours, 7 days or all time.
   `PAGE` each. Past that it counts only the proposals made after the point
   it reached in both lists, and says so (`counted_since`): a proposal
   whose approval may be unread is never shown as waiting.
-- A verdict does not name its case. `find_case_id` looks for the case
-  anchored on the proposal or one of its ancestors.
+- `find_case_id` reads the case by the id respond gives it,
+  `case-<incident id>`, the incident being the proposal's `subject.ref`.
+  The proposal's ancestors would not do: two cases can share a breach.
 - Simulated and human decisions share one track record for now (Rob,
   2026-12-16). The screen says how many a simulator made and that a
   simulator's approval rate says nothing more about the proposals.

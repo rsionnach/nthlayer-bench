@@ -53,7 +53,8 @@ async def test_an_undecided_proposal_waits():
 
     assert record == ProposalRecord(
         verdict_id="p", service="checkout", action="rollback", confidence=0.6,
-        created_at=ago(hours=1), decision=Decision.WAITING, reviewer=None, decided_at=None)
+        created_at=ago(hours=1), decision=Decision.WAITING, reviewer=None, decided_at=None,
+        incident_id="INC-2026-0001")
 
 
 async def test_an_approved_proposal_names_who_approved_it_and_when():
@@ -428,50 +429,50 @@ def test_a_rejected_row_shortens_a_long_action_and_gives_the_time_in_utc():
 
 # -- opening a proposal's case ------------------------------------------------
 
-def _case(cid: str, anchor: str, service: str = "payment-api") -> dict:
-    return {"id": cid, "underlying_verdict": anchor, "service": service}
+@pytest.mark.parametrize("incident", ["INC-2026-0001", "INC 2026 #1?"])
+async def test_the_case_is_the_one_respond_named_for_the_incident(incident):
+    core = Core(proposal("p", incident=incident),
+                cases=({"id": "case-other"}, {"id": f"case-{incident}"}))
+    (record,) = (await fetch_track_record(core, now=NOW)).proposals
+
+    assert await find_case_id(core, record) == f"case-{incident}"
 
 
-CHAIN = (
-    {"id": "breach", "type": "quality_breach", "created_at": ago(hours=2).isoformat(), "parent_ids": []},
-    {"id": "triage", "type": "triage", "created_at": ago(hours=2).isoformat(), "parent_ids": ["breach"]},
-    proposal("p", parents=("triage",)),
-)
+async def test_incidents_that_share_a_breach_each_open_their_own_case():
+    """Respond opens a second incident on a snapshot that names an old breach
+    and a new one (workers ``open_from_snapshot``)."""
+    breaches = ({"id": "b1", "type": "quality_breach", "created_at": ago(hours=2).isoformat()},
+                {"id": "b2", "type": "quality_breach", "created_at": ago(hours=2).isoformat()})
+    core = Core(*breaches, proposal("a", parents=("b1",), incident="A"),
+                proposal("b", parents=("b2", "b1"), incident="B"),
+                cases=({"id": "case-A", "underlying_verdict": "b1", "service": "payment-api"},
+                       {"id": "case-B", "underlying_verdict": "b2", "service": "payment-api"}))
+    records = {p.verdict_id: p for p in (await fetch_track_record(core, now=NOW)).proposals}
+
+    assert await find_case_id(core, records["a"]) == "case-A"
+    assert await find_case_id(core, records["b"]) == "case-B"
 
 
-@pytest.mark.parametrize("anchor", ["breach", "triage", "p"])
-async def test_the_case_is_the_one_anchored_on_the_proposal_s_chain(anchor):
-    core = Core(*CHAIN, cases=(_case("other", "elsewhere"), _case("mine", anchor)))
-
-    assert await find_case_id(core, _record("p")) == "mine"
+async def test_a_proposal_whose_case_core_does_not_have_has_none():
+    assert await find_case_id(Core(), _record(incident_id="A")) is None
 
 
-async def test_the_case_is_found_among_many():
-    others = [_case(f"other-{i}", "elsewhere", service="checkout") for i in range(1000)]
-    same_service = [_case(f"same-{i}", "elsewhere") for i in range(200)]
-    core = Core(*CHAIN, cases=(*others, *same_service, _case("mine", "breach")))
+@pytest.mark.parametrize("subject", [None, "x", {}, {"ref": ""}, {"ref": 7}])
+async def test_a_proposal_that_names_no_incident_has_no_case(subject):
+    core = Core()
+    # Core keeps respond's type at the top level, which makes it a remediation.
+    core.get_verdicts = AsyncMock(return_value=ok([proposal("p") | {"subject": subject}]))
+    core.get_case = AsyncMock()
+    (record,) = (await fetch_track_record(core, now=NOW)).proposals
 
-    assert await find_case_id(core, _record("p")) == "mine"
-
-
-async def test_a_proposal_with_no_service_still_finds_its_case():
-    core = Core(*CHAIN, cases=(_case("mine", "breach"),))
-
-    assert await find_case_id(core, _record("p", service=None)) == "mine"
+    assert await find_case_id(core, record) is None
+    core.get_case.assert_not_awaited()
 
 
-async def test_a_proposal_on_no_case_has_none():
-    core = Core(*CHAIN, cases=(_case("other", "elsewhere"), {"id": "no anchor", "service": "payment-api"}))
-
-    assert await find_case_id(core, _record("p")) is None
-
-
-@pytest.mark.parametrize("failing", ["get_ancestors", "get_cases"])
 @pytest.mark.parametrize(("answer", "error"), [
     (UNREACHABLE, CoreUnreachableError), (FAILED, TrackRecordError)])
-async def test_a_failed_lookup_is_not_read_as_no_case(failing, answer, error):
-    core = Core(*CHAIN)
-    setattr(core, failing, AsyncMock(return_value=answer))
+async def test_a_failed_lookup_is_not_read_as_no_case(answer, error):
+    core = AsyncMock(get_case=AsyncMock(return_value=answer))
 
     with pytest.raises(error):
-        await find_case_id(core, _record("p"))
+        await find_case_id(core, _record(incident_id="A"))
