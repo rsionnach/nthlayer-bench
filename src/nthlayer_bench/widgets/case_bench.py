@@ -107,10 +107,6 @@ class CaseBenchPanel(PollingPanel, Vertical):
 
         summary: CaseSummary
 
-    class CoreAnswered(Message):
-        """Fired when core answered a fetch, if only with an error, so the
-        app need not wait for its next health check to see core is back."""
-
     def __init__(self, client: CoreAPIClient, *, refresh_seconds: float = REFRESH_SECONDS) -> None:
         super().__init__(refresh_seconds=refresh_seconds)
         self._client = client
@@ -141,11 +137,8 @@ class CaseBenchPanel(PollingPanel, Vertical):
             self._render_error("Core unreachable — retrying.")
             return
         except CaseBenchError as exc:
-            # Raised only for a status core sent, so core did answer.
-            self.post_message(self.CoreAnswered())
             self._render_error(f"Bench unavailable: {exc}")
             return
-        self.post_message(self.CoreAnswered())
         await self._render_view(view)
 
     async def _render_view(self, view: CaseBenchView) -> None:

@@ -5,6 +5,8 @@ import hashlib
 
 import httpx
 import pytest
+from nthlayer_common.api_client import APIResult
+from textual.screen import Screen
 from textual.widgets import Header
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -22,7 +24,9 @@ from nthlayer_bench.app import (
 from nthlayer_bench.sre import OperatorCheck, OperatorIdentity, check_operator
 from nthlayer_bench.sre.brief import CoreUnreachableError
 from nthlayer_bench.sre.case_bench import CaseBenchView
-from nthlayer_bench.widgets.case_bench import CaseBenchPanel
+from nthlayer_bench.sre.escalation import EscalationMonitor
+
+REAL_POLL = EscalationMonitor.poll  # conftest.py stubs it for every test but the monitor's own
 
 
 @contextlib.contextmanager
@@ -297,25 +301,34 @@ class TestConnectionInHeader:
         """At 40 columns the title leaves room for four characters."""
         assert len({state.value[:4] for state in ConnectionState}) == len(ConnectionState)
 
-    async def test_an_answer_to_the_queue_ends_the_wait_for_the_next_health_check(self):
-        """The backoff reaches 60 s; the queue below polls every 5."""
+    @pytest.mark.parametrize("answer, state", [
+        (APIResult(ok=True, status_code=200, data=[]), ConnectionState.CONNECTED),
+        # an error is an answer too
+        (APIResult(ok=False, status_code=500, error="internal"), ConnectionState.CONNECTED),
+        (APIResult(ok=False, status_code=0, error="connection_failed"), ConnectionState.DISCONNECTED),
+    ])
+    async def test_an_answer_to_the_breach_poll_ends_the_wait_for_the_next_health_check(
+            self, monkeypatch, answer, state):
+        """The backoff reaches 60 s; the poll runs every 5, whatever screen is open."""
+        monkeypatch.setattr(EscalationMonitor, "poll", REAL_POLL)
         app = BenchApp(core_url="http://test:8000")
+        app._client = AsyncMock()
+        app._client.get_verdicts.return_value = APIResult(ok=False, status_code=0, error="connection_failed")
         with _empty_case_bench(), patch("nthlayer_bench.app.httpx.AsyncClient") as client:
             client.return_value = _health(httpx.ConnectError("refused"))
             async with app.run_test() as pilot:
                 await pilot.pause()
-                status = app.screen_stack[0].query_one(ConnectionStatus)
-                await status._check_health()
-                assert status.state is ConnectionState.DISCONNECTED
+                assert app._connection.state is ConnectionState.DISCONNECTED
                 client.return_value = healthy = _health(200)
-                panel = app.screen.query_one(CaseBenchPanel)
-                await panel._refresh()
+                app._client.get_verdicts.return_value = answer
+                await app.push_screen(Screen())
+                await app._poll_escalations()
                 await pilot.pause()
-                assert status.state is ConnectionState.CONNECTED
+                assert app._connection.state is state
                 # Connected: a further answer asks for no extra check.
-                await panel._refresh()
+                await app._poll_escalations()
                 await pilot.pause()
-                assert healthy.get.await_count == 1
+                assert healthy.get.await_count == (state is ConnectionState.CONNECTED)
 
     async def test_a_check_in_flight_is_not_doubled(self):
         """Each check starts the timer for the next: two would poll twice."""

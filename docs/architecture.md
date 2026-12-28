@@ -273,7 +273,10 @@ src/nthlayer_bench/
   set grows unbounded (acceptable at v1.5 demo scale). An
   answer that is not ok is skipped (`_baseline_done` NOT set, so a failed
   first poll doesn't suppress future events); an error the client does
-  not turn into a result propagates to the app.
+  not turn into a result propagates to the app. `core_reached`: whether core
+  answered, if only with an error. While the header says there is no
+  connection, the app then checks `/health` at once instead of waiting out the
+  backoff (up to 60 s), whichever screen is open.
   `_to_escalation_event()` returns None for low-severity or
   malformed. Sorted newest-first by `(created_at, id)`. EscalationEvent
   dataclass (verdict_id, service, severity, summary, created_at,
@@ -421,7 +424,7 @@ src/nthlayer_bench/
   TestConnectionStatus, TestReconnectBackoff (pure
   `_compute_next_interval` tests), TestConnectionStatusBackoffState,
   TestConnectionInHeader (every screen's header, changes of state,
-  colours, an answer to the queue ending the backoff),
+  colours, an answer to the breach poll ending the backoff),
   TestBenchApp (creates, stores initial_case_id, closes client on
   exit, chains super on close error, exit without client, pushes
   CaseBenchScreen when no initial_case_id, pushes CaseDetailScreen on
@@ -495,9 +498,6 @@ Priority-grouped list of active cases. Operator home view.
 - The scroll after a rebuild waits until the new rows are laid out
   (`screen_layout_refresh_signal`): an after-refresh callback can run
   before that, most often under an open case.
-- Each fetch core answers, if only with an error, posts `CoreAnswered`;
-  while the header says there is no connection, the app then checks
-  `/health` at once instead of waiting out the backoff (up to 60 s).
 - An unexpected exception in a refresh is logged and shown inline, and
   the next tick tries again. Leaving the timer callback, it would end
   the app, on every relaunch while the same data is open.

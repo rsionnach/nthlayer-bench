@@ -89,6 +89,8 @@ class EscalationMonitor:
     # Whether core answered the last poll that returned: poll gives an empty
     # list either way.
     last_poll_answered: bool = False
+    # Whether that poll reached core at all, if only for an error.
+    core_reached: bool = False
 
     async def poll(self, client: CoreAPIClient) -> list[EscalationEvent]:
         """Fetch recent quality_breach verdicts and return new escalations.
@@ -103,6 +105,7 @@ class EscalationMonitor:
             verdict_type="quality_breach", limit=self.poll_limit
         )
         self.last_poll_answered = result.ok
+        self.core_reached = result.status_code != 0
         if not result.ok:
             # Connection failure or 5xx — skip this cycle and try again
             # next tick. Operator already has inline-error UX on their
