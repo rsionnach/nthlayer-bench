@@ -38,8 +38,9 @@ BriefState = Literal[
     "remediation_proposed",     # Triage + investigation + remediation present
 ]
 
-# Shown for the cause once there is an investigation verdict without one.
-NO_CAUSE = "not known: the investigation gave none"
+# Shown when no agent will give a cause any more.
+NO_CAUSE = "not known"
+TAKE_OVER = "Recommended: manual intervention required"
 
 
 @dataclass
@@ -59,6 +60,8 @@ class PagingBrief:
     # there is no recommendation: it has been acted on.
     approval_result: str | None = None
     state: BriefState = "minimal"
+    # The respond agents still to answer. Empty before ``remediation_proposed``
+    # when one failed: respond then hands the incident to a person.
     awaiting: list[str] = field(default_factory=list)
     # What opened the incident, by the case's own verdicts: breach verdicts and,
     # when there is one, correlate's snapshot (sre/case_context.py finds it).
@@ -153,6 +156,12 @@ async def build_paging_brief(
     likely_cause, cause_confidence = _project_investigation(investigation)
     recommended_action, recommended_target = _project_remediation(remediation)
     state, awaiting = _derive_state(triage, investigation, remediation)
+    if state in ("triage_complete", "investigation_complete"):
+        last = investigation or triage
+        if remediation is None and last is not None and is_degraded(last):
+            # respond escalates on a failed agent and runs no further one
+            # (workers respond/coordinator.py ``_check_escalation``).
+            awaiting = []
 
     return PagingBrief(
         case_id=case_id,
@@ -214,8 +223,8 @@ def _project_triage(
     triage: dict | None,
     anchor: dict,
 ) -> tuple[int | None, list[str], str]:
-    if triage is None:
-        # Minimal-state fallback: the anchor carries what's known.
+    if triage is None or is_degraded(triage):
+        # The anchor carries what's known; a failed triage only its own error.
         return None, [], _summary(anchor)
 
     blast_radius = result_of(triage).get("blast_radius")
@@ -280,7 +289,7 @@ def render_brief(brief: PagingBrief) -> str:
             )
         else:
             lines.append(f"Likely cause: {brief.likely_cause}")
-    elif brief.state in ("investigation_complete", "remediation_proposed"):
+    elif brief.state == "investigation_complete" or not brief.awaiting:
         lines.append(f"Likely cause: {NO_CAUSE}")
     else:
         lines.append("Likely cause: Investigation in progress")
@@ -301,8 +310,10 @@ def render_brief(brief: PagingBrief) -> str:
         else:
             # Degraded remediation: a verdict was emitted but the agent had no
             # action to propose. Surface the human-takeover ask explicitly.
-            lines.append("Recommended: manual intervention required")
-    # Pre-`remediation_proposed` states never show a Recommended line — even if
+            lines.append(TAKE_OVER)
+    elif not brief.awaiting:
+        lines.append(TAKE_OVER)
+    # Otherwise a pre-`remediation_proposed` state shows no Recommended line — even if
     # an orphan remediation verdict made `recommended_action` non-None on a
     # system-inconsistency case, the chain is too partial to be reliable.
 

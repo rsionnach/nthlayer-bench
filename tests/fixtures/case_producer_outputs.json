@@ -2,14 +2,14 @@
   "approved_and_failed": {
     "assessments": [
       {
-        "created_at": "2026-12-28T11:43:56.764475+00:00",
+        "created_at": "2026-12-28T11:49:43.946565+00:00",
         "data": {
           "affected_services": [
             "payment-api"
           ],
           "breaches": [
             {
-              "at": "2026-12-28T11:28:56.664288+00:00",
+              "at": "2026-12-28T11:34:43.847454+00:00",
               "current": 0.12,
               "kind": "quality_breach",
               "service": "payment-api",
@@ -24,7 +24,7 @@
               "change_type": "deploy",
               "dependency_of": null,
               "id": "chg-2",
-              "occurred_at": "2026-12-28T11:25:56.664288+00:00",
+              "occurred_at": "2026-12-28T11:31:43.847454+00:00",
               "same_service": true,
               "seconds_before_anchor": 180.0,
               "service": "payment-api",
@@ -34,7 +34,7 @@
               "change_type": "deploy",
               "dependency_of": null,
               "id": "chg-1",
-              "occurred_at": "2026-12-28T11:18:56.664288+00:00",
+              "occurred_at": "2026-12-28T11:24:43.847454+00:00",
               "same_service": true,
               "seconds_before_anchor": 600.0,
               "service": "payment-api",
@@ -83,9 +83,9 @@
           "peak_severity": 0.9,
           "window": {
             "close_reason": "max_duration",
-            "closed_at": "2026-12-28T11:43:56.764475+00:00",
-            "duration_seconds": 900.100187,
-            "opened_at": "2026-12-28T11:28:56.664288+00:00"
+            "closed_at": "2026-12-28T11:49:43.946565+00:00",
+            "duration_seconds": 900.099111,
+            "opened_at": "2026-12-28T11:34:43.847454+00:00"
           }
         },
         "id": "csn-payment-api-production-f82aeef9e1b8d4c0",
@@ -97,7 +97,7 @@
       {
         "blast_radius": "production",
         "briefing": "Correlation snapshot: 1 event(s) on payment-api",
-        "created_at": "2026-12-28T11:43:56.764787+00:00",
+        "created_at": "2026-12-28T11:49:43.946870+00:00",
         "has_active_incident": true,
         "id": "case-INC-PAYMENT-API-f82aeef9e1b8d4c0",
         "kind": "incident",
@@ -110,7 +110,7 @@
     "verdicts": [
       {
         "chain_depth": 0,
-        "created_at": "2026-12-28T11:28:56.664288+00:00",
+        "created_at": "2026-12-28T11:34:43.847454+00:00",
         "decision_id": null,
         "id": "vrd-breach-1",
         "judgment": {
@@ -171,7 +171,7 @@
       },
       {
         "chain_depth": 0,
-        "created_at": "2026-12-28T11:43:56.766121+00:00",
+        "created_at": "2026-12-28T11:49:43.948204+00:00",
         "decision_id": null,
         "id": "vrd-4248d560de6f1729",
         "judgment": {
@@ -244,7 +244,7 @@
       },
       {
         "chain_depth": 0,
-        "created_at": "2026-12-28T11:43:56.767801+00:00",
+        "created_at": "2026-12-28T11:49:43.949874+00:00",
         "decision_id": null,
         "id": "vrd-eb1c1bc5a6b2033e",
         "judgment": {
@@ -320,7 +320,7 @@
       },
       {
         "chain_depth": 0,
-        "created_at": "2026-12-28T11:43:56.769000+00:00",
+        "created_at": "2026-12-28T11:49:43.951077+00:00",
         "decision_id": null,
         "id": "vrd-b7a27a2640dda040",
         "judgment": {
@@ -350,7 +350,7 @@
                 {
                   "channel": "slack",
                   "content": "Investigating.",
-                  "timestamp": "2026-12-28T11:43:56.768976+00:00",
+                  "timestamp": "2026-12-28T11:49:43.951053+00:00",
                   "update_type": "initial"
                 }
               ]
@@ -392,7 +392,7 @@
       },
       {
         "chain_depth": 0,
-        "created_at": "2026-12-28T11:43:56.772937+00:00",
+        "created_at": "2026-12-28T11:49:43.955045+00:00",
         "decision_id": null,
         "id": "vrd-bc8e452fa7f7dd48",
         "judgment": {
@@ -469,7 +469,7 @@
       },
       {
         "chain_depth": 0,
-        "created_at": "2026-12-28T11:43:56.773078+00:00",
+        "created_at": "2026-12-28T11:49:43.955178+00:00",
         "decision_id": null,
         "id": "approval-vrd-bc8e452fa7f7dd48",
         "judgment": {
@@ -526,7 +526,7 @@
       },
       {
         "chain_depth": 0,
-        "created_at": "2026-12-28T11:43:56.773493+00:00",
+        "created_at": "2026-12-28T11:49:43.955592+00:00",
         "decision_id": null,
         "id": "vrd-b20a4c92d1cf974c",
         "judgment": {
@@ -593,14 +593,14 @@
   "approved_and_run": {
     "assessments": [
       {
-        "created_at": "2026-12-28T11:43:56.754393+00:00",
+        "created_at": "2026-12-28T11:49:43.936655+00:00",
         "data": {
           "affected_services": [
             "payment-api"
           ],
           "breaches": [
             {
-              "at": "2026-12-28T11:28:56.664288+00:00",
+              "at": "2026-12-28T11:34:43.847454+00:00",
               "current": 0.12,
               "kind": "quality_breach",
               "service": "payment-api",
@@ -615,7 +615,7 @@
               "change_type": "deploy",
               "dependency_of": null,
               "id": "chg-2",
-              "occurred_at": "2026-12-28T11:25:56.664288+00:00",
+              "occurred_at": "2026-12-28T11:31:43.847454+00:00",
               "same_service": true,
               "seconds_before_anchor": 180.0,
               "service": "payment-api",
@@ -625,7 +625,7 @@
               "change_type": "deploy",
               "dependency_of": null,
               "id": "chg-1",
-              "occurred_at": "2026-12-28T11:18:56.664288+00:00",
+              "occurred_at": "2026-12-28T11:24:43.847454+00:00",
               "same_service": true,
               "seconds_before_anchor": 600.0,
               "service": "payment-api",
@@ -674,9 +674,9 @@
           "peak_severity": 0.9,
           "window": {
             "close_reason": "max_duration",
-            "closed_at": "2026-12-28T11:43:56.754393+00:00",
-            "duration_seconds": 900.090105,
-            "opened_at": "2026-12-28T11:28:56.664288+00:00"
+            "closed_at": "2026-12-28T11:49:43.936655+00:00",
+            "duration_seconds": 900.089201,
+            "opened_at": "2026-12-28T11:34:43.847454+00:00"
           }
         },
         "id": "csn-payment-api-production-f82aeef9e1b8d4c0",
@@ -688,7 +688,7 @@
       {
         "blast_radius": "production",
         "briefing": "Correlation snapshot: 1 event(s) on payment-api",
-        "created_at": "2026-12-28T11:43:56.754738+00:00",
+        "created_at": "2026-12-28T11:49:43.936979+00:00",
         "has_active_incident": true,
         "id": "case-INC-PAYMENT-API-f82aeef9e1b8d4c0",
         "kind": "incident",
@@ -701,7 +701,7 @@
     "verdicts": [
       {
         "chain_depth": 0,
-        "created_at": "2026-12-28T11:28:56.664288+00:00",
+        "created_at": "2026-12-28T11:34:43.847454+00:00",
         "decision_id": null,
         "id": "vrd-breach-1",
         "judgment": {
@@ -762,7 +762,7 @@
       },
       {
         "chain_depth": 0,
-        "created_at": "2026-12-28T11:43:56.756108+00:00",
+        "created_at": "2026-12-28T11:49:43.938317+00:00",
         "decision_id": null,
         "id": "vrd-4248d560de6f1729",
         "judgment": {
@@ -835,7 +835,7 @@
       },
       {
         "chain_depth": 0,
-        "created_at": "2026-12-28T11:43:56.757794+00:00",
+        "created_at": "2026-12-28T11:49:43.940017+00:00",
         "decision_id": null,
         "id": "vrd-eb1c1bc5a6b2033e",
         "judgment": {
@@ -911,7 +911,7 @@
       },
       {
         "chain_depth": 0,
-        "created_at": "2026-12-28T11:43:56.759008+00:00",
+        "created_at": "2026-12-28T11:49:43.941241+00:00",
         "decision_id": null,
         "id": "vrd-b7a27a2640dda040",
         "judgment": {
@@ -941,7 +941,7 @@
                 {
                   "channel": "slack",
                   "content": "Investigating.",
-                  "timestamp": "2026-12-28T11:43:56.758984+00:00",
+                  "timestamp": "2026-12-28T11:49:43.941217+00:00",
                   "update_type": "initial"
                 }
               ]
@@ -983,7 +983,7 @@
       },
       {
         "chain_depth": 0,
-        "created_at": "2026-12-28T11:43:56.763112+00:00",
+        "created_at": "2026-12-28T11:49:43.945196+00:00",
         "decision_id": null,
         "id": "vrd-bc8e452fa7f7dd48",
         "judgment": {
@@ -1060,7 +1060,7 @@
       },
       {
         "chain_depth": 0,
-        "created_at": "2026-12-28T11:43:56.763247+00:00",
+        "created_at": "2026-12-28T11:49:43.945328+00:00",
         "decision_id": null,
         "id": "approval-vrd-bc8e452fa7f7dd48",
         "judgment": {
@@ -1117,7 +1117,7 @@
       },
       {
         "chain_depth": 0,
-        "created_at": "2026-12-28T11:43:56.763692+00:00",
+        "created_at": "2026-12-28T11:49:43.945764+00:00",
         "decision_id": null,
         "id": "vrd-5aab8f019ae98005",
         "judgment": {
@@ -1184,19 +1184,19 @@
   "infrastructure": {
     "assessments": [
       {
-        "created_at": "2026-12-28T11:43:56.745586+00:00",
+        "created_at": "2026-12-28T11:49:43.927826+00:00",
         "data": {
           "affected_services": [
             "payment-api"
           ],
           "breaches": [
             {
-              "at": "2026-12-28T11:29:56.664288+00:00",
+              "at": "2026-12-28T11:35:43.847454+00:00",
               "current": 82.0,
               "kind": "slo_status",
               "service": "payment-api",
               "slo": "availability",
-              "source_id": "asm-2026-12-28-47d60063-00002",
+              "source_id": "asm-2026-12-28-60a12b65-00002",
               "status": "EXHAUSTED",
               "target": 99.9
             }
@@ -1206,7 +1206,7 @@
               "change_type": "deploy",
               "dependency_of": null,
               "id": "chg-2",
-              "occurred_at": "2026-12-28T11:25:56.664288+00:00",
+              "occurred_at": "2026-12-28T11:31:43.847454+00:00",
               "same_service": true,
               "seconds_before_anchor": 240.0,
               "service": "payment-api",
@@ -1216,7 +1216,7 @@
               "change_type": "deploy",
               "dependency_of": null,
               "id": "chg-1",
-              "occurred_at": "2026-12-28T11:18:56.664288+00:00",
+              "occurred_at": "2026-12-28T11:24:43.847454+00:00",
               "same_service": true,
               "seconds_before_anchor": 660.0,
               "service": "payment-api",
@@ -1273,12 +1273,12 @@
           "peak_severity": 1.0,
           "window": {
             "close_reason": "max_duration",
-            "closed_at": "2026-12-28T11:43:56.745586+00:00",
-            "duration_seconds": 900.081298,
-            "opened_at": "2026-12-28T11:28:56.664288+00:00"
+            "closed_at": "2026-12-28T11:49:43.927826+00:00",
+            "duration_seconds": 900.080372,
+            "opened_at": "2026-12-28T11:34:43.847454+00:00"
           }
         },
-        "id": "csn-payment-api-production-7ea66c7d9e3f6311",
+        "id": "csn-payment-api-production-48222a1579c6df91",
         "kind": "correlation_snapshot",
         "service": "payment-api"
       }
@@ -1287,22 +1287,22 @@
       {
         "blast_radius": "production",
         "briefing": "Correlation snapshot: 1 event(s) on payment-api",
-        "created_at": "2026-12-28T11:43:56.745907+00:00",
+        "created_at": "2026-12-28T11:49:43.928181+00:00",
         "has_active_incident": true,
-        "id": "case-INC-PAYMENT-API-ecc3f0916e835325",
+        "id": "case-INC-PAYMENT-API-9688a965f7b5225b",
         "kind": "incident",
         "priority": "P1",
         "service": "payment-api",
         "state": "pending",
-        "underlying_verdict": "vrd-3b4b01813a12f590"
+        "underlying_verdict": "vrd-5b03f607f70b56ec"
       }
     ],
     "verdicts": [
       {
         "chain_depth": 0,
-        "created_at": "2026-12-28T11:43:56.747239+00:00",
+        "created_at": "2026-12-28T11:49:43.929541+00:00",
         "decision_id": null,
-        "id": "vrd-3b4b01813a12f590",
+        "id": "vrd-5b03f607f70b56ec",
         "judgment": {
           "action": "flag",
           "confidence": 0.7,
@@ -1314,7 +1314,7 @@
         "lineage": {
           "children": [],
           "context": [
-            "csn-payment-api-production-7ea66c7d9e3f6311"
+            "csn-payment-api-production-48222a1579c6df91"
           ],
           "parent": null
         },
@@ -1346,7 +1346,7 @@
           "status": "pending"
         },
         "parent_ids": [
-          "csn-payment-api-production-7ea66c7d9e3f6311"
+          "csn-payment-api-production-48222a1579c6df91"
         ],
         "pipeline_latency_ms": null,
         "producer": {
@@ -1361,7 +1361,7 @@
           "agent": null,
           "content_hash": null,
           "environment": null,
-          "ref": "INC-PAYMENT-API-ecc3f0916e835325",
+          "ref": "INC-PAYMENT-API-9688a965f7b5225b",
           "service": "payment-api",
           "summary": "SEV-2: Reversals doubled; rollback may help",
           "type": "triage"
@@ -1371,9 +1371,9 @@
       },
       {
         "chain_depth": 0,
-        "created_at": "2026-12-28T11:43:56.748900+00:00",
+        "created_at": "2026-12-28T11:49:43.931232+00:00",
         "decision_id": null,
-        "id": "vrd-705ec005827400f7",
+        "id": "vrd-a0e6ad3cde42bc64",
         "judgment": {
           "action": "flag",
           "confidence": 0.8,
@@ -1385,9 +1385,9 @@
         "lineage": {
           "children": [],
           "context": [
-            "csn-payment-api-production-7ea66c7d9e3f6311"
+            "csn-payment-api-production-48222a1579c6df91"
           ],
-          "parent": "vrd-3b4b01813a12f590"
+          "parent": "vrd-5b03f607f70b56ec"
         },
         "metadata": {
           "cost_currency": null,
@@ -1421,7 +1421,7 @@
           "status": "pending"
         },
         "parent_ids": [
-          "vrd-3b4b01813a12f590"
+          "vrd-5b03f607f70b56ec"
         ],
         "pipeline_latency_ms": null,
         "producer": {
@@ -1436,7 +1436,7 @@
           "agent": null,
           "content_hash": null,
           "environment": null,
-          "ref": "INC-PAYMENT-API-ecc3f0916e835325",
+          "ref": "INC-PAYMENT-API-9688a965f7b5225b",
           "service": "payment-api",
           "summary": "Root cause (80% confidence): deploy 2 changed the model",
           "type": "investigation"
@@ -1446,9 +1446,9 @@
       },
       {
         "chain_depth": 0,
-        "created_at": "2026-12-28T11:43:56.750132+00:00",
+        "created_at": "2026-12-28T11:49:43.932424+00:00",
         "decision_id": null,
-        "id": "vrd-f072b50e92ce0df6",
+        "id": "vrd-4b3ac614221b3189",
         "judgment": {
           "action": "flag",
           "confidence": 0.7,
@@ -1460,9 +1460,9 @@
         "lineage": {
           "children": [],
           "context": [
-            "csn-payment-api-production-7ea66c7d9e3f6311"
+            "csn-payment-api-production-48222a1579c6df91"
           ],
-          "parent": "vrd-705ec005827400f7"
+          "parent": "vrd-a0e6ad3cde42bc64"
         },
         "metadata": {
           "cost_currency": null,
@@ -1475,7 +1475,7 @@
                 {
                   "channel": "slack",
                   "content": "Investigating.",
-                  "timestamp": "2026-12-28T11:43:56.750106+00:00",
+                  "timestamp": "2026-12-28T11:49:43.932401+00:00",
                   "update_type": "initial"
                 }
               ]
@@ -1492,7 +1492,7 @@
           "status": "pending"
         },
         "parent_ids": [
-          "vrd-705ec005827400f7"
+          "vrd-a0e6ad3cde42bc64"
         ],
         "pipeline_latency_ms": null,
         "producer": {
@@ -1507,7 +1507,7 @@
           "agent": null,
           "content_hash": null,
           "environment": null,
-          "ref": "INC-PAYMENT-API-ecc3f0916e835325",
+          "ref": "INC-PAYMENT-API-9688a965f7b5225b",
           "service": "payment-api",
           "summary": "via slack: Investigating.",
           "type": "communication"
@@ -1517,9 +1517,9 @@
       },
       {
         "chain_depth": 0,
-        "created_at": "2026-12-28T11:43:56.754123+00:00",
+        "created_at": "2026-12-28T11:49:43.936388+00:00",
         "decision_id": null,
-        "id": "vrd-8e44749700ecf058",
+        "id": "vrd-cac7fd38f43d4802",
         "judgment": {
           "action": "flag",
           "confidence": 0.82,
@@ -1531,9 +1531,9 @@
         "lineage": {
           "children": [],
           "context": [
-            "csn-payment-api-production-7ea66c7d9e3f6311"
+            "csn-payment-api-production-48222a1579c6df91"
           ],
-          "parent": "vrd-f072b50e92ce0df6"
+          "parent": "vrd-4b3ac614221b3189"
         },
         "metadata": {
           "cost_currency": null,
@@ -1568,7 +1568,7 @@
           "status": "pending"
         },
         "parent_ids": [
-          "vrd-f072b50e92ce0df6"
+          "vrd-4b3ac614221b3189"
         ],
         "pipeline_latency_ms": null,
         "producer": {
@@ -1583,7 +1583,7 @@
           "agent": null,
           "content_hash": null,
           "environment": null,
-          "ref": "INC-PAYMENT-API-ecc3f0916e835325",
+          "ref": "INC-PAYMENT-API-9688a965f7b5225b",
           "service": "payment-api",
           "summary": "rollback on payment-api (requires approval)",
           "type": "remediation"
@@ -1596,14 +1596,14 @@
   "investigation_failed": {
     "assessments": [
       {
-        "created_at": "2026-12-28T11:43:56.773700+00:00",
+        "created_at": "2026-12-28T11:49:44.069882+00:00",
         "data": {
           "affected_services": [
             "payment-api"
           ],
           "breaches": [
             {
-              "at": "2026-12-28T11:28:56.664288+00:00",
+              "at": "2026-12-28T11:34:43.847454+00:00",
               "current": 0.12,
               "kind": "quality_breach",
               "service": "payment-api",
@@ -1618,7 +1618,7 @@
               "change_type": "deploy",
               "dependency_of": null,
               "id": "chg-2",
-              "occurred_at": "2026-12-28T11:25:56.664288+00:00",
+              "occurred_at": "2026-12-28T11:31:43.847454+00:00",
               "same_service": true,
               "seconds_before_anchor": 180.0,
               "service": "payment-api",
@@ -1628,7 +1628,7 @@
               "change_type": "deploy",
               "dependency_of": null,
               "id": "chg-1",
-              "occurred_at": "2026-12-28T11:18:56.664288+00:00",
+              "occurred_at": "2026-12-28T11:24:43.847454+00:00",
               "same_service": true,
               "seconds_before_anchor": 600.0,
               "service": "payment-api",
@@ -1677,9 +1677,9 @@
           "peak_severity": 0.9,
           "window": {
             "close_reason": "max_duration",
-            "closed_at": "2026-12-28T11:43:56.773700+00:00",
-            "duration_seconds": 900.109412,
-            "opened_at": "2026-12-28T11:28:56.664288+00:00"
+            "closed_at": "2026-12-28T11:49:44.069882+00:00",
+            "duration_seconds": 900.222428,
+            "opened_at": "2026-12-28T11:34:43.847454+00:00"
           }
         },
         "id": "csn-payment-api-production-f82aeef9e1b8d4c0",
@@ -1691,7 +1691,7 @@
       {
         "blast_radius": "production",
         "briefing": "Correlation snapshot: 1 event(s) on payment-api",
-        "created_at": "2026-12-28T11:43:56.774373+00:00",
+        "created_at": "2026-12-28T11:49:44.070342+00:00",
         "has_active_incident": true,
         "id": "case-INC-PAYMENT-API-f82aeef9e1b8d4c0",
         "kind": "incident",
@@ -1704,7 +1704,7 @@
     "verdicts": [
       {
         "chain_depth": 0,
-        "created_at": "2026-12-28T11:28:56.664288+00:00",
+        "created_at": "2026-12-28T11:34:43.847454+00:00",
         "decision_id": null,
         "id": "vrd-breach-1",
         "judgment": {
@@ -1765,7 +1765,7 @@
       },
       {
         "chain_depth": 0,
-        "created_at": "2026-12-28T11:43:56.775695+00:00",
+        "created_at": "2026-12-28T11:49:44.071841+00:00",
         "decision_id": null,
         "id": "vrd-4248d560de6f1729",
         "judgment": {
@@ -1838,7 +1838,7 @@
       },
       {
         "chain_depth": 0,
-        "created_at": "2026-12-28T11:43:56.893040+00:00",
+        "created_at": "2026-12-28T11:49:44.172070+00:00",
         "decision_id": null,
         "id": "vrd-d2b3b3a94d3f96a0",
         "judgment": {
@@ -1900,7 +1900,7 @@
       },
       {
         "chain_depth": 0,
-        "created_at": "2026-12-28T11:43:56.894515+00:00",
+        "created_at": "2026-12-28T11:49:44.173491+00:00",
         "decision_id": null,
         "id": "vrd-b7a27a2640dda040",
         "judgment": {
@@ -1930,7 +1930,7 @@
                 {
                   "channel": "slack",
                   "content": "Investigating.",
-                  "timestamp": "2026-12-28T11:43:56.894482+00:00",
+                  "timestamp": "2026-12-28T11:49:44.173457+00:00",
                   "update_type": "initial"
                 }
               ]
@@ -1975,14 +1975,14 @@
   "ordinary": {
     "assessments": [
       {
-        "created_at": "2026-12-28T11:43:56.664891+00:00",
+        "created_at": "2026-12-28T11:49:43.847979+00:00",
         "data": {
           "affected_services": [
             "payment-api"
           ],
           "breaches": [
             {
-              "at": "2026-12-28T11:28:56.664288+00:00",
+              "at": "2026-12-28T11:34:43.847454+00:00",
               "current": 0.12,
               "kind": "quality_breach",
               "service": "payment-api",
@@ -1992,12 +1992,12 @@
               "target": 0.05
             },
             {
-              "at": "2026-12-28T11:29:56.664288+00:00",
+              "at": "2026-12-28T11:35:43.847454+00:00",
               "current": 82.0,
               "kind": "slo_status",
               "service": "payment-api",
               "slo": "availability",
-              "source_id": "asm-2026-12-28-1d1a6dab-00001",
+              "source_id": "asm-2026-12-28-a1643237-00001",
               "status": "EXHAUSTED",
               "target": 99.9
             }
@@ -2007,7 +2007,7 @@
               "change_type": "deploy",
               "dependency_of": null,
               "id": "chg-2",
-              "occurred_at": "2026-12-28T11:25:56.664288+00:00",
+              "occurred_at": "2026-12-28T11:31:43.847454+00:00",
               "same_service": true,
               "seconds_before_anchor": 180.0,
               "service": "payment-api",
@@ -2017,7 +2017,7 @@
               "change_type": "deploy",
               "dependency_of": null,
               "id": "chg-1",
-              "occurred_at": "2026-12-28T11:18:56.664288+00:00",
+              "occurred_at": "2026-12-28T11:24:43.847454+00:00",
               "same_service": true,
               "seconds_before_anchor": 600.0,
               "service": "payment-api",
@@ -2077,9 +2077,9 @@
           "peak_severity": 1.0,
           "window": {
             "close_reason": "max_duration",
-            "closed_at": "2026-12-28T11:43:56.664891+00:00",
-            "duration_seconds": 900.000603,
-            "opened_at": "2026-12-28T11:28:56.664288+00:00"
+            "closed_at": "2026-12-28T11:49:43.847979+00:00",
+            "duration_seconds": 900.000525,
+            "opened_at": "2026-12-28T11:34:43.847454+00:00"
           }
         },
         "id": "csn-payment-api-production-f82aeef9e1b8d4c0",
@@ -2091,7 +2091,7 @@
       {
         "blast_radius": "production",
         "briefing": "Correlation snapshot: 2 event(s) on payment-api",
-        "created_at": "2026-12-28T11:43:56.708620+00:00",
+        "created_at": "2026-12-28T11:49:43.890883+00:00",
         "has_active_incident": true,
         "id": "case-INC-PAYMENT-API-f82aeef9e1b8d4c0",
         "kind": "incident",
@@ -2104,7 +2104,7 @@
     "verdicts": [
       {
         "chain_depth": 0,
-        "created_at": "2026-12-28T11:28:56.664288+00:00",
+        "created_at": "2026-12-28T11:34:43.847454+00:00",
         "decision_id": null,
         "id": "vrd-breach-1",
         "judgment": {
@@ -2165,7 +2165,7 @@
       },
       {
         "chain_depth": 0,
-        "created_at": "2026-12-28T11:43:56.710291+00:00",
+        "created_at": "2026-12-28T11:49:43.892565+00:00",
         "decision_id": null,
         "id": "vrd-4248d560de6f1729",
         "judgment": {
@@ -2238,7 +2238,7 @@
       },
       {
         "chain_depth": 0,
-        "created_at": "2026-12-28T11:43:56.712065+00:00",
+        "created_at": "2026-12-28T11:49:43.894369+00:00",
         "decision_id": null,
         "id": "vrd-eb1c1bc5a6b2033e",
         "judgment": {
@@ -2314,7 +2314,7 @@
       },
       {
         "chain_depth": 0,
-        "created_at": "2026-12-28T11:43:56.713291+00:00",
+        "created_at": "2026-12-28T11:49:43.895583+00:00",
         "decision_id": null,
         "id": "vrd-b7a27a2640dda040",
         "judgment": {
@@ -2344,7 +2344,7 @@
                 {
                   "channel": "slack",
                   "content": "Investigating.",
-                  "timestamp": "2026-12-28T11:43:56.713262+00:00",
+                  "timestamp": "2026-12-28T11:49:43.895551+00:00",
                   "update_type": "initial"
                 }
               ]
@@ -2386,7 +2386,7 @@
       },
       {
         "chain_depth": 0,
-        "created_at": "2026-12-28T11:43:56.718299+00:00",
+        "created_at": "2026-12-28T11:49:43.900703+00:00",
         "decision_id": null,
         "id": "vrd-bc8e452fa7f7dd48",
         "judgment": {
@@ -2466,14 +2466,14 @@
   "shared_breach": {
     "assessments": [
       {
-        "created_at": "2026-12-28T11:43:56.736726+00:00",
+        "created_at": "2026-12-28T11:49:43.918725+00:00",
         "data": {
           "affected_services": [
             "payment-api"
           ],
           "breaches": [
             {
-              "at": "2026-12-28T11:28:56.664288+00:00",
+              "at": "2026-12-28T11:34:43.847454+00:00",
               "current": 0.12,
               "kind": "quality_breach",
               "service": "payment-api",
@@ -2483,7 +2483,7 @@
               "target": 0.05
             },
             {
-              "at": "2026-12-28T11:28:56.664288+00:00",
+              "at": "2026-12-28T11:34:43.847454+00:00",
               "current": 0.12,
               "kind": "quality_breach",
               "service": "payment-api",
@@ -2498,7 +2498,7 @@
               "change_type": "deploy",
               "dependency_of": null,
               "id": "chg-2",
-              "occurred_at": "2026-12-28T11:25:56.664288+00:00",
+              "occurred_at": "2026-12-28T11:31:43.847454+00:00",
               "same_service": true,
               "seconds_before_anchor": 180.0,
               "service": "payment-api",
@@ -2508,7 +2508,7 @@
               "change_type": "deploy",
               "dependency_of": null,
               "id": "chg-1",
-              "occurred_at": "2026-12-28T11:18:56.664288+00:00",
+              "occurred_at": "2026-12-28T11:24:43.847454+00:00",
               "same_service": true,
               "seconds_before_anchor": 600.0,
               "service": "payment-api",
@@ -2558,9 +2558,9 @@
           "peak_severity": 0.9,
           "window": {
             "close_reason": "max_duration",
-            "closed_at": "2026-12-28T11:43:56.736726+00:00",
-            "duration_seconds": 900.072438,
-            "opened_at": "2026-12-28T11:28:56.664288+00:00"
+            "closed_at": "2026-12-28T11:49:43.918725+00:00",
+            "duration_seconds": 900.071271,
+            "opened_at": "2026-12-28T11:34:43.847454+00:00"
           }
         },
         "id": "csn-payment-api-production-f82aeef9e1b8d4c0",
@@ -2572,7 +2572,7 @@
       {
         "blast_radius": "production",
         "briefing": "reversal_rate breach on payment-api: 0.12 vs target 0.05",
-        "created_at": "2026-12-28T11:43:56.718829+00:00",
+        "created_at": "2026-12-28T11:49:43.901271+00:00",
         "has_active_incident": true,
         "id": "case-INC-PAYMENT-API-f82aeef9e1b8d4c0",
         "kind": "incident",
@@ -2584,7 +2584,7 @@
       {
         "blast_radius": "production",
         "briefing": "Correlation snapshot: 2 event(s) on payment-api",
-        "created_at": "2026-12-28T11:43:56.737128+00:00",
+        "created_at": "2026-12-28T11:49:43.919102+00:00",
         "has_active_incident": true,
         "id": "case-INC-PAYMENT-API-55d807790e9d9778",
         "kind": "incident",
@@ -2597,7 +2597,7 @@
     "verdicts": [
       {
         "chain_depth": 0,
-        "created_at": "2026-12-28T11:28:56.664288+00:00",
+        "created_at": "2026-12-28T11:34:43.847454+00:00",
         "decision_id": null,
         "id": "vrd-breach-1",
         "judgment": {
@@ -2658,7 +2658,7 @@
       },
       {
         "chain_depth": 0,
-        "created_at": "2026-12-28T11:43:56.729477+00:00",
+        "created_at": "2026-12-28T11:49:43.911650+00:00",
         "decision_id": null,
         "id": "vrd-4248d560de6f1729",
         "judgment": {
@@ -2729,7 +2729,7 @@
       },
       {
         "chain_depth": 0,
-        "created_at": "2026-12-28T11:43:56.731293+00:00",
+        "created_at": "2026-12-28T11:49:43.913417+00:00",
         "decision_id": null,
         "id": "vrd-eb1c1bc5a6b2033e",
         "judgment": {
@@ -2804,7 +2804,7 @@
       },
       {
         "chain_depth": 0,
-        "created_at": "2026-12-28T11:43:56.732561+00:00",
+        "created_at": "2026-12-28T11:49:43.914623+00:00",
         "decision_id": null,
         "id": "vrd-b7a27a2640dda040",
         "judgment": {
@@ -2833,7 +2833,7 @@
                 {
                   "channel": "slack",
                   "content": "Investigating.",
-                  "timestamp": "2026-12-28T11:43:56.732521+00:00",
+                  "timestamp": "2026-12-28T11:49:43.914597+00:00",
                   "update_type": "initial"
                 }
               ]
@@ -2875,7 +2875,7 @@
       },
       {
         "chain_depth": 0,
-        "created_at": "2026-12-28T11:43:56.736582+00:00",
+        "created_at": "2026-12-28T11:49:43.918596+00:00",
         "decision_id": null,
         "id": "vrd-bc8e452fa7f7dd48",
         "judgment": {
@@ -2951,7 +2951,7 @@
       },
       {
         "chain_depth": 0,
-        "created_at": "2026-12-28T11:28:56.664288+00:00",
+        "created_at": "2026-12-28T11:34:43.847454+00:00",
         "decision_id": null,
         "id": "vrd-breach-2",
         "judgment": {
@@ -3012,7 +3012,7 @@
       },
       {
         "chain_depth": 0,
-        "created_at": "2026-12-28T11:43:56.738478+00:00",
+        "created_at": "2026-12-28T11:49:43.920469+00:00",
         "decision_id": null,
         "id": "vrd-a4b632853caedc09",
         "judgment": {
@@ -3087,7 +3087,7 @@
       },
       {
         "chain_depth": 0,
-        "created_at": "2026-12-28T11:43:56.740191+00:00",
+        "created_at": "2026-12-28T11:49:43.922238+00:00",
         "decision_id": null,
         "id": "vrd-1f8ec5a121520f87",
         "judgment": {
@@ -3164,7 +3164,7 @@
       },
       {
         "chain_depth": 0,
-        "created_at": "2026-12-28T11:43:56.741390+00:00",
+        "created_at": "2026-12-28T11:49:43.923493+00:00",
         "decision_id": null,
         "id": "vrd-d4ead36fe7cf505d",
         "judgment": {
@@ -3195,7 +3195,7 @@
                 {
                   "channel": "slack",
                   "content": "Investigating.",
-                  "timestamp": "2026-12-28T11:43:56.741366+00:00",
+                  "timestamp": "2026-12-28T11:49:43.923467+00:00",
                   "update_type": "initial"
                 }
               ]
@@ -3237,7 +3237,7 @@
       },
       {
         "chain_depth": 0,
-        "created_at": "2026-12-28T11:43:56.745370+00:00",
+        "created_at": "2026-12-28T11:49:43.927575+00:00",
         "decision_id": null,
         "id": "vrd-8254fe9025bc1d39",
         "judgment": {
@@ -3311,6 +3311,241 @@
           "type": "remediation"
         },
         "type": "remediation",
+        "version": 1
+      }
+    ]
+  },
+  "triage_failed": {
+    "assessments": [
+      {
+        "created_at": "2026-12-28T11:49:43.955797+00:00",
+        "data": {
+          "affected_services": [
+            "payment-api"
+          ],
+          "breaches": [
+            {
+              "at": "2026-12-28T11:34:43.847454+00:00",
+              "current": 0.12,
+              "kind": "quality_breach",
+              "service": "payment-api",
+              "slo": "reversal_rate",
+              "source_id": "vrd-breach-1",
+              "status": "critical",
+              "target": 0.05
+            }
+          ],
+          "change_candidates": [
+            {
+              "change_type": "deploy",
+              "dependency_of": null,
+              "id": "chg-2",
+              "occurred_at": "2026-12-28T11:31:43.847454+00:00",
+              "same_service": true,
+              "seconds_before_anchor": 180.0,
+              "service": "payment-api",
+              "summary": "deploy 2"
+            },
+            {
+              "change_type": "deploy",
+              "dependency_of": null,
+              "id": "chg-1",
+              "occurred_at": "2026-12-28T11:24:43.847454+00:00",
+              "same_service": true,
+              "seconds_before_anchor": 600.0,
+              "service": "payment-api",
+              "summary": "deploy 1"
+            }
+          ],
+          "change_lookup": {
+            "lookback_seconds": 1800,
+            "skew_seconds": 60,
+            "status": "ok"
+          },
+          "context": [
+            {
+              "applies_to": {
+                "service": "payment-api",
+                "slo": null
+              },
+              "kind": "runbook",
+              "ref": "https://runbooks.example.com/payment-api",
+              "source": "manifest:ownership.runbook",
+              "title": "Runbook"
+            },
+            {
+              "applies_to": {
+                "service": "payment-api",
+                "slo": null
+              },
+              "kind": "documentation",
+              "ref": "https://docs.example.com/payment-api",
+              "source": "manifest:ownership.documentation",
+              "title": "Documentation"
+            }
+          ],
+          "domain": {
+            "environment": "production",
+            "service": "payment-api"
+          },
+          "environment_source": "default",
+          "event_count": 1,
+          "event_types": {
+            "quality_score": 1
+          },
+          "parent_ids": [
+            "vrd-breach-1"
+          ],
+          "peak_severity": 0.9,
+          "window": {
+            "close_reason": "max_duration",
+            "closed_at": "2026-12-28T11:49:43.955797+00:00",
+            "duration_seconds": 900.108343,
+            "opened_at": "2026-12-28T11:34:43.847454+00:00"
+          }
+        },
+        "id": "csn-payment-api-production-f82aeef9e1b8d4c0",
+        "kind": "correlation_snapshot",
+        "service": "payment-api"
+      }
+    ],
+    "cases": [
+      {
+        "blast_radius": "production",
+        "briefing": "Correlation snapshot: 1 event(s) on payment-api",
+        "created_at": "2026-12-28T11:49:43.956473+00:00",
+        "has_active_incident": true,
+        "id": "case-INC-PAYMENT-API-f82aeef9e1b8d4c0",
+        "kind": "incident",
+        "priority": "P1",
+        "service": "payment-api",
+        "state": "pending",
+        "underlying_verdict": "vrd-breach-1"
+      }
+    ],
+    "verdicts": [
+      {
+        "chain_depth": 0,
+        "created_at": "2026-12-28T11:34:43.847454+00:00",
+        "decision_id": null,
+        "id": "vrd-breach-1",
+        "judgment": {
+          "action": "flag",
+          "confidence": 1.0,
+          "dimensions": null,
+          "reasoning": null,
+          "score": null,
+          "tags": null
+        },
+        "lineage": {
+          "children": [],
+          "context": [],
+          "parent": null
+        },
+        "metadata": {
+          "cost_currency": null,
+          "cost_tokens": null,
+          "custom": {
+            "current_value": 0.12,
+            "judgment_type": "reversal_rate",
+            "severity": "critical",
+            "slo_key": "payment-api:reversal_rate",
+            "slo_name": "reversal_rate",
+            "target": 0.05
+          },
+          "latency_ms": null,
+          "ttl": 7776000
+        },
+        "outcome": {
+          "closed_at": null,
+          "ground_truth": null,
+          "override": null,
+          "resolution": null,
+          "status": "pending"
+        },
+        "parent_ids": [],
+        "pipeline_latency_ms": null,
+        "producer": {
+          "instance": null,
+          "model": null,
+          "prompt_version": null,
+          "system": "nthlayer-measure"
+        },
+        "relations": [],
+        "service": "payment-api",
+        "subject": {
+          "agent": null,
+          "content_hash": null,
+          "environment": null,
+          "ref": "payment-api:reversal_rate",
+          "service": "payment-api",
+          "summary": "reversal_rate breach on payment-api: 0.12 vs target 0.05",
+          "type": "evaluation"
+        },
+        "type": "quality_breach",
+        "version": 1
+      },
+      {
+        "chain_depth": 0,
+        "created_at": "2026-12-28T11:49:44.069475+00:00",
+        "decision_id": null,
+        "id": "vrd-070d3d080db802a9",
+        "judgment": {
+          "action": "escalate",
+          "confidence": 0.0,
+          "dimensions": null,
+          "reasoning": "Agent operating in degraded mode: the model did not answer",
+          "score": null,
+          "tags": [
+            "degraded",
+            "human-takeover-required"
+          ]
+        },
+        "lineage": {
+          "children": [],
+          "context": [
+            "csn-payment-api-production-f82aeef9e1b8d4c0",
+            "vrd-breach-1"
+          ],
+          "parent": null
+        },
+        "metadata": {
+          "cost_currency": null,
+          "cost_tokens": null,
+          "custom": {},
+          "latency_ms": null,
+          "ttl": 7776000
+        },
+        "outcome": {
+          "closed_at": null,
+          "ground_truth": null,
+          "override": null,
+          "resolution": null,
+          "status": "pending"
+        },
+        "parent_ids": [
+          "csn-payment-api-production-f82aeef9e1b8d4c0",
+          "vrd-breach-1"
+        ],
+        "pipeline_latency_ms": null,
+        "producer": {
+          "instance": null,
+          "model": "claude-sonnet-4-20250514",
+          "prompt_version": null,
+          "system": "nthlayer-respond"
+        },
+        "relations": [],
+        "service": "payment-api",
+        "subject": {
+          "agent": null,
+          "content_hash": null,
+          "environment": null,
+          "ref": "INC-PAYMENT-API-f82aeef9e1b8d4c0",
+          "service": "payment-api",
+          "summary": "DEGRADED: SEV-? \u2014 incident, 0 services in blast radius",
+          "type": "triage"
+        },
+        "type": "triage",
         "version": 1
       }
     ]

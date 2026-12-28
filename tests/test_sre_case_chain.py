@@ -84,14 +84,30 @@ async def test_an_approved_action_that_has_not_run_is_still_the_recommendation()
     assert (brief.approval_result, brief.recommended_action) == (None, "rollback")
 
 
-async def test_a_failed_investigation_s_error_is_not_the_cause():
-    core = Core("investigation_failed")
+@pytest.mark.parametrize("scenario, state, summary", [
+    ("triage_failed", "triage_complete", "reversal_rate breach on payment-api: 0.12 vs target 0.05"),
+    ("investigation_failed", "investigation_complete", "Reversals doubled; rollback may help."),
+])
+async def test_when_an_agent_failed_the_operator_is_told_to_take_over(scenario, state, summary):
+    """The agent's own error is neither what is happening nor the cause, and
+    no other agent is still to come."""
+    core = Core(scenario)
     brief = await build_paging_brief(core.client, core.cases[0]["id"])
-    assert brief.state == "investigation_complete"
+    assert (brief.state, brief.awaiting, brief.summary) == (state, [], summary)
     assert (brief.likely_cause, brief.cause_confidence) == (None, None)
-    text = render_brief(brief)
-    assert "Likely cause: not known: the investigation gave none" in text
-    assert "degraded" not in text
+    lines = render_brief(brief).split("\n")
+    assert "Likely cause: not known" in lines
+    assert "Recommended: manual intervention required" in lines
+    assert "degraded" not in render_brief(brief)
+
+
+async def test_a_failed_triage_ends_no_wait_once_another_agent_answered():
+    """What the later agent wrote says that respond went on."""
+    core = Core("ordinary")
+    core.of(core.cases[0], "triage")["judgment"]["tags"] = ["degraded"]
+    core.verdicts = [v for v in core.verdicts if v["type"] != "remediation"]
+    brief = await build_paging_brief(core.client, core.cases[0]["id"])
+    assert brief.awaiting == ["remediation"]
 
 
 # -- two cases anchored on one breach (opensrm-ohn6) --------------------------

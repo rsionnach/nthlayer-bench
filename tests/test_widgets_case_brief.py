@@ -173,11 +173,21 @@ async def test_widget_renders_what_became_of_an_approved_action():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("state", ["investigation_complete", "remediation_proposed"])
-async def test_widget_says_when_the_investigation_gave_no_cause(state):
+@pytest.mark.parametrize("state", ["triage_complete", "investigation_complete", "remediation_proposed"])
+async def test_widget_tells_the_operator_to_take_over_when_no_agent_is_to_come(state):
     text = await _run_with_brief(PagingBrief(
         case_id="case-123", service="fraud-detect", severity=2, summary="SEV-2", state=state))
-    assert text["cause"] == "Likely cause: not known: the investigation gave none"
+    assert text["cause"] == "Likely cause: not known"
+    assert text["recommended"] == "Recommended: manual intervention required"
+
+
+@pytest.mark.asyncio
+async def test_widget_still_waits_for_the_remediation_after_an_investigation_with_no_cause():
+    text = await _run_with_brief(PagingBrief(
+        case_id="case-123", service="fraud-detect", severity=2, summary="SEV-2",
+        state="investigation_complete", awaiting=["remediation"]))
+    assert text["cause"] == "Likely cause: not known"
+    assert "awaiting remediation" in text["recommended"].lower()
 
 
 @pytest.mark.asyncio

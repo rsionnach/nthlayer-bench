@@ -34,7 +34,8 @@ The scenarios:
   approval, then respond with its approved-actions switch on. The action's
   handler, canned, succeeds and is verified, or fails. The outcome respond asks
   core to record afterwards is core's own row, and is not held.
-- ``investigation_failed``: the model does not answer the investigation agent.
+- ``triage_failed``, ``investigation_failed``: the model does not answer that
+  agent. respond escalates and runs no further one.
 """
 import asyncio
 import json
@@ -245,20 +246,28 @@ async def approved_and_failed() -> dict:
     return await _approved({"success": False, "detail": "the deploy API answered 500"})
 
 
-async def investigation_failed() -> dict:
+async def _failed(role: AgentRole) -> dict:
     core, breach = Core(), _breach("1")
     core.held["verdicts"].append(breach)
     core.held["assessments"].append(await _snapshot(core, verdict_to_event(breach)))
     respond = _respond(core)
-    respond._agents[AgentRole.INVESTIGATION]._call_model_structured = AsyncMock(
+    respond._agents[role]._call_model_structured = AsyncMock(
         side_effect=TimeoutError("the model did not answer"))
     await respond.process_cycle()
     return core.held
 
 
+async def triage_failed() -> dict:
+    return await _failed(AgentRole.TRIAGE)
+
+
+async def investigation_failed() -> dict:
+    return await _failed(AgentRole.INVESTIGATION)
+
+
 async def main() -> dict:
     scenarios = (ordinary, shared_breach, infrastructure,
-                 approved_and_run, approved_and_failed, investigation_failed)
+                 approved_and_run, approved_and_failed, triage_failed, investigation_failed)
     return {s.__name__: await s() for s in scenarios}
 
 

@@ -491,7 +491,8 @@ Highest-priority SRE command.
   the action as `approved_action`: `approval_result` holds its summary, and
   there is no recommendation.
 - A failed agent (`judgment.tags` holds `degraded`) writes its own error as
-  the reasoning: a failed investigation gives no likely cause.
+  the reasoning, and respond then hands the incident to a person. The brief
+  does not show that error, awaits nothing, and asks for manual intervention.
 - `trigger_ids`: what opened the incident, for the Context block.
 - `BriefState`: minimal → triage_complete → investigation_complete →
   remediation_proposed.

@@ -18,6 +18,7 @@ from nthlayer_common.api_client import CoreAPIClient
 
 from nthlayer_bench.sre.brief import (
     NO_CAUSE,
+    TAKE_OVER,
     AnchorVerdictMissingError,
     BriefError,
     BriefState,
@@ -40,7 +41,6 @@ _CAUSE_PLACEHOLDER: dict[BriefState, str] = {
     "minimal": "Awaiting triage…",
     "triage_complete": "Investigation in progress",
     "investigation_complete": NO_CAUSE,
-    "remediation_proposed": NO_CAUSE,
 }
 
 
@@ -146,7 +146,7 @@ class CaseBriefPanel(PollingPanel, VerticalScroll):
 
         self._set("summary", f"What's happening: {brief.summary}")
 
-        placeholder = _CAUSE_PLACEHOLDER.get(brief.state, "")
+        placeholder = _CAUSE_PLACEHOLDER.get(brief.state, "") if brief.awaiting else NO_CAUSE
         if brief.likely_cause:
             cause = brief.likely_cause
             if brief.cause_confidence is not None:
@@ -174,7 +174,9 @@ class CaseBriefPanel(PollingPanel, VerticalScroll):
                 else:
                     self._set("recommended", f"Recommended: {brief.recommended_action}")
             else:
-                self._set("recommended", "Recommended: manual intervention required")
+                self._set("recommended", TAKE_OVER)
+        elif not brief.awaiting:
+            self._set("recommended", TAKE_OVER)
         elif brief.state == "investigation_complete":
             self._set("recommended", "Recommended: awaiting remediation proposal")
         else:
