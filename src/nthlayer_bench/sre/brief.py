@@ -16,7 +16,7 @@ from typing import Literal
 
 from nthlayer_common.api_client import CoreAPIClient
 
-from nthlayer_bench.sre.thresholds import one_line, safe_dict
+from nthlayer_bench.sre.thresholds import one_line
 from nthlayer_bench.sre.verdict_fields import (
     approval_result_of,
     confidence_of,
@@ -28,6 +28,7 @@ from nthlayer_bench.sre.verdict_fields import (
     result_of,
     severity_of,
     subject_summary_of,
+    subject_type_of,
     trigger_ids,
 )
 
@@ -60,13 +61,17 @@ class PagingBrief:
     # there is no recommendation: it has been acted on.
     approval_result: str | None = None
     state: BriefState = "minimal"
-    # The respond agents still to answer. Without ``remediation`` before
-    # ``remediation_proposed`` when one failed: respond then hands the incident
-    # to a person.
+    # The respond agents still to answer.
     awaiting: list[str] = field(default_factory=list)
     # What opened the incident, by the case's own verdicts: breach verdicts and,
     # when there is one, correlate's snapshot (sre/case_context.py finds it).
     trigger_ids: frozenset[str] = frozenset()
+
+    @property
+    def handed_over(self) -> bool:
+        """No proposal has come and none will: an agent failed, and respond
+        then leaves the incident to a person."""
+        return self.state != "remediation_proposed" and "remediation" not in self.awaiting
 
 
 class BriefError(Exception):
@@ -145,7 +150,7 @@ async def build_paging_brief(
 
     latest_by_role: dict[str, dict] = {}
     for v in chain:
-        role = nonempty_str(safe_dict(v.get("subject")).get("type"))
+        role = subject_type_of(v)
         if role:
             latest_by_role.setdefault(role, v)
 
@@ -319,7 +324,7 @@ def render_brief(brief: PagingBrief) -> str:
             # Degraded remediation: a verdict was emitted but the agent had no
             # action to propose. Surface the human-takeover ask explicitly.
             lines.append(TAKE_OVER)
-    elif "remediation" not in brief.awaiting:
+    elif brief.handed_over:
         lines.append(TAKE_OVER)
     # Otherwise a pre-`remediation_proposed` state shows no Recommended line — even if
     # an orphan remediation verdict made `recommended_action` non-None on a

@@ -37,6 +37,8 @@ def _verdict(
     confidence: float | None = 0.85,
     custom: dict | None = None,
 ) -> dict:
+    # respond's triage keeps its answer under "result".
+    held = {"result": custom} if subject_type == "triage" else (custom or {})
     return {
         "id": verdict_id,
         "created_at": created_at,
@@ -46,8 +48,7 @@ def _verdict(
             "confidence": confidence,
             "reasoning": reasoning,
         },
-        # respond's triage keeps its answer under "result".
-        "metadata": {"custom": {"result": custom} if subject_type == "triage" else custom or {}},
+        "metadata": {"custom": held},
     }
 
 

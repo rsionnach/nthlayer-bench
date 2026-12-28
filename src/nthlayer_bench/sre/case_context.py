@@ -63,7 +63,7 @@ def render_context(snapshot: dict, service: str) -> str:
 
 
 def _item_line(item: dict, service: str) -> str | None:
-    title, ref = nonempty_str(item.get("title")), _on_one_line(item.get("ref"))
+    title, ref = nonempty_str(item.get("title")), _ref_text(item.get("ref"))
     if title is None or not ref:
         return None
     applies_to = nonempty_str(safe_dict(item.get("applies_to")).get("service"))
@@ -75,7 +75,7 @@ def _item_line(item: dict, service: str) -> str | None:
     return f"{one_line(title)}{where}  {ref}{came_from}"
 
 
-def _on_one_line(ref: object) -> str:
+def _ref_text(ref: object) -> str:
     """A URL or a query in full; a query's line breaks and indents as spaces."""
     return one_line(" ".join(ref.split())) if isinstance(ref, str) else ""
 
@@ -88,7 +88,7 @@ def _changes_line(data: dict) -> str | None:
     if not isinstance(changes, list):
         return None
     # correlate also keeps those of the first minute after it, for clocks that differ.
-    before = [c for c in changes if not _after_the_breach(safe_dict(c))]
+    before = [c for c in changes if not _is_after_breach(safe_dict(c))]
     status = lookup.get("status")
     if status == "failed":
         return "Changes  not known: correlate could not read them"
@@ -96,15 +96,15 @@ def _changes_line(data: dict) -> str | None:
         return "Changes  not known: there were too many for correlate to read"
     count = f"at least {len(before)}" if status == "capped" else str(len(before) or "none")
     partly = " (not every dependency was searched)" if status == "partial" else ""
-    return f"Changes  {count} {_before_the_breach(lookup.get('lookback_seconds'))}{partly}"
+    return f"Changes  {count} {_lookback_phrase(lookup.get('lookback_seconds'))}{partly}"
 
 
-def _after_the_breach(change: dict) -> bool:
+def _is_after_breach(change: dict) -> bool:
     seconds = change.get("seconds_before_anchor")
     return isinstance(seconds, (int, float)) and seconds < 0
 
 
-def _before_the_breach(seconds: object) -> str:
+def _lookback_phrase(seconds: object) -> str:
     if not isinstance(seconds, int) or isinstance(seconds, bool) or seconds <= 0:
         return "before the breach"
     amount, unit = (seconds // 60, "minute") if seconds % 60 == 0 else (seconds, "second")

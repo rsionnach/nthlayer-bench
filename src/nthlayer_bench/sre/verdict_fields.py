@@ -71,6 +71,10 @@ def reasoning_of(verdict: dict) -> str | None:
     return nonempty_str(safe_dict(verdict.get("judgment")).get("reasoning"))
 
 
+def subject_type_of(verdict: dict) -> str | None:
+    return nonempty_str(safe_dict(verdict.get("subject")).get("type"))
+
+
 def subject_summary_of(verdict: dict) -> str | None:
     return nonempty_str(safe_dict(verdict.get("subject")).get("summary"))
 
@@ -105,11 +109,19 @@ def own_chain(case_id: str, chain: list[dict]) -> list[dict]:
     rows = [v for v in chain if isinstance(v, dict)]
     ids = {v.get("id") for v in rows}
     others = {v.get("id") for v in rows if case_of(v) not in (None, case_id)}
-    while orphans := {v.get("id") for v in rows
-                      if v.get("id") not in others
-                      and (parents := _parents(v) & ids) and parents <= others}:
-        others |= orphans
+    # A row can hang off one that this loop has just left out, so repeat until
+    # a round finds none.
+    while found := {v.get("id") for v in rows if _hangs_only_off(v, others, ids)} - others:
+        others |= found
     return [v for v in rows if v.get("id") not in others]
+
+
+def _hangs_only_off(verdict: dict, others: set, chain_ids: set) -> bool:
+    """Whether ``verdict`` has parents in the chain and all are in ``others``.
+    A parent outside the chain (a snapshot, or an anchor the caller did not
+    pass) says nothing about whose it is."""
+    parents = _parents(verdict) & chain_ids
+    return bool(parents) and parents <= others
 
 
 def _parents(verdict: dict) -> set[str]:

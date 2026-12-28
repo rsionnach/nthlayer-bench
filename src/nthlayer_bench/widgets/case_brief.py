@@ -188,7 +188,7 @@ class CaseBriefPanel(PollingPanel, VerticalScroll):
                     self._set("recommended", f"Recommended: {brief.recommended_action}")
             else:
                 self._set("recommended", TAKE_OVER)
-        elif "remediation" not in brief.awaiting:
+        elif brief.handed_over:
             self._set("recommended", TAKE_OVER)
         elif brief.state == "investigation_complete":
             self._set("recommended", "Recommended: awaiting remediation proposal")

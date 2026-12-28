@@ -114,8 +114,8 @@ src/nthlayer_bench/
   `render_brief(brief) -> str`. PagingBrief fields: `case_id`,
   `service`, `severity`, `summary`, `likely_cause`, `cause_confidence`,
   `blast_radius`, `recommended_action`, `recommended_target`,
-  `approval_result`, `state`,
-  `awaiting`. BriefError hierarchy: CaseNotFoundError,
+  `approval_result`, `state`, `awaiting`, `trigger_ids`, and the property
+  `handed_over`. BriefError hierarchy: CaseNotFoundError,
   AnchorVerdictMissingError, CoreUnreachableError.
 - `case_bench.py` — `fetch_case_bench(client, state, limit, now) ->
   CaseBenchView`. `CaseSummary(case_id, priority, service, state,
@@ -154,7 +154,7 @@ src/nthlayer_bench/
   (opensrm-i0jq), and says so (`core_lacks_derived`, opensrm-j5fy). worked/to_improve: confirmed→worked, overridden→to_improve.
   PostIncidentError(BriefError). ReviewState: "in_progress" |
   "resolved". `severity` from latest triage
-  `metadata.custom.severity` (int only, never fabricated).
+  `metadata.custom.result.severity` (int only, never fabricated).
   `_is_outcome_resolution()` checks the top-level `type` (core's
   to_dict child), `subject.type` and `verdict_type`; such rows and
   operator notes (`is_operator_note()`) get no accuracy row. `_role()`: an
@@ -193,14 +193,15 @@ src/nthlayer_bench/
   `describe_proposal`. Design under "Per-feature design".
 - `remediation_proposal.py` — what the reject and the approve share:
   `respond_proposal(case, chain) -> Proposal | Ineligible`,
-  `load_case_chain(client, case_id)`, `Ineligible`, `is_pending`,
+  `load_case_chain(client, case_id)` (the case and its own chain),
+  `Ineligible`, `is_pending`,
   `proposed_action(verdict)` (None unless it is a proposal of respond's),
-  `load_case_chain` (the case and its own chain), and `core_reason` (core's
-  refusal as one capped, escaped line).
+  and `core_reason` (core's refusal as one capped, escaped line).
 - `verdict_fields.py` — reading a verdict as core returns it, whatever it
   holds: `nonempty_str`, `custom_of`, `result_of` (a respond agent's answer),
-  `severity_of`, `confidence_of`, `reasoning_of`, `subject_summary_of`,
-  `is_from_respond`; and a case's chain: `case_of`, `own_chain(case_id,
+  `severity_of`, `confidence_of`, `reasoning_of`, `subject_type_of`,
+  `subject_summary_of`, `is_from_respond`, `is_degraded` (the agent failed),
+  `approval_result_of`; and a case's chain: `case_of`, `own_chain(case_id,
   chain)`, `trigger_ids(case_id, chain)`. Imports no other `sre/` module but
   `thresholds`.
 - `case_context.py` — `find_snapshot(client, service, ids) -> dict | None`,
@@ -410,11 +411,16 @@ src/nthlayer_bench/
   and `test_screens_approve_proposal.py` drive the reject and approve
   flows through CaseDetailScreen).
 - `core_read.py`, `threshold_fixtures.py`, `remediation_fixtures.py`,
-  `track_record_fixtures.py`, `respond_read.py` — fixture helpers traced to core, to respond (its
+  `track_record_fixtures.py`, `case_fixtures.py`, `respond_read.py` — fixture helpers traced to core, to respond (its
   `read_decision`, copied from nthlayer-workers 5.4.0) and to the
   producers, not to bench.
+- `fixtures/case_producer_outputs.json` — cases as measure, correlate and
+  respond write them; `fixtures/generate_case_fixtures.py` runs their code to
+  make it, and `case_fixtures.py` serves it as core would.
 - `test_sre_*.py` — one file per SRE logic module; defensive guards
-  pinned.
+  pinned. Across the modules that read a case: `test_sre_case_chain.py`
+  (against what the producers write) and `test_sre_case_hostile.py` (every
+  field of it given every kind of value).
 - `test_panels_hostile_core.py` — every panel, screen and toast against
   payloads core accepts but bench does not expect, escape sequences, and
   connections dropped mid-answer.

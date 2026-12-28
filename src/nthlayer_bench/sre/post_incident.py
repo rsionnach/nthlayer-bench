@@ -40,6 +40,7 @@ from nthlayer_bench.sre.verdict_fields import (
     reasoning_of,
     severity_of,
     subject_summary_of,
+    subject_type_of,
 )
 
 ReviewState = Literal["in_progress", "resolved"]
@@ -195,7 +196,7 @@ def _role(v: dict) -> str:
 
 
 def _subject_type(v: dict) -> str:
-    return nonempty_str(safe_dict(v.get("subject")).get("type")) or ""
+    return subject_type_of(v) or ""
 
 
 def _is_outcome_resolution(v: dict) -> bool:
