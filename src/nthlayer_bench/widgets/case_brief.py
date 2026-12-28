@@ -29,6 +29,7 @@ from nthlayer_bench.sre.brief import (
     CoreUnreachableError,
     PagingBrief,
     build_paging_brief,
+    status_line,
 )
 from nthlayer_bench.sre.case_context import find_snapshot, render_context
 from nthlayer_bench.sre.thresholds import describe_exception
@@ -147,16 +148,7 @@ class CaseBriefPanel(PollingPanel, VerticalScroll):
             label = f"P{brief.severity}"
             self._set("header", f"{label}: {brief.service}")
 
-        if brief.state == "remediation_proposed":
-            self._set("status", "")
-        elif brief.awaiting:
-            self._set(
-                "status",
-                f"Status: {brief.state} (awaiting: {', '.join(brief.awaiting)})",
-            )
-        else:
-            self._set("status", f"Status: {brief.state}")
-
+        self._set("status", status_line(brief))
         self._set("summary", f"What's happening: {brief.summary}")
 
         placeholder = _CAUSE_PLACEHOLDER.get(brief.state, "") if brief.awaiting else NO_CAUSE

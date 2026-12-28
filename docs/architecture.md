@@ -122,8 +122,9 @@ src/nthlayer_bench/
   `render_brief(brief) -> str`. PagingBrief fields: `case_id`,
   `service`, `severity`, `summary`, `likely_cause`, `cause_confidence`,
   `blast_radius`, `recommended_action`, `recommended_target`,
-  `approval_result`, `state`, `awaiting`, `trigger_ids`, and the property
-  `handed_over`. BriefError hierarchy: CaseNotFoundError,
+  `approval_result`, `state`, `awaiting`, `failed`, `trigger_ids`, and the
+  property `handed_over`. `status_line(brief)` is the line the text and the
+  widget share. BriefError hierarchy: CaseNotFoundError,
   AnchorVerdictMissingError, CoreUnreachableError.
 - `case_bench.py` — `fetch_case_bench(client, state, limit, now) ->
   CaseBenchView`. `CaseSummary(case_id, priority, service, state,
@@ -344,7 +345,9 @@ src/nthlayer_bench/
   `refresh_soon` for one outside the timer (in a worker, so a slow read
   holds up no key, opensrm-is3o), skip-if-locked, timer stopped on unmount. An unexpected exception in
   `_do_refresh` is logged (once while it lasts) and shown through `_render_error`, and the next
-  tick tries again [opensrm-6ec6].
+  tick tries again [opensrm-6ec6]. While another screen covers the panel its
+  ticks do nothing, and it refreshes as soon as it is shown again if it missed
+  one; a dialog (`ModalScreen`) leaves it in view, so it goes on [opensrm-oicu].
 - `core_text.py` — `CoreText`, the Static for text from core: no markup,
   control characters escaped, line breaks kept [opensrm-hqe8].
 - `case_bench.py` — CaseBenchPanel (Vertical): mounts in
@@ -524,10 +527,16 @@ Highest-priority SRE command.
   there is no recommendation.
 - A failed agent (`judgment.tags` holds `degraded`) writes its own error as
   the reasoning, and respond then hands the incident to a person, whichever
-  agent it was. The brief does not show that error, awaits no proposal, and
-  asks for manual intervention. When the failed triage is itself the anchor (no
+  agent it was. The brief does not show that error, awaits no proposal, asks
+  for manual intervention, and names the agent in its status line
+  (`Status: investigation failed`). Only a failed agent escalates: a
+  low-confidence answer goes on to approval. An incident respond gives up on
+  (a step timeout) has no verdict to say so, and the brief goes on waiting
+  (opensrm-g8eaa) [opensrm-m81ag]. When the failed triage is itself the anchor (no
   breach verdict), the summary is the case's `briefing`.
-- `trigger_ids`: what opened the incident, for the Context block.
+- `trigger_ids`: what opened the incident and is not in the case's chain, for
+  the Context block. Empty when respond's fallback opened it from a breach
+  alone, and then no snapshot is looked for [opensrm-1krqj].
 - `BriefState`: minimal → triage_complete → investigation_complete →
   remediation_proposed.
 - `severity` is None when missing — never fabricated (legacy

@@ -184,6 +184,18 @@ async def test_widget_tells_the_operator_to_take_over_when_no_agent_is_to_come(s
     assert text["recommended"] == "Recommended: manual intervention required"
 
 
+@pytest.mark.parametrize("state, awaiting, status", [
+    ("triage_complete", ["investigation"], "Status: communication failed (awaiting: investigation)"),
+    ("investigation_complete", [], "Status: communication failed"),
+    ("remediation_proposed", [], "Status: communication failed"),
+])
+async def test_widget_says_which_agent_failed(state, awaiting, status):
+    text = await _run_with_brief(PagingBrief(
+        case_id="case-123", service="fraud-detect", severity=2, summary="SEV-2",
+        state=state, awaiting=awaiting, failed=["communication"]))
+    assert text["status"] == status
+
+
 @pytest.mark.asyncio
 async def test_widget_awaits_an_investigation_that_no_proposal_will_follow():
     text = await _run_with_brief(PagingBrief(
@@ -383,6 +395,18 @@ async def test_the_context_is_shown_and_its_snapshot_read_once(scenario):
         assert _text(panel) == shown
         assert core.client.get_assessments.await_count == 1
         assert core.client.get_descendants.await_count >= 3
+
+
+async def test_a_case_that_names_only_its_own_breach_looks_for_no_snapshot():
+    """respond's fallback opened it, before correlate wrote a snapshot."""
+    core = Core("shared_breach")
+    panel = _panel(core)
+    async with _Harness(panel).run_test() as pilot:
+        await pilot.pause()
+        await _refresh(panel)
+        assert _text(panel, "status") == "" and _text(panel, "recommended").endswith("rollback on payment-api")
+        assert _text(panel) == ""
+        assert core.client.get_assessments.await_count == 0
 
 
 async def test_a_case_with_no_respond_verdict_yet_reads_no_snapshot_until_it_has_one():

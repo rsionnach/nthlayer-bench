@@ -34,9 +34,10 @@ The scenarios:
   approval, then respond with its approved-actions switch on. The action's
   handler, canned, succeeds and is verified, or fails. The outcome respond asks
   core to record afterwards is core's own row, and is not held.
-- ``triage_failed``, ``investigation_failed``, ``communication_failed``: the model
-  does not answer that agent. respond escalates and runs no later step;
-  investigation and communication are one step.
+- ``triage_failed``, ``investigation_failed``, ``communication_failed``,
+  ``remediation_failed``: the model does not answer that agent. respond escalates
+  and runs no later step; investigation and communication are one step, and
+  ``investigation_and_communication_failed`` is both.
 - ``infrastructure_triage_failed``: ``infrastructure``, the model not answering
   triage. The case is anchored on that failure.
 """
@@ -249,17 +250,18 @@ async def approved_and_failed() -> dict:
     return await _approved({"success": False, "detail": "the deploy API answered 500"})
 
 
-async def _failed(role: AgentRole) -> dict:
+async def _failed(*roles: AgentRole) -> dict:
     core, breach = Core(), _breach("1")
     core.held["verdicts"].append(breach)
     core.held["assessments"].append(await _snapshot(core, verdict_to_event(breach)))
-    return await _run_without(role, core)
+    return await _run_without(core, *roles)
 
 
-async def _run_without(role: AgentRole, core: Core) -> dict:
+async def _run_without(core: Core, *roles: AgentRole) -> dict:
     respond = _respond(core)
-    respond._agents[role]._call_model_structured = AsyncMock(
-        side_effect=TimeoutError("the model did not answer"))
+    for role in roles:
+        respond._agents[role]._call_model_structured = AsyncMock(
+            side_effect=TimeoutError("the model did not answer"))
     await respond.process_cycle()
     return core.held
 
@@ -276,16 +278,25 @@ async def communication_failed() -> dict:
     return await _failed(AgentRole.COMMUNICATION)
 
 
+async def remediation_failed() -> dict:
+    return await _failed(AgentRole.REMEDIATION)
+
+
+async def investigation_and_communication_failed() -> dict:
+    return await _failed(AgentRole.INVESTIGATION, AgentRole.COMMUNICATION)
+
+
 async def infrastructure_triage_failed() -> dict:
     core = Core()
     core.held["assessments"].append(await _snapshot(core, assessment_to_event(_slo_status())))
-    return await _run_without(AgentRole.TRIAGE, core)
+    return await _run_without(core, AgentRole.TRIAGE)
 
 
 async def main() -> dict:
     scenarios = (ordinary, shared_breach, infrastructure,
                  approved_and_run, approved_and_failed, triage_failed, investigation_failed,
-                 communication_failed, infrastructure_triage_failed)
+                 communication_failed, remediation_failed,
+                 investigation_and_communication_failed, infrastructure_triage_failed)
     return {s.__name__: await s() for s in scenarios}
 
 
