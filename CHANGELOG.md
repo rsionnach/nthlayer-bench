@@ -6,6 +6,18 @@ across the ecosystem under the v1.5 epic plan; we did not reconstruct phase-by-p
 git history because that history did not exist as commits at the time the work
 was being done. This narrative is the honest substitute.
 
+## [1.15.0](https://github.com/rsionnach/nthlayer-bench/compare/v1.14.0...v1.15.0) (2026-12-28)
+
+
+### Features
+
+* the operator is who core says · opensrm-hz6y ([aad9b0e](https://github.com/rsionnach/nthlayer-bench/commit/aad9b0e2d19886e8c6822c49ef8b0bf4ca3827f4))
+
+
+### Documentation
+
+* fold in the advisory notes · opensrm-hz6y ([4517471](https://github.com/rsionnach/nthlayer-bench/commit/4517471bcad7e10089911f51caceb5128ea83921))
+
 ## [1.14.0](https://github.com/rsionnach/nthlayer-bench/compare/v1.13.0...v1.14.0) (2026-12-28)
 
 
