@@ -127,12 +127,12 @@ async def test_fetch_returns_notes_in_chronological_order():
 @pytest.mark.asyncio
 async def test_fetch_filters_to_operator_notes_only():
     """Non-operator verdicts in the descendants chain (triage,
-    correlation, remediation, etc.) are excluded — the notes panel
+    investigation, remediation, etc.) are excluded — the notes panel
     shows only operator-authored content."""
     note = _operator_note_verdict(verdict_id="vrd-note-1", text="my note")
     triage = _other_verdict(verdict_id="vrd-triage", subject_type="triage")
-    correlation = _other_verdict(
-        verdict_id="vrd-correlation", subject_type="correlation"
+    investigation = _other_verdict(
+        verdict_id="vrd-investigation", subject_type="investigation"
     )
     # The outcome child a core before opensrm-5lo1 stored has no subject.
     old_outcome = {"id": "out-1", "type": "outcome_resolution", "service": "fraud-detect",
@@ -140,7 +140,7 @@ async def test_fetch_filters_to_operator_notes_only():
                    "outcome_status": "confirmed"}
     client = _make_client(
         case=_case(),
-        descendants=[note, triage, correlation, old_outcome],
+        descendants=[note, triage, investigation, old_outcome],
     )
 
     notes = await fetch_operator_notes(client, "case-123")

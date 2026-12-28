@@ -33,7 +33,7 @@ def _brief() -> PagingBrief:
         severity=2,
         summary="s",
         state="triage_complete",
-        awaiting=["correlation", "remediation"],
+        awaiting=["investigation", "remediation"],
     )
 
 

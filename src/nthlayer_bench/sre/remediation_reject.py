@@ -46,11 +46,10 @@ from nthlayer_bench.sre.remediation_proposal import (
     detail_text,
     is_pending,
     load_case_chain,
-    nonempty_str,
-    proposal_confidence,
     respond_proposal,
 )
 from nthlayer_bench.sre.thresholds import one_line
+from nthlayer_bench.sre.verdict_fields import confidence_of, nonempty_str
 
 CORRECTED_ACTION = "reject"
 
@@ -161,7 +160,7 @@ def reject_target(
         service=service,
         proposed_action=proposal.proposed_action,
         target=proposal.target,
-        confidence=proposal_confidence(newest),
+        confidence=confidence_of(newest),
         override_recorded=override_recorded,
     )
 

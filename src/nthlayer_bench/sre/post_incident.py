@@ -31,8 +31,17 @@ from nthlayer_bench.sre.brief import (
 from nthlayer_bench.sre.operator_identity import is_simulator, reviewer_label
 from nthlayer_bench.sre.reasoning_capture import is_operator_note
 from nthlayer_bench.sre.remediation_approve import APPROVAL
-from nthlayer_bench.sre.remediation_proposal import custom_of
 from nthlayer_bench.sre.thresholds import one_line, safe_dict
+from nthlayer_bench.sre.verdict_fields import (
+    confidence_of,
+    custom_of,
+    nonempty_str,
+    own_chain,
+    reasoning_of,
+    severity_of,
+    subject_summary_of,
+    subject_type_of,
+)
 
 ReviewState = Literal["in_progress", "resolved"]
 
@@ -176,16 +185,18 @@ def _verdict_summary(v: dict) -> str:
     summary is missing or empty. Used by both the timeline entry and the
     worked/to-improve classifier so the two surfaces never diverge.
     """
-    subject = v.get("subject") or {}
-    judgment = v.get("judgment") or {}
-    return subject.get("summary") or judgment.get("reasoning", "")
+    return subject_summary_of(v) or reasoning_of(v) or ""
 
 
 def _role(v: dict) -> str:
     """What ``v`` is: its own ``type``. ``subject.type`` is what it is about,
     which for a breach is ``evaluation`` and for a note ``custom``; it is
     read only from a row with no type."""
-    return v.get("type") or (v.get("subject") or {}).get("type", "")
+    return nonempty_str(v.get("type")) or _subject_type(v)
+
+
+def _subject_type(v: dict) -> str:
+    return subject_type_of(v) or ""
 
 
 def _is_outcome_resolution(v: dict) -> bool:
@@ -198,7 +209,7 @@ def _is_outcome_resolution(v: dict) -> bool:
     """
     if v.get("type") == "outcome_resolution":
         return True
-    if (v.get("subject") or {}).get("type") == "outcome_resolution":
+    if _subject_type(v) == "outcome_resolution":
         return True
     return v.get("verdict_type") == "outcome_resolution"
 
@@ -222,15 +233,13 @@ def _lacks_derived(chain: list[dict]) -> bool:
 
 
 def _verdict_to_entry(v: dict) -> TimelineEntry:
-    judgment = v.get("judgment") or {}
-    producer = v.get("producer") or {}
     return TimelineEntry(
         verdict_id=v.get("id", ""),
         timestamp=v.get("created_at", ""),
-        actor=producer.get("system", "unknown"),
+        actor=nonempty_str(safe_dict(v.get("producer")).get("system")) or "unknown",
         role=_role(v),
         summary=_verdict_summary(v),
-        confidence=judgment.get("confidence"),
+        confidence=confidence_of(v),
         simulator=_simulator(v),
     )
 
@@ -268,16 +277,14 @@ def _build_accuracy(chain: list[dict]) -> list[VerdictAccuracy]:
         if not original_id:
             continue
 
-        # The `or {}` falls absent/None outcome and override blobs through
-        # to an empty dict so the `.get()` calls return None natively.
-        outcome = v.get("outcome") or {}
-        status = outcome.get("status")
-        override = outcome.get("override") or {}
-        override_by = override.get("by")
-        override_at = override.get("at")
-        override_action = override.get("action")
-        override_reasoning = override.get("reasoning")
-        override_original_action = override.get("original_action")
+        outcome = safe_dict(v.get("outcome"))
+        status = nonempty_str(outcome.get("status"))
+        override = safe_dict(outcome.get("override"))
+        override_by = nonempty_str(override.get("by"))
+        override_at = nonempty_str(override.get("at"))
+        override_action = nonempty_str(override.get("action"))
+        override_reasoning = nonempty_str(override.get("reasoning"))
+        override_original_action = nonempty_str(override.get("original_action"))
 
         outcome_status = None
         if _outcome_in_effect_id(v) is not None:
@@ -288,12 +295,11 @@ def _build_accuracy(chain: list[dict]) -> list[VerdictAccuracy]:
             # an override only with its attribution, never an empty one.
             outcome_status = "overridden"
 
-        judgment = v.get("judgment") or {}
         accuracy.append(
             VerdictAccuracy(
                 verdict_id=original_id,
                 role=_role(v),
-                confidence=judgment.get("confidence"),
+                confidence=confidence_of(v),
                 outcome_status=outcome_status,
                 override_by=override_by,
                 override_at=override_at,
@@ -368,23 +374,16 @@ def _derive_state(case: dict) -> ReviewState:
 
 
 def _derive_severity(chain: list[dict]) -> int | None:
-    # Severity comes from the latest triage verdict's metadata.custom —
-    # latest wins on re-triage so the operator sees the current authoritative
-    # severity, not the original (potentially superseded) call. Defensive
-    # int check: a string-typed severity from a deserialisation slip would
-    # otherwise reach the renderer's `f"P{n}"` format and produce garbled
-    # output ("PSEV-2"). Mirror brief.py's policy: never fabricate a
-    # severity, never trust a non-int.
+    # The latest triage wins on re-triage, so the operator sees the current
+    # severity, not the original (potentially superseded) call.
     triage_verdicts = [
         v for v in chain
-        if (v.get("subject") or {}).get("type") == "triage"
+        if _subject_type(v) == "triage"
     ]
     if not triage_verdicts:
         return None
     latest = max(triage_verdicts, key=_sort_asc_key)
-    custom = (latest.get("metadata") or {}).get("custom") or {}
-    severity = custom.get("severity")
-    return severity if isinstance(severity, int) else None
+    return severity_of(latest)
 
 
 # ------------------------------------------------------------------ #
@@ -408,7 +407,7 @@ async def build_post_incident_review(
     anchor = await _get_anchor(client, anchor_id)
     descendants = await _get_descendants(client, anchor_id)
 
-    chain = sorted([anchor, *descendants], key=_sort_asc_key)
+    chain = sorted(own_chain(case_id, [anchor, *descendants]), key=_sort_asc_key)
 
     timeline = [_verdict_to_entry(v) for v in chain]
     accuracy = _build_accuracy(chain)

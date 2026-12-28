@@ -113,8 +113,9 @@ src/nthlayer_bench/
 - `brief.py` — `build_paging_brief(client, case_id) -> PagingBrief`;
   `render_brief(brief) -> str`. PagingBrief fields: `case_id`,
   `service`, `severity`, `summary`, `likely_cause`, `cause_confidence`,
-  `blast_radius`, `recommended_action`, `recommended_target`, `state`,
-  `awaiting`. BriefError hierarchy: CaseNotFoundError,
+  `blast_radius`, `recommended_action`, `recommended_target`,
+  `approval_result`, `state`, `awaiting`, `trigger_ids`, and the property
+  `handed_over`. BriefError hierarchy: CaseNotFoundError,
   AnchorVerdictMissingError, CoreUnreachableError.
 - `case_bench.py` — `fetch_case_bench(client, state, limit, now) ->
   CaseBenchView`. `CaseSummary(case_id, priority, service, state,
@@ -153,7 +154,7 @@ src/nthlayer_bench/
   (opensrm-i0jq), and says so (`core_lacks_derived`, opensrm-j5fy). worked/to_improve: confirmed→worked, overridden→to_improve.
   PostIncidentError(BriefError). ReviewState: "in_progress" |
   "resolved". `severity` from latest triage
-  `metadata.custom.severity` (int only, never fabricated).
+  `metadata.custom.result.severity` (int only, never fabricated).
   `_is_outcome_resolution()` checks the top-level `type` (core's
   to_dict child), `subject.type` and `verdict_type`; such rows and
   operator notes (`is_operator_note()`) get no accuracy row. `_role()`: an
@@ -192,10 +193,20 @@ src/nthlayer_bench/
   `describe_proposal`. Design under "Per-feature design".
 - `remediation_proposal.py` — what the reject and the approve share:
   `respond_proposal(case, chain) -> Proposal | Ineligible`,
-  `load_case_chain(client, case_id)`, `Ineligible`, `is_pending`,
+  `load_case_chain(client, case_id)` (the case and its own chain),
+  `Ineligible`, `is_pending`,
   `proposed_action(verdict)` (None unless it is a proposal of respond's),
-  `proposal_confidence`, and `core_reason` (core's refusal as one capped,
-  escaped line).
+  and `core_reason` (core's refusal as one capped, escaped line).
+- `verdict_fields.py` — reading a verdict as core returns it, whatever it
+  holds: `nonempty_str`, `custom_of`, `result_of` (a respond agent's answer),
+  `severity_of`, `confidence_of`, `reasoning_of`, `subject_type_of`,
+  `subject_summary_of`, `is_from_respond`, `is_degraded` (the agent failed),
+  `approval_result_of`; and a case's chain: `case_of`, `own_chain(case_id,
+  chain)`, `trigger_ids(case_id, chain)`. Imports no other `sre/` module but
+  `thresholds`.
+- `case_context.py` — `find_snapshot(client, service, ids) -> dict | None`,
+  `render_context(snapshot, service) -> str` ("" when there is nothing to
+  show). Design under "Per-feature design".
 - `remediation_approve.py` — `load_approve_target(client, case_id) ->
   ApproveTarget | Ineligible`; pure `approve_target(case_id, case,
   chain)`; `build_approval_verdict(target, reason, *, now, reviewer)`
@@ -324,9 +335,10 @@ src/nthlayer_bench/
   carries its CaseSummary); no widget id is made from a case id;
   `on_list_view_selected` skips priority-header rows silently; posts
   `CaseSelected(summary)` message; `_format_row()` helper.
-- `case_brief.py` — CaseBriefPanel (Vertical): mounts in case-detail
+- `case_brief.py` — CaseBriefPanel (VerticalScroll): mounts in case-detail
   right pane; calls `build_paging_brief`; `_CAUSE_PLACEHOLDER` dict
-  keyed by BriefState; BriefError renders inline.
+  keyed by BriefState; BriefError renders inline. Below the brief, the
+  Context block (`case_context` below).
 - `case_review.py` — CaseReviewPanel (VerticalScroll): calls
   `build_post_incident_review`; BriefError renders inline.
 - `reasoning_capture.py` — ReasoningCapturePanel (Vertical): mounts in
@@ -399,11 +411,16 @@ src/nthlayer_bench/
   and `test_screens_approve_proposal.py` drive the reject and approve
   flows through CaseDetailScreen).
 - `core_read.py`, `threshold_fixtures.py`, `remediation_fixtures.py`,
-  `track_record_fixtures.py`, `respond_read.py` — fixture helpers traced to core, to respond (its
+  `track_record_fixtures.py`, `case_fixtures.py`, `respond_read.py` — fixture helpers traced to core, to respond (its
   `read_decision`, copied from nthlayer-workers 5.4.0) and to the
   producers, not to bench.
+- `fixtures/case_producer_outputs.json` — cases as measure, correlate and
+  respond write them; `fixtures/generate_case_fixtures.py` runs their code to
+  make it, and `case_fixtures.py` serves it as core would.
 - `test_sre_*.py` — one file per SRE logic module; defensive guards
-  pinned.
+  pinned. Across the modules that read a case: `test_sre_case_chain.py`
+  (against what the producers write) and `test_sre_case_hostile.py` (every
+  field of it given every kind of value).
 - `test_panels_hostile_core.py` — every panel, screen and toast against
   payloads core accepts but bench does not expect, escape sequences, and
   connections dropped mid-answer.
@@ -469,7 +486,22 @@ Highest-priority SRE command.
 - Lineage anchor: `case.underlying_verdict`; walks **descendants** to
   find the response chain.
 - Brief shape: current-state snapshot — latest verdict per role
-  (triage / correlation / remediation), filtered on `subject.type`.
+  (triage / investigation / remediation: respond's `AgentRole`), filtered
+  on `subject.type`. Until opensrm-yur3 it looked for `correlation`, which
+  nothing writes, so no brief showed a cause or a recommendation.
+- Severity and blast radius are in triage's `metadata.custom.result`
+  (workers 8.2.0 and later; an older one stores neither). A breach verdict
+  has no reasoning, so a new case shows its subject summary.
+- Only the case's own verdicts: `own_chain`, see `case chain` below.
+- After an approval, respond writes a second remediation verdict, naming
+  the action as `approved_action`: `approval_result` holds its summary, and
+  there is no recommendation.
+- A failed agent (`judgment.tags` holds `degraded`) writes its own error as
+  the reasoning, and respond then hands the incident to a person, whichever
+  agent it was. The brief does not show that error, awaits no proposal, and
+  asks for manual intervention. When the failed triage is itself the anchor (no
+  breach verdict), the summary is the case's `briefing`.
+- `trigger_ids`: what opened the incident, for the Context block.
 - `BriefState`: minimal → triage_complete → investigation_complete →
   remediation_proposed.
 - `severity` is None when missing — never fabricated (legacy
@@ -477,11 +509,11 @@ Highest-priority SRE command.
 - Tie-breaking on identical `created_at`: by `verdict_id`
   (deterministic).
 - State derivation uses `_STATE_TABLE` lookup dict keyed by
-  `(triage_present, correlation_present, remediation_present)` — no
+  `(triage_present, investigation_present, remediation_present)` — no
   regex, no conditional chains.
 - Logic module (`sre/brief.py`) has no Textual import; widget
   (`widgets/case_brief.py`) has no logic beyond calling
-  `build_paging_brief`.
+  `build_paging_brief` and reading the context once.
 
 Migration receipt (legacy → v1.5):
 
@@ -497,6 +529,50 @@ emission" must land and soak 24h before this bead. Bead 1 adds
 `proposed_action` and `target` to `metadata.custom` at 4 emission
 sites in nthlayer-workers respond module. The brief reads those
 fields for `recommended_action` / `recommended_target`.
+
+### case chain (opensrm-ohn6)
+
+A case's verdicts are its `underlying_verdict` and that verdict's
+descendants, and two cases can have the same one. respond skips a snapshot
+only when every breach in it has an incident already; when the fallback
+opened one on breach A and the snapshot holds A and B, a second incident
+opens, and its case is anchored on A too. The descendants of A are then
+both incidents' verdicts, so an approval or a reject could reach the other
+incident's proposal.
+
+- `own_chain(case_id, chain)` leaves out what belongs to another case, and
+  the brief, the review, the notes, `x` and `a` all read through it.
+- Whose a verdict is comes from the verdict: respond's name their incident
+  in `subject.ref`, and respond opens every case as `case-<incident id>`;
+  an operator note's `subject.ref` is the case id. An approval or an
+  outcome names only its parent, so it goes where its parents go.
+- A verdict that names no case (the breach, a respond row with no `ref`)
+  stays.
+
+### `case_context` (opensrm-tko8.6) — the Context block
+
+Design: `nthlayer/docs/superpowers/specs/2026-12-16-deterministic-context-design.md`.
+
+- Shows what correlate resolved from the breached service's manifest and
+  stored on the snapshot (`data.context`): runbook, documentation, breached
+  SLO queries, in full, each with the manifest field it came from; then how
+  many changes correlate found before the breach, and whether that count is
+  complete (`change_lookup.status`). correlate also keeps the changes of the
+  minute after the breach (`change_skew_seconds`); those are not counted.
+- The snapshot is the one respond's verdicts name (`lineage.context`), not
+  the nearest in time. An incident the breach fallback opened names none,
+  and shows no context.
+- Core has no read by id for an assessment: `find_snapshot` looks through
+  the service's newest 100 snapshots, then 1000, core's cap. Older than
+  that, or deleted by retention (90 days), it is not found, and there is no
+  block.
+- One read per case screen, not per refresh: a snapshot never changes. It
+  runs in a worker, outside the refresh lock: a slow one would otherwise
+  hide a new proposal until it ended. A
+  read that fails is tried again at the next refresh, and says so in the
+  block's place without touching the brief.
+- The block appears once respond's first verdict is in core, moments after
+  the case opens.
 
 ### `post_incident` — P4 SRE operator surface
 
@@ -531,7 +607,7 @@ Migrated from `nthlayer-respond/feat/opensrm-0rg-cli`
   overridden → to_improve; `partial`/`superseded`/`expired`/None
   silently skipped (surface only clear signals).
 - `severity` from latest triage verdict's
-  `metadata.custom.severity` — must be `int`, never fabricated.
+  `metadata.custom.result.severity` — must be `int`, never fabricated.
 - `duration_minutes`: `case.created_at` → latest verdict
   `created_at`; fail-closed (None) on malformed ISO 8601, mixed
   naive/aware datetimes, or empty chain.

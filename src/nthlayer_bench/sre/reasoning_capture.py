@@ -47,6 +47,7 @@ from nthlayer_bench.sre.brief import (
 )
 from nthlayer_bench.sre.operator_identity import DEFAULT_OPERATOR, UNKNOWN_AUTHOR
 from nthlayer_bench.sre.thresholds import safe_dict
+from nthlayer_bench.sre.verdict_fields import own_chain
 
 
 @dataclass
@@ -124,7 +125,8 @@ async def fetch_operator_notes(
     descendants = await _get_descendants(client, anchor_id)
 
     notes: list[OperatorNote] = []
-    for v in descendants:
+    # Without the notes on another case of the same breach.
+    for v in own_chain(case_id, descendants):
         if not is_operator_note(v):
             continue
         notes.append(_to_operator_note(v, case_id))

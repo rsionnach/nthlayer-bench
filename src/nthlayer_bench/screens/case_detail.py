@@ -5,7 +5,8 @@ Two-pane layout:
 - **Left context pane (36 cols)** — case ID and the live reasoning
   capture panel (operator notes feed + input).
 - **Right pane (1fr)** — the paging brief (severity, summary, likely
-  cause, blast radius, recommended action) with state-aware refresh.
+  cause, blast radius, recommended action) with state-aware refresh, and
+  the context the service's manifest gives.
 
 Reachable directly via ``--case-id`` (BenchApp pushes this screen on
 mount) or by selecting a case in the case bench. Press ``r`` for the

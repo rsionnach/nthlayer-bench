@@ -37,6 +37,8 @@ def _verdict(
     confidence: float | None = 0.85,
     custom: dict | None = None,
 ) -> dict:
+    # respond's triage keeps its answer under "result".
+    held = {"result": custom} if subject_type == "triage" else (custom or {})
     return {
         "id": verdict_id,
         "created_at": created_at,
@@ -46,7 +48,7 @@ def _verdict(
             "confidence": confidence,
             "reasoning": reasoning,
         },
-        "metadata": {"custom": custom or {}},
+        "metadata": {"custom": held},
     }
 
 
@@ -91,7 +93,7 @@ def _make_client(
 
 
 def _case(
-    case_id: str = "case-123",
+    case_id: str = "case-INC-TEST",
     service: str = "fraud-detect",
     underlying_verdict: str = "vrd-anchor-001",
 ) -> dict:
@@ -117,9 +119,9 @@ async def test_happy_path_full_chain():
         reasoning="SEV-2: fraud-detect reversal_rate at 8%, target 1.5%",
         custom={"severity": 2, "blast_radius": ["fraud-detect", "payment-api"]},
     )
-    correlation = _verdict(
-        verdict_id="vrd-correlation-001",
-        subject_type="correlation",
+    investigation = _verdict(
+        verdict_id="vrd-investigation-001",
+        subject_type="investigation",
         created_at="2026-04-28T10:01:00Z",
         reasoning="Bad deploy v2.3.1 to fraud-detect 14m ago",
         confidence=0.74,
@@ -134,10 +136,10 @@ async def test_happy_path_full_chain():
     client = _make_client(
         case=_case(),
         anchor=_anchor(),
-        descendants=[triage, correlation, remediation],
+        descendants=[triage, investigation, remediation],
     )
 
-    brief = await build_paging_brief(client, "case-123")
+    brief = await build_paging_brief(client, "case-INC-TEST")
 
     assert brief.state == "remediation_proposed"
     assert brief.awaiting == []
@@ -164,10 +166,10 @@ async def test_triage_only():
     )
     client = _make_client(case=_case(), anchor=_anchor(), descendants=[triage])
 
-    brief = await build_paging_brief(client, "case-123")
+    brief = await build_paging_brief(client, "case-INC-TEST")
 
     assert brief.state == "triage_complete"
-    assert brief.awaiting == ["correlation", "remediation"]
+    assert brief.awaiting == ["investigation", "remediation"]
     assert brief.severity == 2
     assert brief.likely_cause is None
     assert brief.cause_confidence is None
@@ -176,29 +178,29 @@ async def test_triage_only():
 
 
 # ------------------------------------------------------------------ #
-# Spec test case 3: Triage + correlation, no remediation               #
+# Spec test case 3: Triage + investigation, no remediation               #
 # ------------------------------------------------------------------ #
 
 @pytest.mark.asyncio
-async def test_triage_and_correlation_no_remediation():
+async def test_triage_and_investigation_no_remediation():
     triage = _verdict(
         verdict_id="vrd-triage-001",
         subject_type="triage",
         custom={"severity": 1, "blast_radius": []},
     )
-    correlation = _verdict(
-        verdict_id="vrd-correlation-001",
-        subject_type="correlation",
+    investigation = _verdict(
+        verdict_id="vrd-investigation-001",
+        subject_type="investigation",
         reasoning="Schema drift detected",
         confidence=0.62,
     )
     client = _make_client(
         case=_case(),
         anchor=_anchor(),
-        descendants=[triage, correlation],
+        descendants=[triage, investigation],
     )
 
-    brief = await build_paging_brief(client, "case-123")
+    brief = await build_paging_brief(client, "case-INC-TEST")
 
     assert brief.state == "investigation_complete"
     assert brief.awaiting == ["remediation"]
@@ -219,10 +221,10 @@ async def test_anchor_only_minimal_state():
         descendants=[],
     )
 
-    brief = await build_paging_brief(client, "case-123")
+    brief = await build_paging_brief(client, "case-INC-TEST")
 
     assert brief.state == "minimal"
-    assert brief.awaiting == ["triage", "correlation", "remediation"]
+    assert brief.awaiting == ["triage", "investigation", "remediation"]
     assert brief.severity is None
     assert brief.summary == "Reversal rate breach detected on fraud-detect"
     assert brief.blast_radius == []
@@ -254,7 +256,7 @@ async def test_latest_of_role_selected_by_created_at():
         descendants=[older, newer],
     )
 
-    brief = await build_paging_brief(client, "case-123")
+    brief = await build_paging_brief(client, "case-INC-TEST")
 
     assert brief.severity == 1, "Newer triage's severity should win"
     assert brief.summary == "re-triage after escalation"
@@ -283,7 +285,7 @@ async def test_tiebreaker_higher_verdict_id_wins():
     )
     client = _make_client(case=_case(), anchor=_anchor(), descendants=[a, b])
 
-    brief = await build_paging_brief(client, "case-123")
+    brief = await build_paging_brief(client, "case-INC-TEST")
 
     # Higher verdict_id (002 > 001) wins on tie. Documents the chosen rule.
     assert brief.summary == "B"
@@ -304,7 +306,7 @@ async def test_severity_missing_returns_none_no_fabricated_p3():
     )
     client = _make_client(case=_case(), anchor=_anchor(), descendants=[triage])
 
-    brief = await build_paging_brief(client, "case-123")
+    brief = await build_paging_brief(client, "case-INC-TEST")
 
     assert brief.severity is None
     assert brief.state == "triage_complete"
@@ -323,7 +325,7 @@ async def test_blast_radius_missing_returns_empty_list():
     )
     client = _make_client(case=_case(), anchor=_anchor(), descendants=[triage])
 
-    brief = await build_paging_brief(client, "case-123")
+    brief = await build_paging_brief(client, "case-INC-TEST")
 
     assert brief.blast_radius == []
 
@@ -353,7 +355,7 @@ async def test_anchor_verdict_missing_raises_anchor_verdict_missing_error():
     )
 
     with pytest.raises(AnchorVerdictMissingError):
-        await build_paging_brief(client, "case-123")
+        await build_paging_brief(client, "case-INC-TEST")
 
 
 # ------------------------------------------------------------------ #
@@ -370,32 +372,32 @@ async def test_descendants_connection_failed_raises_core_unreachable():
     )
 
     with pytest.raises(CoreUnreachableError):
-        await build_paging_brief(client, "case-123")
+        await build_paging_brief(client, "case-INC-TEST")
 
 
 # ------------------------------------------------------------------ #
-# Spec test case 12: Correlation without triage (system inconsistency) #
+# Spec test case 12: Investigation without triage (system inconsistency) #
 # ------------------------------------------------------------------ #
 
 @pytest.mark.asyncio
-async def test_correlation_without_triage_treated_as_minimal():
-    correlation = _verdict(
-        verdict_id="vrd-correlation-001",
-        subject_type="correlation",
-        reasoning="orphan correlation",
+async def test_investigation_without_triage_treated_as_minimal():
+    investigation = _verdict(
+        verdict_id="vrd-investigation-001",
+        subject_type="investigation",
+        reasoning="orphan investigation",
         confidence=0.5,
     )
     client = _make_client(
         case=_case(),
         anchor=_anchor("anchor reason"),
-        descendants=[correlation],
+        descendants=[investigation],
     )
 
-    brief = await build_paging_brief(client, "case-123")
+    brief = await build_paging_brief(client, "case-INC-TEST")
 
     assert brief.state == "minimal"
-    assert brief.awaiting == ["triage", "correlation", "remediation"]
-    # Anchor's reasoning (not the orphan correlation's) is the summary source.
+    assert brief.awaiting == ["triage", "investigation", "remediation"]
+    # Anchor's reasoning (not the orphan investigation's) is the summary source.
     assert brief.summary == "anchor reason"
 
 
@@ -411,7 +413,7 @@ async def test_anchor_reasoning_used_as_summary_in_minimal_state():
         descendants=[],
     )
 
-    brief = await build_paging_brief(client, "case-123")
+    brief = await build_paging_brief(client, "case-INC-TEST")
 
     assert brief.state == "minimal"
     assert brief.summary == "Anchor's specific reasoning text"
@@ -428,9 +430,9 @@ async def test_remediation_with_action_no_target_renders_action_alone():
         subject_type="triage",
         custom={"severity": 2},
     )
-    correlation = _verdict(
-        verdict_id="vrd-correlation-001",
-        subject_type="correlation",
+    investigation = _verdict(
+        verdict_id="vrd-investigation-001",
+        subject_type="investigation",
         reasoning="cause",
         confidence=0.5,
     )
@@ -442,10 +444,10 @@ async def test_remediation_with_action_no_target_renders_action_alone():
     client = _make_client(
         case=_case(),
         anchor=_anchor(),
-        descendants=[triage, correlation, remediation],
+        descendants=[triage, investigation, remediation],
     )
 
-    brief = await build_paging_brief(client, "case-123")
+    brief = await build_paging_brief(client, "case-INC-TEST")
 
     assert brief.recommended_action == "rollback"
     assert brief.recommended_target is None
@@ -467,9 +469,9 @@ async def test_degraded_remediation_state_is_remediation_proposed():
         subject_type="triage",
         custom={"severity": 2},
     )
-    correlation = _verdict(
-        verdict_id="vrd-correlation-001",
-        subject_type="correlation",
+    investigation = _verdict(
+        verdict_id="vrd-investigation-001",
+        subject_type="investigation",
         reasoning="cause",
         confidence=0.5,
     )
@@ -481,10 +483,10 @@ async def test_degraded_remediation_state_is_remediation_proposed():
     client = _make_client(
         case=_case(),
         anchor=_anchor(),
-        descendants=[triage, correlation, degraded],
+        descendants=[triage, investigation, degraded],
     )
 
-    brief = await build_paging_brief(client, "case-123")
+    brief = await build_paging_brief(client, "case-INC-TEST")
 
     # A remediation verdict was emitted, even if degraded — state advances.
     assert brief.state == "remediation_proposed"
@@ -535,7 +537,7 @@ async def test_descendant_verdict_missing_subject_is_dropped():
         descendants=[triage, malformed],
     )
 
-    brief = await build_paging_brief(client, "case-123")
+    brief = await build_paging_brief(client, "case-INC-TEST")
 
     assert brief.state == "triage_complete"
     assert brief.severity == 2  # malformed verdict didn't crash projection
@@ -554,7 +556,7 @@ async def test_triage_with_missing_metadata_uses_safe_defaults():
     }
     client = _make_client(case=_case(), anchor=_anchor(), descendants=[triage])
 
-    brief = await build_paging_brief(client, "case-123")
+    brief = await build_paging_brief(client, "case-INC-TEST")
 
     assert brief.state == "triage_complete"
     assert brief.severity is None
@@ -562,26 +564,80 @@ async def test_triage_with_missing_metadata_uses_safe_defaults():
     assert brief.summary == ""
 
 
-@pytest.mark.asyncio
-async def test_string_severity_renders_label_without_emoji():
-    """Defensive: if a payload comes back with severity as a string '1'
-    rather than int 1 (deserialization slip), the renderer falls back to
-    'P1' label without an emoji rather than crashing."""
-    triage = _verdict(
-        verdict_id="vrd-triage-001",
-        subject_type="triage",
-        reasoning="string-severity case",
-        custom={"severity": "1"},
-    )
+@pytest.mark.parametrize("severity", ["1", "SEV-2", True, [1], {"a": 1}, 1.5])
+async def test_a_severity_that_is_not_an_integer_is_unknown(severity):
+    triage = _verdict(verdict_id="vrd-triage-001", subject_type="triage",
+                      custom={"severity": severity})
     client = _make_client(case=_case(), anchor=_anchor(), descendants=[triage])
 
-    brief = await build_paging_brief(client, "case-123")
-    text = render_brief(brief)
+    brief = await build_paging_brief(client, "case-INC-TEST")
 
-    # Label fallback uses f"P{severity}" → "P1" even when dict lookup misses.
-    header_line = text.splitlines()[0]
-    assert "P1" in header_line
-    assert "fraud-detect" in header_line
+    assert brief.severity is None
+    assert render_brief(brief).splitlines()[0] == "Severity: unknown — fraud-detect"
+
+
+# What core accepts in a verdict's own fields (it checks id, type and
+# created_at only): none of it may take the brief away [opensrm-ao2x].
+MALFORMED = ["text", 7, ["a"], {"a": {"b": 1}}, {"type": ["triage"]}]
+NOT_TEXT = [7, ["a"], {"a": {"b": 1}}]
+
+
+@pytest.mark.parametrize("value", MALFORMED)
+@pytest.mark.parametrize("name", ["subject", "judgment", "metadata", "producer", "lineage",
+                                  "parent_ids"])
+async def test_a_malformed_verdict_does_not_hide_what_the_others_say(name, value):
+    good = [_verdict(verdict_id=f"vrd-{role}", subject_type=role, reasoning=role, custom={
+        "triage": {"severity": 2, "blast_radius": ["svc"]},
+        "remediation": {"proposed_action": "rollback"}}.get(role))
+        for role in ("triage", "investigation", "remediation")]
+    good = [{**v, "producer": {"system": "nthlayer-respond"}} for v in good]
+    bad = [{**v, "id": f"zzz-{v['id']}", "created_at": "2099-01-01T00:00:00Z", name: value}
+           for v in good]
+    client = _make_client(case=_case(), anchor={**_anchor(), name: value}, descendants=[*good, *bad])
+
+    brief = await build_paging_brief(client, "case-INC-TEST")
+
+    assert brief.state == "remediation_proposed"
+    if name == "subject":  # no role to be the newest of
+        assert (brief.severity, brief.summary, brief.likely_cause, brief.recommended_action) == (
+            2, "triage", "investigation", "rollback")
+    render_brief(brief)
+
+
+@pytest.mark.parametrize("confidence", ["high", True, 1.5, -1, float("nan"), 10 ** 400, [0.5]])
+async def test_a_confidence_that_is_not_one_is_not_shown(confidence):
+    triage = _verdict(verdict_id="t", subject_type="triage")
+    cause = _verdict(verdict_id="i", subject_type="investigation", reasoning="r",
+                     confidence=confidence)
+    client = _make_client(case=_case(), anchor=_anchor(), descendants=[triage, cause])
+
+    brief = await build_paging_brief(client, "case-INC-TEST")
+
+    assert (brief.likely_cause, brief.cause_confidence) == ("r", None)
+
+
+@pytest.mark.parametrize(("blast_radius", "shown"), [
+    (["a", "b"], ["a", "b"]), ("ab", []), (7, []), ({"a": 1}, []),
+    ([1, {"a": 2}, "x\ny"], ["1", "{'a': 2}", "x\\ny"]),
+])
+async def test_only_a_list_is_a_blast_radius(blast_radius, shown):
+    triage = _verdict(verdict_id="t", subject_type="triage", custom={"blast_radius": blast_radius})
+    client = _make_client(case=_case(), anchor=_anchor(), descendants=[triage])
+    assert (await build_paging_brief(client, "case-INC-TEST")).blast_radius == shown
+
+
+@pytest.mark.parametrize("value", NOT_TEXT)
+async def test_an_action_or_a_reason_that_is_not_text_is_not_shown(value):
+    rows = [_verdict(verdict_id="t", subject_type="triage"),
+            _verdict(verdict_id="i", subject_type="investigation"),
+            _verdict(verdict_id="r", subject_type="remediation",
+                     custom={"proposed_action": value, "target": value})]
+    for row in rows:
+        row["judgment"]["reasoning"] = value
+    client = _make_client(case=_case(), anchor=_anchor(), descendants=rows)
+    brief = await build_paging_brief(client, "case-INC-TEST")
+    assert (brief.summary, brief.likely_cause, brief.recommended_action, brief.recommended_target) == (
+        "", None, None, None)
 
 
 # ------------------------------------------------------------------ #
@@ -591,7 +647,7 @@ async def test_string_severity_renders_label_without_emoji():
 class TestRenderBrief:
     def test_severity_emoji_and_label(self):
         brief = PagingBrief(
-            case_id="case-123",
+            case_id="case-INC-TEST",
             service="fraud-detect",
             severity=2,
             summary="reversal rate breach",
@@ -605,12 +661,12 @@ class TestRenderBrief:
 
     def test_unknown_severity_renders_explicit_unknown(self):
         brief = PagingBrief(
-            case_id="case-123",
+            case_id="case-INC-TEST",
             service="fraud-detect",
             severity=None,
             summary="unknown severity case",
             state="minimal",
-            awaiting=["triage", "correlation", "remediation"],
+            awaiting=["triage", "investigation", "remediation"],
         )
         text = render_brief(brief)
         assert "Severity: unknown" in text
@@ -619,33 +675,33 @@ class TestRenderBrief:
 
     def test_state_line_for_non_remediation_proposed_states(self):
         brief = PagingBrief(
-            case_id="case-123",
+            case_id="case-INC-TEST",
             service="fraud-detect",
             severity=1,
             summary="triage in",
             state="triage_complete",
-            awaiting=["correlation", "remediation"],
+            awaiting=["investigation", "remediation"],
         )
         text = render_brief(brief)
         assert "Status: triage_complete" in text
-        assert "awaiting: correlation, remediation" in text
+        assert "awaiting: investigation, remediation" in text
 
     def test_blast_radius_line_present_when_set(self):
         brief = PagingBrief(
-            case_id="case-123",
+            case_id="case-INC-TEST",
             service="fraud-detect",
             severity=1,
             summary="s",
             blast_radius=["fraud-detect", "payment-api"],
             state="triage_complete",
-            awaiting=["correlation", "remediation"],
+            awaiting=["investigation", "remediation"],
         )
         text = render_brief(brief)
         assert "Blast radius: fraud-detect, payment-api" in text
 
     def test_likely_cause_with_confidence(self):
         brief = PagingBrief(
-            case_id="case-123",
+            case_id="case-INC-TEST",
             service="fraud-detect",
             severity=1,
             summary="s",
@@ -659,7 +715,7 @@ class TestRenderBrief:
 
     def test_recommended_action_with_target(self):
         brief = PagingBrief(
-            case_id="case-123",
+            case_id="case-INC-TEST",
             service="fraud-detect",
             severity=1,
             summary="s",
@@ -672,7 +728,7 @@ class TestRenderBrief:
 
     def test_recommended_action_without_target(self):
         brief = PagingBrief(
-            case_id="case-123",
+            case_id="case-INC-TEST",
             service="fraud-detect",
             severity=1,
             summary="s",
@@ -686,7 +742,7 @@ class TestRenderBrief:
 
     def test_degraded_remediation_renders_manual_intervention(self):
         brief = PagingBrief(
-            case_id="case-123",
+            case_id="case-INC-TEST",
             service="fraud-detect",
             severity=1,
             summary="s",
@@ -698,13 +754,13 @@ class TestRenderBrief:
 
     def test_no_likely_cause_renders_investigation_in_progress(self):
         brief = PagingBrief(
-            case_id="case-123",
+            case_id="case-INC-TEST",
             service="fraud-detect",
             severity=1,
             summary="s",
             likely_cause=None,
             state="triage_complete",
-            awaiting=["correlation", "remediation"],
+            awaiting=["investigation", "remediation"],
         )
         text = render_brief(brief)
         assert "Likely cause: Investigation in progress" in text
@@ -716,6 +772,6 @@ class TestRenderBrief:
             severity=1,
             summary="s",
             state="minimal",
-            awaiting=["triage", "correlation", "remediation"],
+            awaiting=["triage", "investigation", "remediation"],
         )
         assert "Case: case-XYZ-9" in render_brief(brief)

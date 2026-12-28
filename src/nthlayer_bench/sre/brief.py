@@ -2,7 +2,7 @@
 
 Walks descendants of the case's ``underlying_verdict`` (Bead 1's
 trigger anchor), picks the latest verdict for each respond role
-(triage, correlation, remediation), and assembles a structured
+(triage, investigation, remediation), and assembles a structured
 ``PagingBrief`` answering: what's broken, why, what can I do?
 
 Every field traces to a verdict — no LLM call, no hallucination.
@@ -16,12 +16,32 @@ from typing import Literal
 
 from nthlayer_common.api_client import CoreAPIClient
 
+from nthlayer_bench.sre.thresholds import one_line
+from nthlayer_bench.sre.verdict_fields import (
+    approval_result_of,
+    confidence_of,
+    custom_of,
+    is_degraded,
+    nonempty_str,
+    own_chain,
+    reasoning_of,
+    result_of,
+    severity_of,
+    subject_summary_of,
+    subject_type_of,
+    trigger_ids,
+)
+
 BriefState = Literal[
     "minimal",                  # Anchor verdict only; no respond chain yet
     "triage_complete",          # Triage verdict present
-    "investigation_complete",   # Triage + correlation present
-    "remediation_proposed",     # Triage + correlation + remediation present
+    "investigation_complete",   # Triage + investigation present
+    "remediation_proposed",     # Triage + investigation + remediation present
 ]
+
+# Shown when no agent will give a cause any more.
+NO_CAUSE = "not known"
+TAKE_OVER = "Recommended: manual intervention required"
 
 
 @dataclass
@@ -37,8 +57,21 @@ class PagingBrief:
     blast_radius: list[str] = field(default_factory=list)
     recommended_action: str | None = None
     recommended_target: str | None = None
+    # What became of the action once approved, in respond's words. When set,
+    # there is no recommendation: it has been acted on.
+    approval_result: str | None = None
     state: BriefState = "minimal"
+    # The respond agents still to answer.
     awaiting: list[str] = field(default_factory=list)
+    # What opened the incident, by the case's own verdicts: breach verdicts and,
+    # when there is one, correlate's snapshot (sre/case_context.py finds it).
+    trigger_ids: frozenset[str] = frozenset()
+
+    @property
+    def handed_over(self) -> bool:
+        """No proposal has come and none will: an agent failed, and respond
+        then leaves the incident to a person."""
+        return self.state != "remediation_proposed" and "remediation" not in self.awaiting
 
 
 class BriefError(Exception):
@@ -57,20 +90,20 @@ class CoreUnreachableError(BriefError):
     """Core's HTTP API is unreachable (connection failed or non-2xx)."""
 
 
-# State derivation table. Keys are (triage_present, correlation_present,
+# State derivation table. Keys are (triage_present, investigation_present,
 # remediation_present); values are (state, awaiting_list).
 #
-# Inconsistency case — correlation present without triage — is treated as
+# Inconsistency case — investigation present without triage — is treated as
 # "minimal" (the anchor is the summary source). This shouldn't occur in
 # v1.5's respond pipeline (triage emits first); flagging the anomaly belongs
 # in respond's instrumentation, not here.
 _STATE_TABLE: dict[tuple[bool, bool, bool], tuple[BriefState, list[str]]] = {
-    (False, False, False): ("minimal",                ["triage", "correlation", "remediation"]),
-    (False, False, True):  ("minimal",                ["triage", "correlation", "remediation"]),
-    (False, True,  False): ("minimal",                ["triage", "correlation", "remediation"]),
-    (False, True,  True):  ("minimal",                ["triage", "correlation", "remediation"]),
-    (True,  False, False): ("triage_complete",        ["correlation", "remediation"]),
-    (True,  False, True):  ("triage_complete",        ["correlation", "remediation"]),
+    (False, False, False): ("minimal",                ["triage", "investigation", "remediation"]),
+    (False, False, True):  ("minimal",                ["triage", "investigation", "remediation"]),
+    (False, True,  False): ("minimal",                ["triage", "investigation", "remediation"]),
+    (False, True,  True):  ("minimal",                ["triage", "investigation", "remediation"]),
+    (True,  False, False): ("triage_complete",        ["investigation", "remediation"]),
+    (True,  False, True):  ("triage_complete",        ["investigation", "remediation"]),
     (True,  True,  False): ("investigation_complete", ["remediation"]),
     (True,  True,  True):  ("remediation_proposed",   []),
 }
@@ -78,10 +111,10 @@ _STATE_TABLE: dict[tuple[bool, bool, bool], tuple[BriefState, list[str]]] = {
 
 def _derive_state(
     triage: dict | None,
-    correlation: dict | None,
+    investigation: dict | None,
     remediation: dict | None,
 ) -> tuple[BriefState, list[str]]:
-    key = (triage is not None, correlation is not None, remediation is not None)
+    key = (triage is not None, investigation is not None, remediation is not None)
     state, awaiting = _STATE_TABLE[key]
     # Return a fresh list so callers can mutate without affecting the table.
     return state, list(awaiting)
@@ -102,8 +135,9 @@ async def build_paging_brief(
 ) -> PagingBrief:
     """Build a paging brief from the current state of a case's verdict chain.
 
-    Walks descendants of ``case["underlying_verdict"]``, selects the latest
-    verdict per respond role, and projects them into a ``PagingBrief``.
+    Walks descendants of ``case["underlying_verdict"]``, leaves out those of
+    another case on the same breach, selects the latest verdict per respond
+    role, and projects them into a ``PagingBrief``.
     """
     case = await _get_case(client, case_id)
     anchor_id = case["underlying_verdict"]
@@ -112,22 +146,30 @@ async def build_paging_brief(
     anchor = await _get_anchor(client, anchor_id)
     descendants = await _get_descendants(client, anchor_id)
 
-    chain = sorted([anchor, *descendants], key=_sort_key, reverse=True)
+    chain = sorted(own_chain(case_id, [anchor, *descendants]), key=_sort_key, reverse=True)
 
     latest_by_role: dict[str, dict] = {}
     for v in chain:
-        role = (v.get("subject") or {}).get("type")
+        role = subject_type_of(v)
         if role:
             latest_by_role.setdefault(role, v)
 
     triage = latest_by_role.get("triage")
-    correlation = latest_by_role.get("correlation")
+    investigation = latest_by_role.get("investigation")
     remediation = latest_by_role.get("remediation")
 
-    severity, blast_radius, summary = _project_triage(triage, anchor)
-    likely_cause, cause_confidence = _project_correlation(correlation)
+    severity, blast_radius, summary = _project_triage(triage, anchor, case)
+    likely_cause, cause_confidence = _project_investigation(investigation)
     recommended_action, recommended_target = _project_remediation(remediation)
-    state, awaiting = _derive_state(triage, correlation, remediation)
+    state, awaiting = _derive_state(triage, investigation, remediation)
+    failed = {role for role, v in latest_by_role.items() if is_degraded(v)}
+    # respond escalates when an agent of a step failed, and runs no later step
+    # (workers respond/coordinator.py ``_check_escalation``).
+    if failed & {"triage", "investigation"}:
+        awaiting = []
+    elif "communication" in failed:
+        # The investigation is of the same step, and may still be running.
+        awaiting = [role for role in awaiting if role != "remediation"]
 
     return PagingBrief(
         case_id=case_id,
@@ -139,8 +181,10 @@ async def build_paging_brief(
         blast_radius=blast_radius,
         recommended_action=recommended_action,
         recommended_target=recommended_target,
+        approval_result=approval_result_of(remediation) if remediation else None,
         state=state,
         awaiting=awaiting,
+        trigger_ids=trigger_ids(case_id, chain),
     )
 
 
@@ -177,29 +221,37 @@ async def _get_descendants(client: CoreAPIClient, anchor_id: str) -> list[dict]:
     )
 
 
+def _summary(verdict: dict) -> str:
+    """The verdict's reasoning, or its subject's summary when it has none, as
+    measure's breach verdicts do not (workers ``measure/verdict_shape.py``)."""
+    return reasoning_of(verdict) or subject_summary_of(verdict) or ""
+
+
 def _project_triage(
     triage: dict | None,
     anchor: dict,
+    case: dict,
 ) -> tuple[int | None, list[str], str]:
-    if triage is None:
-        # Minimal-state fallback: anchor's reasoning carries what's known.
-        anchor_reasoning = (anchor.get("judgment") or {}).get("reasoning", "")
-        return None, [], anchor_reasoning
+    if triage is None or is_degraded(triage):
+        # The anchor carries what's known; a failed triage only its own error.
+        # A case with no breach verdict is anchored on that triage.
+        if is_degraded(anchor):
+            return None, [], nonempty_str(case.get("briefing")) or ""
+        return None, [], _summary(anchor)
 
-    custom = (triage.get("metadata") or {}).get("custom") or {}
-    severity = custom.get("severity")  # None when missing — no fabricated P3.
-    blast_radius = list(custom.get("blast_radius") or [])
-    summary = (triage.get("judgment") or {}).get("reasoning", "")
-    return severity, blast_radius, summary
+    blast_radius = result_of(triage).get("blast_radius")
+    services = blast_radius if isinstance(blast_radius, list) else []
+    return severity_of(triage), [one_line(s) for s in services], _summary(triage)
 
 
-def _project_correlation(
-    correlation: dict | None,
+def _project_investigation(
+    investigation: dict | None,
 ) -> tuple[str | None, float | None]:
-    if correlation is None:
+    # A failed agent's reasoning is its own error, not why the service broke.
+    if investigation is None or is_degraded(investigation):
         return None, None
-    judgment = correlation.get("judgment") or {}
-    return judgment.get("reasoning"), judgment.get("confidence")
+    cause = reasoning_of(investigation) or nonempty_str(result_of(investigation).get("root_cause"))
+    return cause, confidence_of(investigation)
 
 
 def _project_remediation(
@@ -207,8 +259,10 @@ def _project_remediation(
 ) -> tuple[str | None, str | None]:
     if remediation is None:
         return None, None
-    custom = (remediation.get("metadata") or {}).get("custom") or {}
-    return custom.get("proposed_action"), custom.get("target")
+    custom = custom_of(remediation)
+    if approval_result_of(remediation):
+        return None, None
+    return nonempty_str(custom.get("proposed_action")), nonempty_str(custom.get("target"))
 
 
 # Severity emoji and label tables — preserve legacy renderer parity.
@@ -248,6 +302,8 @@ def render_brief(brief: PagingBrief) -> str:
             )
         else:
             lines.append(f"Likely cause: {brief.likely_cause}")
+    elif brief.state == "investigation_complete" or not brief.awaiting:
+        lines.append(f"Likely cause: {NO_CAUSE}")
     else:
         lines.append("Likely cause: Investigation in progress")
 
@@ -255,7 +311,9 @@ def render_brief(brief: PagingBrief) -> str:
         lines.append(f"Blast radius: {', '.join(brief.blast_radius)}")
 
     if brief.state == "remediation_proposed":
-        if brief.recommended_action:
+        if brief.approval_result:
+            lines.append(f"Approval result: {brief.approval_result}")
+        elif brief.recommended_action:
             if brief.recommended_target:
                 lines.append(
                     f"Recommended: {brief.recommended_action} on {brief.recommended_target}"
@@ -265,8 +323,10 @@ def render_brief(brief: PagingBrief) -> str:
         else:
             # Degraded remediation: a verdict was emitted but the agent had no
             # action to propose. Surface the human-takeover ask explicitly.
-            lines.append("Recommended: manual intervention required")
-    # Pre-`remediation_proposed` states never show a Recommended line — even if
+            lines.append(TAKE_OVER)
+    elif brief.handed_over:
+        lines.append(TAKE_OVER)
+    # Otherwise a pre-`remediation_proposed` state shows no Recommended line — even if
     # an orphan remediation verdict made `recommended_action` non-None on a
     # system-inconsistency case, the chain is too partial to be reliable.
 

@@ -187,14 +187,15 @@ TRIAGE = _verdict("v-1", "triage")
 SHAPES = {
     "judgment is a string": (_verdict("v-0", "quality_breach", judgment="text"),),
     "confidence is text": (
-        None, TRIAGE, _verdict("v-2", "correlation", judgment={"reasoning": "r", "confidence": "high"})),
+        None, TRIAGE, _verdict("v-2", "investigation", judgment={"reasoning": "r", "confidence": "high"})),
     "blast radius holds numbers": (
-        None, _verdict("v-1", "triage", metadata={"custom": {"blast_radius": [1, {"a": 2}]}})),
+        None, _verdict("v-1", "triage", metadata={"custom": {"result": {"blast_radius": [1, {"a": 2}]}}})),
     "blast radius is a number": (
-        None, _verdict("v-1", "triage", metadata={"custom": {"blast_radius": 7}})),
+        None, _verdict("v-1", "triage", metadata={"custom": {"result": {"blast_radius": 7}}})),
     "metadata is a list": (None, _verdict("v-1", "triage", metadata=[1])),
+    "subject is a string": (None, _verdict("v-1", "triage", subject="s")),
 }
-assert len(SHAPES) == 5
+assert len(SHAPES) == 6
 
 
 @pytest.mark.parametrize("shape", SHAPES)
@@ -206,6 +207,7 @@ async def test_no_verdict_core_accepts_ends_the_app(name, shape):
         await pilot.pause()
         await panel._refresh()
         await pilot.pause()
+        assert _error(panel) == ""
 
 
 def _controls(text: str) -> list[str]:
@@ -223,8 +225,8 @@ async def test_no_screen_passes_an_escape_sequence_to_the_terminal():
         _verdict("v-0", "quality_breach", service=e, subject={"type": "quality_breach", "summary": e},
                  judgment={"reasoning": e}, metadata={"custom": {"severity": "high"}}),
         _verdict("v-1", "triage", judgment={"reasoning": e},
-                 metadata={"custom": {"severity": 1, "blast_radius": [e]}}),
-        _verdict("v-2", "correlation", judgment={"reasoning": e, "confidence": 0.5}),
+                 metadata={"custom": {"result": {"severity": 1, "blast_radius": [e]}}}),
+        _verdict("v-2", "investigation", judgment={"reasoning": e, "confidence": 0.5}),
         _verdict("v-3", "remediation", judgment={"reasoning": e},
                  metadata={"custom": {"proposed_action": e, "target": e}}),
         _verdict("v-4", "operator_note", judgment={"reasoning": e},
