@@ -392,25 +392,23 @@ def test_the_screen_gives_the_totals_and_the_simulator_s_share():
     assert lines[1] == "Approved 2   Rejected 1   Waiting 1"
     assert lines[2] == "2 of 3 decisions were made by a simulator (nthlayer-sim)."
     assert "answer key" in lines[3]
-    assert lines[-1].split() == [
-        "rollback", "4", "proposed", "2", "approved", "1", "rejected", "1", "waiting"]
+    assert lines[-2].split() == ["By", "action", "proposed", "approved", "rejected", "waiting"]
+    assert lines[-1].split() == ["rollback", "4", "2", "1", "1"]
 
 
-def test_the_actions_are_a_table():
+def test_the_actions_are_a_table_that_fits_eighty_columns():
     text = render_track_record(TrackRecord(Range.DAY, (
         *DECIDED, *(_record(f"long {i}", action="a" * 500) for i in range(10)))))
-    head, *rows = text.split("\n")[3:]
+    head, longest, *rows = text.split("\n")[3:]
 
-    assert head == "By action"
-    assert rows[1:] == [
-        "  rollback                             3 proposed     2 approved     1 rejected     0 waiting",
-        "  disable_canary                       2 proposed     0 approved     1 rejected     1 waiting",
-        "  scale_up                             2 proposed     0 approved     0 rejected     1 waiting"
-        "   1 settled otherwise",
+    assert head == "By action                   proposed  approved  rejected  waiting  settled"
+    assert rows == [
+        "  rollback                         3         2         1        0        0",
+        "  disable_canary                   2         0         1        1        0",
+        "  scale_up                         2         0         0        1        1",
     ]
-    # A long name is cut to the column, not left to push the counts out of it.
-    assert rows[0].index(" proposed") == rows[1].index(" proposed")
-    assert len(rows[0]) == len(rows[1])
+    assert longest.startswith("  aaa") and longest.split()[1:] == ["10", "0", "0", "10", "0"]
+    assert len(longest) == len(head) < 78  # the panel's padding takes two
 
 
 def test_one_is_written_as_one():
@@ -438,8 +436,9 @@ def test_a_decision_that_is_neither_is_named_only_when_there_is_one():
     settled = render_track_record(TrackRecord(Range.DAY, (_record(decision=Decision.SETTLED),)))
     waiting = render_track_record(TrackRecord(Range.DAY, (_record(),)))
 
-    assert settled.count("ettled otherwise") == 2  # the totals and the action
-    assert "ettled otherwise" not in waiting
+    assert "Settled otherwise 1" in settled
+    assert settled.split("\n")[-1].split() == ["rollback", "1", "0", "0", "0", "1"]
+    assert "ettled" not in waiting
 
 
 def test_a_cut_count_says_since_when():

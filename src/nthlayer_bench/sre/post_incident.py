@@ -31,6 +31,7 @@ from nthlayer_bench.sre.brief import (
 from nthlayer_bench.sre.operator_identity import is_simulator, reviewer_label
 from nthlayer_bench.sre.reasoning_capture import is_operator_note
 from nthlayer_bench.sre.remediation_approve import APPROVAL
+from nthlayer_bench.sre.remediation_proposal import custom_of
 from nthlayer_bench.sre.thresholds import one_line, safe_dict
 
 ReviewState = Literal["in_progress", "resolved"]
@@ -237,9 +238,8 @@ def _verdict_to_entry(v: dict) -> TimelineEntry:
 def _simulator(v: dict) -> str | None:
     """The simulator that made decision ``v``, an approval or an override
     [opensrm-7hdo]. ``producer`` does not say: it is the system that wrote it."""
-    custom = safe_dict(safe_dict(v.get("metadata")).get("custom"))
     override = safe_dict(safe_dict(v.get("outcome")).get("override"))
-    decided_by = {APPROVAL: custom.get("reviewer"), "outcome_resolution": override.get("by")}
+    decided_by = {APPROVAL: custom_of(v).get("reviewer"), "outcome_resolution": override.get("by")}
     reviewer = decided_by.get(_role(v))
     return reviewer if is_simulator(reviewer) else None
 

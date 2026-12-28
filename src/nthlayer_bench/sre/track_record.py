@@ -34,6 +34,7 @@ from nthlayer_bench.sre.remediation_approve import APPROVAL, approved_ids
 from nthlayer_bench.sre.remediation_proposal import (
     REMEDIATION,
     capped_one_line,
+    custom_of,
     is_pending,
     nonempty_str,
     proposal_confidence,
@@ -52,7 +53,7 @@ CONFIDENT = 0.7
 # an approval may be dated this much before what it approves.
 CLOCK_SKEW = timedelta(minutes=5)
 # How much of an action's name a row shows.
-_NAME_LIMIT = 32
+_NAME_LIMIT = 24
 
 
 class TrackRecordError(BriefError):
@@ -64,7 +65,7 @@ class Range(enum.Enum):
 
     DAY = ("last 24 h", timedelta(hours=24))
     WEEK = ("last 7 d", timedelta(days=7))
-    ALL = ("all", None)
+    ALL = ("all time", None)
 
     def __init__(self, label: str, span: timedelta | None) -> None:
         self.label = label
@@ -179,12 +180,14 @@ async def fetch_track_record(
     default the current time)."""
     start = None if range_.span is None else (now or datetime.now(timezone.utc)) - range_.span
     remediations, remediations_cut = await _fetch_verdicts(client, REMEDIATION, start)
-    # An approval is made after what it approves, so the approvals since the
-    # oldest proposal read are all that can count.
+    # An approval is made after what it approves, so those that count are all
+    # since the oldest proposal read, less what the two clocks may disagree by.
     oldest = remediations_cut or start
     approvals, approvals_cut = await _fetch_verdicts(
         client, APPROVAL, oldest - CLOCK_SKEW if oldest is not None else None)
     if approvals_cut is not None:
+        # The approval of a proposal made this soon after the cut may be dated
+        # before it, and so be unread.
         approvals_cut += CLOCK_SKEW
 
     approval_of: dict[str, dict] = {}
@@ -263,8 +266,7 @@ def _record(verdict: dict, action: str, approval: dict | None) -> ProposalRecord
         reviewer, decided_at = override.get("by"), override.get("at")
     elif approval is not None:
         decision = Decision.APPROVED
-        custom = safe_dict(safe_dict(approval.get("metadata")).get("custom"))
-        reviewer, decided_at = custom.get("reviewer"), approval.get("created_at")
+        reviewer, decided_at = custom_of(approval).get("reviewer"), approval.get("created_at")
     elif is_pending(verdict):
         decision = Decision.WAITING
     else:
@@ -325,17 +327,22 @@ def render_track_record(record: TrackRecord) -> str:
             "A simulator approves what its answer key accepts, so its approval rate says "
             "nothing more about the proposals.",
         ]
-    lines += ["", "By action"]
-    actions = [(capped_one_line(a, _NAME_LIMIT), t) for a, t in by_action(record.proposals)]
-    if not actions:
+    # The decisions are headings, not words repeated in each row, so that a row
+    # fits a terminal of 80 columns.
+    columns = ["proposed", "approved", "rejected", "waiting"]
+    if total.settled:
+        columns.append("settled")
+    rows = [
+        (capped_one_line(action, _NAME_LIMIT), counts)
+        for action, counts in by_action(record.proposals)
+    ]
+    width = max((len(name) for name, _ in rows), default=0) + 2
+    lines += ["", f"{'By action':<{width}}" + "".join(f"  {column}" for column in columns)]
+    for name, counts in rows:
+        lines.append(f"  {name}".ljust(width) + "".join(
+            f"  {getattr(counts, column):>{len(column)}}" for column in columns))
+    if not rows:
         lines.append("  (no proposals)")
-    width = max((len(name) for name, _ in actions), default=0)
-    for name, counts in actions:
-        settled = f"   {counts.settled} settled otherwise" if counts.settled else ""
-        lines.append(
-            f"  {name:<{width}}  {counts.proposed:>4} proposed  {counts.approved:>4} approved"
-            f"  {counts.rejected:>4} rejected  {counts.waiting:>4} waiting{settled}"
-        )
     return "\n".join(lines)
 
 

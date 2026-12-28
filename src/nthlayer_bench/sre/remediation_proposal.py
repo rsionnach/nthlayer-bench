@@ -67,7 +67,8 @@ def is_pending(verdict: dict) -> bool:
     return status is None or status == PENDING
 
 
-def is_responds(verdict: dict) -> bool:
+def is_from_respond(verdict: dict) -> bool:
+    """Whether respond wrote ``verdict``."""
     producer = verdict.get("producer")
     return isinstance(producer, dict) and producer.get("system") == RESPOND_SYSTEM
 
@@ -75,12 +76,13 @@ def is_responds(verdict: dict) -> bool:
 def proposed_action(verdict: dict) -> str | None:
     """The action respond proposes in ``verdict``, or None when it is not
     respond's, not a remediation, or names none (an escalation)."""
-    if not (is_responds(verdict) and is_remediation(verdict)):
+    if not (is_from_respond(verdict) and is_remediation(verdict)):
         return None
-    return nonempty_str(_custom(verdict).get("proposed_action"))
+    return nonempty_str(custom_of(verdict).get("proposed_action"))
 
 
-def _custom(verdict: dict) -> dict:
+def custom_of(verdict: dict) -> dict:
+    """``metadata.custom``, or ``{}`` where a verdict has none to read."""
     return safe_dict(safe_dict(verdict.get("metadata")).get("custom"))
 
 
@@ -128,7 +130,7 @@ def respond_proposal(case: dict, chain: list[dict]) -> Proposal | Ineligible:
         v for v in chain
         if isinstance(v, dict)
         and nonempty_str(v.get("id")) is not None
-        and is_responds(v)
+        and is_from_respond(v)
     ]
     if not respond:
         return Ineligible.NO_RESPOND_VERDICT
@@ -139,7 +141,7 @@ def respond_proposal(case: dict, chain: list[dict]) -> Proposal | Ineligible:
     action = proposed_action(newest)
     if action is None:
         return Ineligible.NO_PROPOSED_ACTION
-    return Proposal(newest, action, nonempty_str(_custom(newest).get("target")))
+    return Proposal(newest, action, nonempty_str(custom_of(newest).get("target")))
 
 
 async def load_case_chain(

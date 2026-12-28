@@ -310,7 +310,7 @@ src/nthlayer_bench/
 ### `widgets/`
 
 - `polling.py` — `PollingPanel`, the mixin every panel below lists before
-  its widget class: refresh on mount and every 5s (REFRESH_SECONDS),
+  its widget class: refresh on mount and every 5s unless told otherwise (REFRESH_SECONDS),
   `refresh_soon` for one outside the timer (in a worker, so a slow read
   holds up no key, opensrm-is3o), skip-if-locked, timer stopped on unmount. An unexpected exception in
   `_do_refresh` is logged (once while it lasts) and shown through `_render_error`, and the next

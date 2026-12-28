@@ -64,7 +64,7 @@ async def test_the_list_holds_the_confident_rejected_and_nothing_else():
             await pilot.pause()
             assert _ids(app.panel) == ["new", "old"]
             title = _text(app.panel, "#rejected-title")
-            assert "(2)" in title and "0.70" in title
+            assert "(2)" in title and "0.70" in title and "Enter" in title
             assert _text(app.panel, "#body")
 
 
@@ -244,6 +244,18 @@ async def test_a_long_list_is_cut_to_the_last_rejected_and_says_so():
             fetch.return_value = _record(*rows[:MAX_ROWS])
             await app.panel._refresh()
             assert "last" not in _text(app.panel, "#rejected-title")
+
+
+async def test_a_row_too_long_for_the_terminal_wraps():
+    """The mark of a simulator is at its end."""
+    long, short = _rejected("a", 1, service="s" * 40, reviewer="nthlayer-sim"), _rejected("b", 2)
+    app = _Harness()
+    with patch(FETCH, new=AsyncMock(return_value=_record(long, short))):
+        async with app.run_test(size=(80, 24)) as pilot:
+            await pilot.pause()
+            await pilot.pause()
+            heights = [label.size.height for label in app.panel.query("#rejected Label")]
+            assert heights == [2, 1]
 
 
 async def test_text_from_core_is_not_read_as_markup():

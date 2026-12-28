@@ -53,6 +53,7 @@ class TrackRecordPanel(PollingPanel, Vertical):
     TrackRecordPanel #counts { height: auto; max-height: 60%; }
     TrackRecordPanel #rejected-title { padding-top: 1; }
     TrackRecordPanel #rejected { height: 1fr; }
+    TrackRecordPanel #rejected Label { width: 1fr; }
     TrackRecordPanel #status { color: $text-muted; }
     TrackRecordPanel #error { color: $error; text-style: bold; }
     """
@@ -117,7 +118,7 @@ class TrackRecordPanel(PollingPanel, Vertical):
         rejected = confident_rejected(record.proposals)
         shown = f"; the last {MAX_ROWS} are listed" if len(rejected) > MAX_ROWS else ""
         self.query_one("#rejected-title", Static).update(
-            f"Confident and rejected ({len(rejected)}), at {CONFIDENT:.2f} or above{shown}"
+            f"Confident and rejected ({len(rejected)}), at {CONFIDENT:.2f} or above{shown}. Enter opens the case."
         )
         await self._show_rejected(rejected[:MAX_ROWS])
 
