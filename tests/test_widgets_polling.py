@@ -132,6 +132,16 @@ async def test_a_read_that_ends_under_a_cover_is_not_followed_by_another(shown):
     assert panel.reads == 3
 
 
+async def test_a_panel_covered_again_before_it_can_read_does_not_read(shown):
+    pilot, panel = shown
+    await pilot.app.push_screen(Screen())
+    await panel._tick()
+    pilot.app.pop_screen()
+    pilot.app.push_screen(Screen())
+    await _settle(pilot)
+    assert panel.reads == 1
+
+
 async def test_a_panel_covered_for_less_than_a_tick_waits_for_its_next(shown):
     """What it shows is no older than between two ticks."""
     pilot, panel = shown

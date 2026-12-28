@@ -60,9 +60,8 @@ class PollingPanel:
             self._missed_tick = True
 
     def _catch_up(self) -> None:
-        """Only a covered panel misses a tick, so the change after one is that
-        its screen is shown again."""
-        if self._missed_tick:
+        """Read at once when shown again, if a tick was missed meanwhile."""
+        if self._missed_tick and self._in_view():
             self.refresh_soon()
 
     def _in_view(self) -> bool:
