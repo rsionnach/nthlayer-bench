@@ -111,6 +111,19 @@ async def test_a_failed_communication_leaves_the_cause_and_no_proposal_to_wait_f
     assert "Recommended: manual intervention required" in lines
 
 
+async def test_an_investigation_still_running_when_communication_failed_is_awaited():
+    """They are one step, and each stores its verdict as it ends."""
+    core = Core("communication_failed")
+    case, (communication,) = core.cases[0], [v for v in core.verdicts if v["type"] == "communication"]
+    communication["parent_ids"] = [core.of(case, "triage")["id"]]
+    core.verdicts = [v for v in core.verdicts if v["type"] != "investigation"]
+    brief = await build_paging_brief(core.client, case["id"])
+    assert (brief.state, brief.awaiting) == ("triage_complete", ["investigation"])
+    lines = render_brief(brief).split("\n")
+    assert "Likely cause: Investigation in progress" in lines
+    assert "Recommended: manual intervention required" in lines
+
+
 @pytest.mark.parametrize("briefing", [None, "", 7, ["x"]])
 async def test_a_failed_triage_on_a_case_with_no_briefing_shows_no_error_as_the_summary(briefing):
     core = Core("infrastructure_triage_failed")

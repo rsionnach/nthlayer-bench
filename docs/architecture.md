@@ -492,8 +492,8 @@ Highest-priority SRE command.
   there is no recommendation.
 - A failed agent (`judgment.tags` holds `degraded`) writes its own error as
   the reasoning, and respond then hands the incident to a person, whichever
-  agent it was. The brief does not show that error, awaits nothing, and asks
-  for manual intervention. When the failed triage is itself the anchor (no
+  agent it was. The brief does not show that error, awaits no proposal, and
+  asks for manual intervention. When the failed triage is itself the anchor (no
   breach verdict), the summary is the case's `briefing`.
 - `trigger_ids`: what opened the incident, for the Context block.
 - `BriefState`: minimal → triage_complete → investigation_complete →

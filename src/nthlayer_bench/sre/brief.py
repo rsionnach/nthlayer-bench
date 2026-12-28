@@ -60,8 +60,9 @@ class PagingBrief:
     # there is no recommendation: it has been acted on.
     approval_result: str | None = None
     state: BriefState = "minimal"
-    # The respond agents still to answer. Empty before ``remediation_proposed``
-    # when one failed: respond then hands the incident to a person.
+    # The respond agents still to answer. Without ``remediation`` before
+    # ``remediation_proposed`` when one failed: respond then hands the incident
+    # to a person.
     awaiting: list[str] = field(default_factory=list)
     # What opened the incident, by the case's own verdicts: breach verdicts and,
     # when there is one, correlate's snapshot (sre/case_context.py finds it).
@@ -156,11 +157,14 @@ async def build_paging_brief(
     likely_cause, cause_confidence = _project_investigation(investigation)
     recommended_action, recommended_target = _project_remediation(remediation)
     state, awaiting = _derive_state(triage, investigation, remediation)
-    before_remediation = (triage, investigation, latest_by_role.get("communication"))
-    if any(v is not None and is_degraded(v) for v in before_remediation):
-        # respond escalates when an agent of a step failed, and runs no later
-        # step (workers respond/coordinator.py ``_check_escalation``).
+    failed = {role for role, v in latest_by_role.items() if is_degraded(v)}
+    # respond escalates when an agent of a step failed, and runs no later step
+    # (workers respond/coordinator.py ``_check_escalation``).
+    if failed & {"triage", "investigation"}:
         awaiting = []
+    elif "communication" in failed:
+        # The investigation is of the same step, and may still be running.
+        awaiting = [role for role in awaiting if role != "remediation"]
 
     return PagingBrief(
         case_id=case_id,
@@ -315,7 +319,7 @@ def render_brief(brief: PagingBrief) -> str:
             # Degraded remediation: a verdict was emitted but the agent had no
             # action to propose. Surface the human-takeover ask explicitly.
             lines.append(TAKE_OVER)
-    elif not brief.awaiting:
+    elif "remediation" not in brief.awaiting:
         lines.append(TAKE_OVER)
     # Otherwise a pre-`remediation_proposed` state shows no Recommended line — even if
     # an orphan remediation verdict made `recommended_action` non-None on a

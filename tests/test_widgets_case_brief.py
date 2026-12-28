@@ -183,6 +183,15 @@ async def test_widget_tells_the_operator_to_take_over_when_no_agent_is_to_come(s
 
 
 @pytest.mark.asyncio
+async def test_widget_awaits_an_investigation_that_no_proposal_will_follow():
+    text = await _run_with_brief(PagingBrief(
+        case_id="case-123", service="fraud-detect", severity=2, summary="SEV-2",
+        state="triage_complete", awaiting=["investigation"]))
+    assert text["cause"] == "Likely cause: Investigation in progress"
+    assert text["recommended"] == "Recommended: manual intervention required"
+
+
+@pytest.mark.asyncio
 async def test_widget_still_waits_for_the_remediation_after_an_investigation_with_no_cause():
     text = await _run_with_brief(PagingBrief(
         case_id="case-123", service="fraud-detect", severity=2, summary="SEV-2",
