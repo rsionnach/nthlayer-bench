@@ -35,6 +35,7 @@ async def test_the_review_words_a_verdict_by_its_subject_summary():
     (triage,) = [e for e in review.timeline if e.role == "triage"]
     assert triage.summary == core.of(core.cases[0], "triage")["subject"]["summary"]
     assert triage.summary.startswith("SEV-2: ")
+    assert (triage.actor, triage.confidence) == ("nthlayer-respond", 0.7)
 
 
 async def test_a_new_case_shows_the_breach_as_measure_worded_it():
@@ -181,7 +182,7 @@ async def test_only_the_case_correlate_opened_names_its_snapshot(shared):
 async def test_the_review_leaves_out_the_other_case_and_what_was_decided_on_it(shared, decide):
     core, case, other, _ = shared
     core.verdicts += [decide(core.of(c, "remediation")["id"]) for c in (case, other)]
-    core.of(other, "triage")["metadata"]["custom"]["severity"] = 4
+    core.of(other, "triage")["metadata"]["custom"]["result"]["severity"] = 4
     core.of(other, "triage")["created_at"] = "2099-01-01T00:00:00+00:00"
     review = await build_post_incident_review(core.client, case["id"])
     decision = decide(core.of(case, "remediation")["id"])["id"]

@@ -589,6 +589,7 @@ async def test_a_malformed_verdict_does_not_hide_what_the_others_say(name, value
         "triage": {"severity": 2, "blast_radius": ["svc"]},
         "remediation": {"proposed_action": "rollback"}}.get(role))
         for role in ("triage", "investigation", "remediation")]
+    good = [{**v, "producer": {"system": "nthlayer-respond"}} for v in good]
     bad = [{**v, "id": f"zzz-{v['id']}", "created_at": "2099-01-01T00:00:00Z", name: value}
            for v in good]
     client = _make_client(case=_case(), anchor={**_anchor(), name: value}, descendants=[*good, *bad])

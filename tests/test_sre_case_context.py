@@ -45,6 +45,7 @@ def test_an_item_of_another_service_says_so(snapshot):
      "1 in the 30 minutes before the breach (not every dependency was searched)"),
     ([], {"status": "failed", "lookback_seconds": 1800}, "not known: correlate could not read them"),
     ([{}], None, "1 before the breach"),
+    ([{}], "capped", "1 before the breach"),
     ([{}], {"lookback_seconds": 0}, "1 before the breach"),
     ([{}], {"lookback_seconds": True}, "1 before the breach"),
     ([{}], {"lookback_seconds": "1800"}, "1 before the breach"),

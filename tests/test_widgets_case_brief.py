@@ -22,6 +22,7 @@ from nthlayer_bench.sre.brief import (
     CaseNotFoundError,
     CoreUnreachableError,
     PagingBrief,
+    build_paging_brief,
 )
 from nthlayer_bench.widgets.case_brief import CaseBriefPanel
 
@@ -500,6 +501,17 @@ async def test_a_context_read_that_ends_under_an_error_is_shown_with_the_next_br
         core.client.get_verdict.side_effect = reads
         await panel._refresh()
         assert "Runbook" in _text(panel)
+
+
+async def test_a_context_read_that_ends_when_the_panel_is_gone_is_dropped():
+    core = Core("ordinary")
+    panel = _panel(core)
+    async with _Harness(panel).run_test() as pilot:
+        await pilot.pause()
+        await panel._refresh()
+        await panel.workers.wait_for_complete()
+        await panel.remove()
+        await panel._read_context(await build_paging_brief(core.client, core.cases[0]["id"]))
 
 
 async def test_text_from_a_manifest_is_shown_as_text():
