@@ -34,8 +34,11 @@ The scenarios:
   approval, then respond with its approved-actions switch on. The action's
   handler, canned, succeeds and is verified, or fails. The outcome respond asks
   core to record afterwards is core's own row, and is not held.
-- ``triage_failed``, ``investigation_failed``: the model does not answer that
-  agent. respond escalates and runs no further one.
+- ``triage_failed``, ``investigation_failed``, ``communication_failed``: the model
+  does not answer that agent. respond escalates and runs no later step;
+  investigation and communication are one step.
+- ``infrastructure_triage_failed``: ``infrastructure``, the model not answering
+  triage. The case is anchored on that failure.
 """
 import asyncio
 import json
@@ -250,6 +253,10 @@ async def _failed(role: AgentRole) -> dict:
     core, breach = Core(), _breach("1")
     core.held["verdicts"].append(breach)
     core.held["assessments"].append(await _snapshot(core, verdict_to_event(breach)))
+    return await _run_without(role, core)
+
+
+async def _run_without(role: AgentRole, core: Core) -> dict:
     respond = _respond(core)
     respond._agents[role]._call_model_structured = AsyncMock(
         side_effect=TimeoutError("the model did not answer"))
@@ -265,9 +272,20 @@ async def investigation_failed() -> dict:
     return await _failed(AgentRole.INVESTIGATION)
 
 
+async def communication_failed() -> dict:
+    return await _failed(AgentRole.COMMUNICATION)
+
+
+async def infrastructure_triage_failed() -> dict:
+    core = Core()
+    core.held["assessments"].append(await _snapshot(core, assessment_to_event(_slo_status())))
+    return await _run_without(AgentRole.TRIAGE, core)
+
+
 async def main() -> dict:
     scenarios = (ordinary, shared_breach, infrastructure,
-                 approved_and_run, approved_and_failed, triage_failed, investigation_failed)
+                 approved_and_run, approved_and_failed, triage_failed, investigation_failed,
+                 communication_failed, infrastructure_triage_failed)
     return {s.__name__: await s() for s in scenarios}
 
 

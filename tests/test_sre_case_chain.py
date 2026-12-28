@@ -86,6 +86,7 @@ async def test_an_approved_action_that_has_not_run_is_still_the_recommendation()
 
 @pytest.mark.parametrize("scenario, state, summary", [
     ("triage_failed", "triage_complete", "reversal_rate breach on payment-api: 0.12 vs target 0.05"),
+    ("infrastructure_triage_failed", "triage_complete", "Correlation snapshot: 1 event(s) on payment-api"),
     ("investigation_failed", "investigation_complete", "Reversals doubled; rollback may help."),
 ])
 async def test_when_an_agent_failed_the_operator_is_told_to_take_over(scenario, state, summary):
@@ -101,13 +102,34 @@ async def test_when_an_agent_failed_the_operator_is_told_to_take_over(scenario, 
     assert "degraded" not in render_brief(brief)
 
 
-async def test_a_failed_triage_ends_no_wait_once_another_agent_answered():
-    """What the later agent wrote says that respond went on."""
+async def test_a_failed_communication_leaves_the_cause_and_no_proposal_to_wait_for():
+    core = Core("communication_failed")
+    brief = await build_paging_brief(core.client, core.cases[0]["id"])
+    assert (brief.state, brief.awaiting) == ("investigation_complete", [])
+    lines = render_brief(brief).split("\n")
+    assert "Likely cause: The breach began after deploy 2. (confidence: 0.80)" in lines
+    assert "Recommended: manual intervention required" in lines
+
+
+@pytest.mark.parametrize("briefing", [None, "", 7, ["x"]])
+async def test_a_failed_triage_on_a_case_with_no_briefing_shows_no_error_as_the_summary(briefing):
+    core = Core("infrastructure_triage_failed")
+    core.cases[0]["briefing"] = briefing
+    assert (await build_paging_brief(core.client, core.cases[0]["id"])).summary == ""
+
+
+async def test_an_investigation_with_no_reasoning_gives_its_root_cause():
+    """Both default to "" (workers respond/agents/investigation.py)."""
     core = Core("ordinary")
-    core.of(core.cases[0], "triage")["judgment"]["tags"] = ["degraded"]
+    investigation = core.of(core.cases[0], "investigation")
+    investigation["judgment"]["reasoning"] = ""
+    brief = await build_paging_brief(core.client, core.cases[0]["id"])
+    assert brief.likely_cause == "deploy 2 changed the model"
+    investigation["metadata"]["custom"]["result"]["root_cause"] = ""
     core.verdicts = [v for v in core.verdicts if v["type"] != "remediation"]
     brief = await build_paging_brief(core.client, core.cases[0]["id"])
-    assert brief.awaiting == ["remediation"]
+    assert (brief.likely_cause, brief.awaiting) == (None, ["remediation"])
+    assert "Likely cause: not known" in render_brief(brief).split("\n")
 
 
 # -- two cases anchored on one breach (opensrm-ohn6) --------------------------

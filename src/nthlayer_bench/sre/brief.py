@@ -152,16 +152,15 @@ async def build_paging_brief(
     investigation = latest_by_role.get("investigation")
     remediation = latest_by_role.get("remediation")
 
-    severity, blast_radius, summary = _project_triage(triage, anchor)
+    severity, blast_radius, summary = _project_triage(triage, anchor, case)
     likely_cause, cause_confidence = _project_investigation(investigation)
     recommended_action, recommended_target = _project_remediation(remediation)
     state, awaiting = _derive_state(triage, investigation, remediation)
-    if state in ("triage_complete", "investigation_complete"):
-        last = investigation or triage
-        if remediation is None and last is not None and is_degraded(last):
-            # respond escalates on a failed agent and runs no further one
-            # (workers respond/coordinator.py ``_check_escalation``).
-            awaiting = []
+    before_remediation = (triage, investigation, latest_by_role.get("communication"))
+    if any(v is not None and is_degraded(v) for v in before_remediation):
+        # respond escalates when an agent of a step failed, and runs no later
+        # step (workers respond/coordinator.py ``_check_escalation``).
+        awaiting = []
 
     return PagingBrief(
         case_id=case_id,
@@ -222,9 +221,13 @@ def _summary(verdict: dict) -> str:
 def _project_triage(
     triage: dict | None,
     anchor: dict,
+    case: dict,
 ) -> tuple[int | None, list[str], str]:
     if triage is None or is_degraded(triage):
         # The anchor carries what's known; a failed triage only its own error.
+        # A case with no breach verdict is anchored on that triage.
+        if is_degraded(anchor):
+            return None, [], nonempty_str(case.get("briefing")) or ""
         return None, [], _summary(anchor)
 
     blast_radius = result_of(triage).get("blast_radius")
@@ -238,7 +241,8 @@ def _project_investigation(
     # A failed agent's reasoning is its own error, not why the service broke.
     if investigation is None or is_degraded(investigation):
         return None, None
-    return reasoning_of(investigation), confidence_of(investigation)
+    cause = reasoning_of(investigation) or nonempty_str(result_of(investigation).get("root_cause"))
+    return cause, confidence_of(investigation)
 
 
 def _project_remediation(

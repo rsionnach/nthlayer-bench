@@ -7,6 +7,7 @@ per ``BriefState`` and on inline error rendering — not on visual layout.
 """
 from __future__ import annotations
 
+import asyncio
 from unittest.mock import AsyncMock, patch
 
 import httpx
@@ -281,8 +282,6 @@ async def test_widget_skips_reentrant_refresh_when_previous_in_flight():
     lock skips the tick. Tested at the lock-semantics level directly,
     without mounting in a Textual app, since the invariant being asserted
     is about ``self._refresh_lock``, not rendering."""
-    import asyncio
-
     panel = CaseBriefPanel(AsyncMock(), "case-123")
     gate = asyncio.Event()
     call_count = {"n": 0}
@@ -348,6 +347,12 @@ def _text(panel: CaseBriefPanel, widget_id: str = "context") -> str:
     return str(panel.query_one(f"#{widget_id}", Static).content)
 
 
+async def _refresh(panel: CaseBriefPanel) -> None:
+    """A refresh, and the context read it may have started."""
+    await panel._refresh()
+    await panel.workers.wait_for_complete()
+
+
 def _panel(core: Core, case: int = 0) -> CaseBriefPanel:
     return CaseBriefPanel(core.client, core.cases[case]["id"])
 
@@ -362,8 +367,8 @@ async def test_the_context_is_shown_and_its_snapshot_read_once(scenario):
         assert _text(panel).split("\n")[1].split() == [
             "Runbook", "https://runbooks.example.com/payment-api", "(manifest:", "ownership.runbook)"]
         shown = _text(panel)
-        await panel._refresh()
-        await panel._refresh()
+        await _refresh(panel)
+        await _refresh(panel)
         assert _text(panel) == shown
         assert core.client.get_assessments.await_count == 1
         assert core.client.get_descendants.await_count >= 3
@@ -375,11 +380,11 @@ async def test_a_case_with_no_respond_verdict_yet_reads_no_snapshot_until_it_has
     panel = _panel(core)
     async with _Harness(panel).run_test() as pilot:
         await pilot.pause()
-        await panel._refresh()
+        await _refresh(panel)
         assert _text(panel) == ""
         assert core.client.get_assessments.await_count == 0
         core.verdicts = later
-        await panel._refresh()
+        await _refresh(panel)
         assert _text(panel).startswith("Context")
 
 
@@ -393,8 +398,8 @@ async def test_a_case_without_context_shows_no_block_and_no_error(change):
     panel = _panel(core)
     async with _Harness(panel).run_test() as pilot:
         await pilot.pause()
-        await panel._refresh()
-        await panel._refresh()
+        await _refresh(panel)
+        await _refresh(panel)
         assert (_text(panel), _text(panel, "error")) == ("", "")
         assert core.client.get_assessments.await_count == 1
 
@@ -410,14 +415,14 @@ async def test_a_context_that_cannot_be_read_says_so_and_leaves_the_brief(failur
     panel = _panel(core)
     async with _Harness(panel).run_test() as pilot:
         await pilot.pause()
-        await panel._refresh()
-        await panel._refresh()
+        await _refresh(panel)
+        await _refresh(panel)
         assert "dropped" in _text(panel)
         assert _text(panel, "error") == ""
         assert _text(panel, "recommended") == "Recommended: rollback on payment-api"
         assert len([r for r in caplog.records if r.exc_info]) == 1  # not once a refresh
         core.client.get_assessments = works
-        await panel._refresh()
+        await _refresh(panel)
         assert "Runbook" in _text(panel)
 
 
@@ -426,16 +431,66 @@ async def test_the_context_goes_and_comes_back_with_the_brief():
     panel = _panel(core)
     async with _Harness(panel).run_test() as pilot:
         await pilot.pause()
+        await _refresh(panel)
+        reads = core.client.get_verdict.side_effect
+        core.client.get_verdict.side_effect = httpx.ReadError("dropped")
+        await _refresh(panel)
+        assert "dropped" in _text(panel, "error")
+        assert _text(panel) == ""
+        core.client.get_verdict.side_effect = reads
+        await _refresh(panel)
+        assert "Runbook" in _text(panel)
+        assert core.client.get_assessments.await_count == 1
+
+
+async def test_a_slow_context_read_does_not_hold_up_the_brief():
+    core = Core("ordinary")
+    core.verdicts, later = core.verdicts[:2], core.verdicts
+    answer, read = asyncio.Event(), core.client.get_assessments.side_effect
+
+    async def slow(**query):
+        await answer.wait()
+        return await read(**query)
+
+    core.client.get_assessments.side_effect = slow
+    panel = _panel(core)
+    async with _Harness(panel).run_test() as pilot:
+        await pilot.pause()
         await panel._refresh()
+        assert "triage_complete" in _text(panel, "status")
+        core.verdicts = later
+        await panel._refresh()
+        assert _text(panel, "recommended") == "Recommended: rollback on payment-api"
+        assert _text(panel) == ""
+        await pilot.pause()
+        assert core.client.get_assessments.await_count == 1  # one read at a time
+        answer.set()
+        await panel.workers.wait_for_complete()
+        assert "Runbook" in _text(panel)
+
+
+async def test_a_context_read_that_ends_under_an_error_is_shown_with_the_next_brief():
+    core = Core("ordinary")
+    answer, read = asyncio.Event(), core.client.get_assessments.side_effect
+
+    async def slow(**query):
+        await answer.wait()
+        return await read(**query)
+
+    core.client.get_assessments.side_effect = slow
+    panel = _panel(core)
+    async with _Harness(panel).run_test() as pilot:
+        await pilot.pause()
         reads = core.client.get_verdict.side_effect
         core.client.get_verdict.side_effect = httpx.ReadError("dropped")
         await panel._refresh()
+        answer.set()
+        await panel.workers.wait_for_complete()
         assert "dropped" in _text(panel, "error")
         assert _text(panel) == ""
         core.client.get_verdict.side_effect = reads
         await panel._refresh()
         assert "Runbook" in _text(panel)
-        assert core.client.get_assessments.await_count == 1
 
 
 async def test_text_from_a_manifest_is_shown_as_text():
@@ -444,7 +499,7 @@ async def test_text_from_a_manifest_is_shown_as_text():
     panel = _panel(core)
     async with _Harness(panel).run_test() as pilot:
         await pilot.pause()
-        await panel._refresh()
+        await _refresh(panel)
         assert _text(panel).split("\n")[1].startswith("  [bold]  [/red]\\x1b[2J")
 
 
@@ -454,7 +509,7 @@ async def test_a_long_context_can_be_scrolled_to_its_end():
     panel = _panel(core)
     async with _Harness(panel).run_test(size=(80, 24)) as pilot:
         await pilot.pause()
-        await panel._refresh()
+        await _refresh(panel)
         await pilot.pause()
         assert panel.max_scroll_y > 0
         panel.focus()

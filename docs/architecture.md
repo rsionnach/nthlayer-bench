@@ -491,8 +491,10 @@ Highest-priority SRE command.
   the action as `approved_action`: `approval_result` holds its summary, and
   there is no recommendation.
 - A failed agent (`judgment.tags` holds `degraded`) writes its own error as
-  the reasoning, and respond then hands the incident to a person. The brief
-  does not show that error, awaits nothing, and asks for manual intervention.
+  the reasoning, and respond then hands the incident to a person, whichever
+  agent it was. The brief does not show that error, awaits nothing, and asks
+  for manual intervention. When the failed triage is itself the anchor (no
+  breach verdict), the summary is the case's `briefing`.
 - `trigger_ids`: what opened the incident, for the Context block.
 - `BriefState`: minimal → triage_complete → investigation_complete →
   remediation_proposed.
@@ -558,7 +560,9 @@ Design: `nthlayer/docs/superpowers/specs/2026-12-16-deterministic-context-design
   the service's newest 100 snapshots, then 1000, core's cap. Older than
   that, or deleted by retention (90 days), it is not found, and there is no
   block.
-- One read per case screen, not per refresh: a snapshot never changes. A
+- One read per case screen, not per refresh: a snapshot never changes. It
+  runs in a worker, outside the refresh lock: a slow one would otherwise
+  hide a new proposal until it ended. A
   read that fails is tried again at the next refresh, and says so in the
   block's place without touching the brief.
 - The block appears once respond's first verdict is in core, moments after

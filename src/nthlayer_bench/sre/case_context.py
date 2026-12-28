@@ -92,6 +92,8 @@ def _changes_line(data: dict) -> str | None:
     status = lookup.get("status")
     if status == "failed":
         return "Changes  not known: correlate could not read them"
+    if status == "capped" and not before:
+        return "Changes  not known: there were too many for correlate to read"
     count = f"at least {len(before)}" if status == "capped" else str(len(before) or "none")
     partly = " (not every dependency was searched)" if status == "partial" else ""
     return f"Changes  {count} {_before_the_breach(lookup.get('lookback_seconds'))}{partly}"

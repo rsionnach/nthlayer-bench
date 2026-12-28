@@ -39,6 +39,8 @@ def test_an_item_of_another_service_says_so(snapshot):
     ([{}], {"status": "ok", "lookback_seconds": 90}, "1 in the 90 seconds before the breach"),
     ([{}] * 3 + [{"seconds_before_anchor": -45.0}], {"status": "capped", "lookback_seconds": 1800},
      "at least 3 in the 30 minutes before the breach"),
+    ([{"seconds_before_anchor": -45.0}], {"status": "capped", "lookback_seconds": 1800},
+     "not known: there were too many for correlate to read"),
     ([{}], {"status": "partial", "lookback_seconds": 1800},
      "1 in the 30 minutes before the breach (not every dependency was searched)"),
     ([], {"status": "failed", "lookback_seconds": 1800}, "not known: correlate could not read them"),

@@ -9,10 +9,13 @@ rather than crashing the bench app.
 """
 from __future__ import annotations
 
+import contextlib
 import logging
 
 from textual.app import ComposeResult
 from textual.containers import VerticalScroll
+from textual.css.query import NoMatches
+from textual.worker import Worker
 
 from nthlayer_common.api_client import CoreAPIClient
 
@@ -53,8 +56,9 @@ class CaseBriefPanel(PollingPanel, VerticalScroll):
     widget). v2 should consider backing off on terminal cases.
 
     The context comes from the snapshot that opened the incident, which never
-    changes: it is read once, not at each refresh. The panel scrolls, because
-    a query can be longer than the screen.
+    changes: it is read once, not at each refresh, and in a worker, so that a
+    slow read does not hold up the brief. The panel scrolls, because a query
+    can be longer than the screen.
     """
 
     DEFAULT_CSS = """
@@ -76,6 +80,8 @@ class CaseBriefPanel(PollingPanel, VerticalScroll):
         # What the shown context was read for (PagingBrief.trigger_ids).
         self._context_of: frozenset[str] = frozenset()
         self._context_text = ""
+        self._context_read: Worker[None] | None = None
+        self._brief_shown = False
 
     def compose(self) -> ComposeResult:
         yield CoreText(id="header")
@@ -106,26 +112,33 @@ class CaseBriefPanel(PollingPanel, VerticalScroll):
             return
 
         self._render_brief(brief)
-        await self._refresh_context(brief)
+        self._show_context()
+        reading = self._context_read is not None and not self._context_read.is_finished
+        if brief.trigger_ids != self._context_of and not reading:
+            self._context_read = self.run_worker(self._read_context(brief), group="context")
 
-    async def _refresh_context(self, brief: PagingBrief) -> None:
-        """Show the context, reading it when the case names a snapshot not
-        looked for yet. The brief is already up, and a read that fails says so
-        here instead of taking the brief away; the next refresh tries again."""
-        if brief.trigger_ids != self._context_of:
-            try:
-                snapshot = await find_snapshot(self._client, brief.service, brief.trigger_ids)
-            except Exception as exc:
-                text = f"Context  could not be read ({describe_exception(exc)}) — retrying."
-                if text != self._context_text:  # logged once while it lasts
-                    logger.exception("case_context_failed case=%s", self._case_id)
-                self._context_text = text
-            else:
-                self._context_text = render_context(snapshot, brief.service) if snapshot else ""
-                self._context_of = brief.trigger_ids
-        self._set("context", self._context_text)
+    async def _read_context(self, brief: PagingBrief) -> None:
+        """Read the snapshot the case names, and show its context. A read that
+        fails says so in the block's place; the next refresh tries again."""
+        try:
+            snapshot = await find_snapshot(self._client, brief.service, brief.trigger_ids)
+            self._context_text = render_context(snapshot, brief.service) if snapshot else ""
+            self._context_of = brief.trigger_ids
+        except Exception as exc:  # one leaving a worker ends the app
+            text = f"Context  could not be read ({describe_exception(exc)}) — retrying."
+            if text != self._context_text:  # logged once while it lasts
+                logger.exception("case_context_failed case=%s", self._case_id)
+            self._context_text = text
+        # The panel's own widgets are gone if it was closing.
+        with contextlib.suppress(NoMatches):
+            self._show_context()
+
+    def _show_context(self) -> None:
+        # Not under an error: that stands in place of the whole brief.
+        self._set("context", self._context_text if self._brief_shown else "")
 
     def _render_brief(self, brief: PagingBrief) -> None:
+        self._brief_shown = True
         self._set("error", "")
 
         if brief.severity is None:
@@ -185,6 +198,7 @@ class CaseBriefPanel(PollingPanel, VerticalScroll):
     def _render_error(self, message: str) -> None:
         # Inline error state — clears all positive-state fields so stale data
         # from a prior successful refresh doesn't mislead the operator.
+        self._brief_shown = False
         for field_id in ("header", "status", "summary", "cause", "blast", "recommended", "context"):
             self._set(field_id, "")
         self._set("error", message)
