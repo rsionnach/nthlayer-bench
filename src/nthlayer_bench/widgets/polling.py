@@ -35,9 +35,13 @@ class PollingPanel:
         self._refresh_lock = asyncio.Lock()
         # The failure last logged, so that one that lasts is logged once.
         self._logged_failure = ""
+        # A tick was skipped while another screen covered this one.
+        self._missed_tick = False
 
     def on_mount(self) -> None:
-        self._timer = self.set_interval(self._refresh_seconds, self._refresh)
+        self._timer = self.set_interval(self._refresh_seconds, self._tick)
+        # Textual changes it each time the panel's screen is covered or shown.
+        self.watch(self.screen, "stack_updates", self._catch_up, init=False)
         # The interval first fires a whole period from now; do not make the
         # operator wait for it.
         self.call_later(self.refresh_soon)
@@ -46,6 +50,28 @@ class PollingPanel:
         if self._timer is not None:
             self._timer.stop()
             self._timer = None
+
+    async def _tick(self) -> None:
+        """The timer's refresh, skipped while nobody can see the panel."""
+        if self._in_view():
+            await self._refresh()
+        else:
+            self._missed_tick = True
+
+    def _catch_up(self) -> None:
+        if self._missed_tick and self._in_view():
+            self._missed_tick = False
+            self.refresh_soon()
+
+    def _in_view(self) -> bool:
+        """Whether the panel's screen is on top, or under dialogs only: those
+        leave it in view. (``Screen.is_current`` is true right under any screen.)"""
+        for screen in reversed(self.app.screen_stack):
+            if screen in self.ancestors:
+                return True
+            if not screen.is_modal:
+                break
+        return False
 
     def refresh_soon(self) -> None:
         """Refresh now, without waiting for it. In a worker: awaited in the
