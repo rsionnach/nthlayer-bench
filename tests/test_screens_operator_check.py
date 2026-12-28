@@ -18,7 +18,7 @@ from nthlayer_bench.screens.approve_proposal import ApproveProposalScreen
 from nthlayer_bench.screens.case_detail import CaseDetailScreen
 from nthlayer_bench.screens.reject_proposal import RejectProposalScreen
 from nthlayer_bench.sre.brief import CoreUnreachableError
-from nthlayer_bench.sre.operator_check import Refusal
+from nthlayer_bench.sre.operator_check import Refusal, check_operator, refusal_message
 from nthlayer_bench.sre.operator_identity import OperatorIdentity, operator_identity
 
 ALICE = operator_identity("alice")
@@ -144,6 +144,9 @@ async def test_a_refused_decision_opens_no_dialog_and_sends_nothing(
         await pilot.press(key)
         await _settle(pilot)
         assert screen.last_refusal is refusal
+        check = await check_operator(client, named)
+        (toast,) = app._notifications
+        assert toast.message == refusal_message(refusal, check, approving=key == "a")
 
     await run(client, refused, named=named)
     await run(client, steps, named=named)

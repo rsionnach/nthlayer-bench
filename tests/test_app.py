@@ -864,7 +864,19 @@ class TestOperatorFromCore:
                         break
                     await pilot.pause(0.01)
                 assert app.identity == self.PRINCIPAL
-        assert OPERATOR_CHECK_SECONDS >= RECONNECT_BASE_INTERVAL
+        assert OPERATOR_CHECK_SECONDS == 30.0  # as documented, before the patch above
+
+    @pytest.mark.parametrize(("health", "asked"), [
+        (200, 1), (503, 0), (httpx.ConnectError("refused"), 0),
+    ])
+    async def test_only_a_connected_core_is_asked(self, health, asked):
+        with self._core("open") as app, patch(
+            "nthlayer_bench.app.httpx.AsyncClient", return_value=_health(health),
+        ):
+            async with app.run_test() as pilot:
+                await pilot.pause()
+                await pilot.pause()
+                assert app.client.whoami.await_count == asked
 
     async def test_a_core_that_stops_authenticating_gives_the_name_back(self):
         with self._core("token_operator", "open") as app:

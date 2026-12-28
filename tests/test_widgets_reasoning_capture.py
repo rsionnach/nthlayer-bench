@@ -88,6 +88,11 @@ async def test_widget_renders_placeholder_when_no_notes():
 # Submit flow                                                          #
 # ------------------------------------------------------------------ #
 
+def test_a_panel_given_no_operator_writes_as_the_role_label():
+    panel = ReasoningCapturePanel(AsyncMock(), "case-123")
+    assert panel._operator() == OperatorIdentity("operator", "operator")
+
+
 @pytest.mark.asyncio
 async def test_widget_submits_note_via_input_and_clears_on_success():
     """End-to-end happy path: operator types a note, presses enter,
@@ -346,7 +351,7 @@ async def test_widget_enqueues_note_when_core_unreachable_during_submit():
 
     queue = WriteQueue()
     panel = ReasoningCapturePanel(
-        AsyncMock(), "case-123", operator=lambda: OperatorIdentity("alice", "alice"), write_queue=queue,
+        AsyncMock(), "case-123", operator=lambda: OperatorIdentity("alice", "a" * 64), write_queue=queue,
     )
     app = _Harness(panel)
 
@@ -383,6 +388,7 @@ async def test_widget_enqueues_note_when_core_unreachable_during_submit():
             assert input_widget.value == ""
             queued = queue.pending()[0]
             assert queued.case_id == "case-123"
+            assert queued.verdict.metadata.custom["author"] == "a" * 64
             assert queued.verdict.judgment.reasoning == (
                 "investigated, looks like the deploy"
             )

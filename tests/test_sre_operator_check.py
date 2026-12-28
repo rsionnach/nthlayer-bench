@@ -57,9 +57,13 @@ async def test_the_identity_is_core_s_when_it_authenticates(name):
     assert bool(check.problem) is check.unauthorized
 
 
-async def test_a_missing_token_and_a_refused_one_read_differently():
+@pytest.mark.parametrize(("name", "problem"), [
+    ("no_token", "it needs a token in NTHLAYER_CORE_TOKEN"),
+    ("unknown_token", "it does not accept the token in NTHLAYER_CORE_TOKEN"),
+])
+async def test_a_missing_token_and_a_refused_one_read_as_what_they_are(name, problem):
     """The operator sets a token for one and replaces it for the other."""
-    assert (await _check("no_token")).problem != (await _check("unknown_token")).problem
+    assert (await _check(name)).problem == problem
 
 
 @pytest.mark.parametrize("body", [
@@ -82,6 +86,9 @@ async def test_an_unreadable_answer_names_no_one(body, monkeypatch):
     (APIResult(ok=False, status_code=0, error="connection_failed"), "no answer"),
     (APIResult(ok=False, status_code=503, error="unavailable"), "status=503: unavailable"),
     (APIResult(ok=False, status_code=403, error="forbidden"), "status=403: forbidden"),
+    # A gateway's error can be a whole page.
+    (APIResult(ok=False, status_code=502, error="<html>\n" + "x" * 500),
+     "status=502: <html>\\n" + "x" * 180),
 ])
 async def test_no_answer_is_a_problem_not_an_open_core(result, problem):
     check = await check_operator(AsyncMock(whoami=AsyncMock(return_value=result)), ALICE)
@@ -138,6 +145,13 @@ async def test_the_approver_role_is_the_one_core_requires():
     assert result.detail["required_roles"] == [APPROVER_ROLE]
 
 
+@pytest.mark.parametrize(("approving", "decision"), [(True, "approve"), (False, "reject")])
+async def test_a_role_refusal_names_the_decision(approving, decision):
+    message = refusal_message(
+        Refusal.NOT_ALLOWED, await _check("token_reader"), approving=approving)
+    assert {"approve", "reject"} & set(message.replace(".", "").split()) == {decision}
+
+
 def test_a_principal_cannot_add_a_line_to_a_refusal():
     """Core refuses only a blank name or space around it (auth.parse_tokens)."""
     name = "bob\nCore accepted your approval."
@@ -151,5 +165,10 @@ async def test_each_refusal_has_its_own_words(approving):
               Refusal.UNNAMED_OPERATOR: await _check("open", UNNAMED),
               Refusal.NOT_ALLOWED: await _check("token_reader")}
     assert set(checks) == set(Refusal)
-    messages = [refusal_message(r, c, approving=approving) for r, c in checks.items()]
-    assert len(set(messages)) == len(messages)
+    messages = {r: refusal_message(r, c, approving=approving) for r, c in checks.items()}
+    # What only this refusal can tell the operator.
+    telling = {Refusal.UNKNOWN_OPERATOR: checks[Refusal.UNKNOWN_OPERATOR].problem,
+               Refusal.UNNAMED_OPERATOR: "--operator NAME",
+               Refusal.NOT_ALLOWED: "dashboards"}
+    for refusal, words in telling.items():
+        assert [r for r, message in messages.items() if words in message] == [refusal]

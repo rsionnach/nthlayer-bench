@@ -58,7 +58,7 @@ async def check_operator(client: CoreAPIClient, named: OperatorIdentity) -> Oper
     try:
         result = await client.whoami()
     except Exception as exc:
-        if not isinstance(exc, (httpx.RequestError, OSError)):
+        if not isinstance(exc, httpx.RequestError):
             logger.exception("operator_check_failed")
         return OperatorCheck(named, problem=describe_exception(exc))
     if result.ok:
@@ -76,8 +76,8 @@ async def check_operator(client: CoreAPIClient, named: OperatorIdentity) -> Oper
 
 def _problem(result: APIResult) -> str:
     if result.status_code == 401:
-        # A refusal by common's client says whether it had a token to send.
-        sent = isinstance(result.detail, dict) and result.detail.get("token_sent")
+        # Common's client says whether it had a token to send.
+        sent = result.detail["token_sent"]
         return (f"it does not accept the token in {CORE_TOKEN_ENV}" if sent
                 else f"it needs a token in {CORE_TOKEN_ENV}")
     if result.status_code == 0:
