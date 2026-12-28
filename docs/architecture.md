@@ -113,7 +113,8 @@ src/nthlayer_bench/
 - `brief.py` — `build_paging_brief(client, case_id) -> PagingBrief`;
   `render_brief(brief) -> str`. PagingBrief fields: `case_id`,
   `service`, `severity`, `summary`, `likely_cause`, `cause_confidence`,
-  `blast_radius`, `recommended_action`, `recommended_target`, `state`,
+  `blast_radius`, `recommended_action`, `recommended_target`,
+  `approval_result`, `state`,
   `awaiting`. BriefError hierarchy: CaseNotFoundError,
   AnchorVerdictMissingError, CoreUnreachableError.
 - `case_bench.py` — `fetch_case_bench(client, state, limit, now) ->
@@ -486,6 +487,11 @@ Highest-priority SRE command.
   (workers 8.2.0 and later; an older one stores neither). A breach verdict
   has no reasoning, so a new case shows its subject summary.
 - Only the case's own verdicts: `own_chain`, see `case chain` below.
+- After an approval, respond writes a second remediation verdict, naming
+  the action as `approved_action`: `approval_result` holds its summary, and
+  there is no recommendation.
+- A failed agent (`judgment.tags` holds `degraded`) writes its own error as
+  the reasoning: a failed investigation gives no likely cause.
 - `trigger_ids`: what opened the incident, for the Context block.
 - `BriefState`: minimal → triage_complete → investigation_complete →
   remediation_proposed.
@@ -542,7 +548,8 @@ Design: `nthlayer/docs/superpowers/specs/2026-12-16-deterministic-context-design
   stored on the snapshot (`data.context`): runbook, documentation, breached
   SLO queries, in full, each with the manifest field it came from; then how
   many changes correlate found before the breach, and whether that count is
-  complete (`change_lookup.status`).
+  complete (`change_lookup.status`). correlate also keeps the changes of the
+  minute after the breach (`change_skew_seconds`); those are not counted.
 - The snapshot is the one respond's verdicts name (`lineage.context`), not
   the nearest in time. An incident the breach fallback opened names none,
   and shows no context.

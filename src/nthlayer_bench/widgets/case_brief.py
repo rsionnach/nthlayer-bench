@@ -17,6 +17,7 @@ from textual.containers import VerticalScroll
 from nthlayer_common.api_client import CoreAPIClient
 
 from nthlayer_bench.sre.brief import (
+    NO_CAUSE,
     AnchorVerdictMissingError,
     BriefError,
     BriefState,
@@ -38,8 +39,8 @@ logger = logging.getLogger(__name__)
 _CAUSE_PLACEHOLDER: dict[BriefState, str] = {
     "minimal": "Awaiting triage…",
     "triage_complete": "Investigation in progress",
-    "investigation_complete": "Awaiting remediation proposal",
-    "remediation_proposed": "",
+    "investigation_complete": NO_CAUSE,
+    "remediation_proposed": NO_CAUSE,
 }
 
 
@@ -162,7 +163,9 @@ class CaseBriefPanel(PollingPanel, VerticalScroll):
             self._set("blast", "")
 
         if brief.state == "remediation_proposed":
-            if brief.recommended_action:
+            if brief.approval_result:
+                self._set("recommended", f"Approval result: {brief.approval_result}")
+            elif brief.recommended_action:
                 if brief.recommended_target:
                     self._set(
                         "recommended",

@@ -37,7 +37,7 @@ def test_an_item_of_another_service_says_so(snapshot):
     ([], {"status": "ok", "lookback_seconds": 1800}, "none in the 30 minutes before the breach"),
     ([{}], {"status": "ok", "lookback_seconds": 60}, "1 in the 1 minute before the breach"),
     ([{}], {"status": "ok", "lookback_seconds": 90}, "1 in the 90 seconds before the breach"),
-    ([{}] * 3, {"status": "capped", "lookback_seconds": 1800},
+    ([{}] * 3 + [{"seconds_before_anchor": -45.0}], {"status": "capped", "lookback_seconds": 1800},
      "at least 3 in the 30 minutes before the breach"),
     ([{}], {"status": "partial", "lookback_seconds": 1800},
      "1 in the 30 minutes before the breach (not every dependency was searched)"),
@@ -50,6 +50,18 @@ def test_an_item_of_another_service_says_so(snapshot):
 def test_the_number_of_changes_says_how_far_it_can_be_trusted(snapshot, changes, lookup, line):
     snapshot["data"].update(change_candidates=changes, change_lookup=lookup)
     assert render_context(snapshot, "payment-api").split("\n")[-1] == f"  Changes  {line}"
+
+
+@pytest.mark.parametrize("changes, count", [
+    # correlate looks up to a minute past the breach (change_skew_seconds).
+    ([{"seconds_before_anchor": 600.0}, {"seconds_before_anchor": -45.0}], "1"),
+    ([{"seconds_before_anchor": -45.0}], "none"),
+    ([{"seconds_before_anchor": 0.0}], "1"),
+    ([{}, None, "text", {"seconds_before_anchor": "-45"}], "4"),
+])
+def test_a_change_after_the_breach_is_not_counted_before_it(snapshot, changes, count):
+    snapshot["data"]["change_candidates"] = changes
+    assert f"  Changes  {count} in the 30 minutes" in render_context(snapshot, "payment-api")
 
 
 @pytest.mark.parametrize("changes", [None, 2, {"a": 1}])

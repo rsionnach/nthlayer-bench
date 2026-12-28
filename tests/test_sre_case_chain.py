@@ -7,10 +7,11 @@ from case_fixtures import Core
 from nthlayer_common.verdicts import to_dict
 from track_record_fixtures import approval, rejection
 
-from nthlayer_bench.sre.brief import build_paging_brief
+from nthlayer_bench.sre.brief import build_paging_brief, render_brief
 from nthlayer_bench.sre.post_incident import build_post_incident_review
 from nthlayer_bench.sre.reasoning_capture import build_operator_note_verdict, fetch_operator_notes
 from nthlayer_bench.sre.remediation_approve import load_approve_target
+from nthlayer_bench.sre.remediation_proposal import Ineligible
 from nthlayer_bench.sre.remediation_reject import load_reject_target
 from nthlayer_bench.sre.verdict_fields import own_chain, trigger_ids
 
@@ -50,6 +51,47 @@ async def test_the_brief_names_what_opened_the_incident():
     core = Core("ordinary")
     brief = await build_paging_brief(core.client, core.cases[0]["id"])
     assert brief.trigger_ids == {"vrd-breach-1", core.assessments[0]["id"]}
+
+
+@pytest.mark.parametrize("scenario, result", [
+    ("approved_and_run", "executed: rollback on payment-api"),
+    ("approved_and_failed", "approved action failed (execution_failed): rollback on payment-api"),
+])
+async def test_after_an_approval_the_brief_says_what_became_of_the_action(scenario, result):
+    core = Core(scenario)
+    (case,) = core.cases
+    brief = await build_paging_brief(core.client, case["id"])
+    assert (brief.state, brief.approval_result) == ("remediation_proposed", result)
+    assert (brief.recommended_action, brief.recommended_target) == (None, None)
+    text = render_brief(brief)
+    assert f"Approval result: {result}" in text
+    assert "Recommended" not in text
+    for load in (load_approve_target, load_reject_target):  # nothing left to decide
+        assert await load(core.client, case["id"]) is Ineligible.NO_PROPOSED_ACTION
+
+
+async def test_an_approval_result_with_no_summary_is_still_not_a_proposal():
+    core = Core("approved_and_run")
+    core.verdicts[-1]["subject"]["summary"] = None
+    brief = await build_paging_brief(core.client, core.cases[0]["id"])
+    assert brief.approval_result == "not described"
+
+
+async def test_an_approved_action_that_has_not_run_is_still_the_recommendation():
+    core = Core("approved_and_run")
+    core.verdicts.pop()
+    brief = await build_paging_brief(core.client, core.cases[0]["id"])
+    assert (brief.approval_result, brief.recommended_action) == (None, "rollback")
+
+
+async def test_a_failed_investigation_s_error_is_not_the_cause():
+    core = Core("investigation_failed")
+    brief = await build_paging_brief(core.client, core.cases[0]["id"])
+    assert brief.state == "investigation_complete"
+    assert (brief.likely_cause, brief.cause_confidence) == (None, None)
+    text = render_brief(brief)
+    assert "Likely cause: not known: the investigation gave none" in text
+    assert "degraded" not in text
 
 
 # -- two cases anchored on one breach (opensrm-ohn6) --------------------------

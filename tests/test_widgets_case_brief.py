@@ -165,6 +165,22 @@ async def test_widget_renders_degraded_remediation_as_manual_intervention():
 
 
 @pytest.mark.asyncio
+async def test_widget_renders_what_became_of_an_approved_action():
+    text = await _run_with_brief(PagingBrief(
+        case_id="case-123", service="fraud-detect", severity=2, summary="SEV-2",
+        approval_result="executed: rollback on fraud-detect", state="remediation_proposed"))
+    assert text["recommended"] == "Approval result: executed: rollback on fraud-detect"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("state", ["investigation_complete", "remediation_proposed"])
+async def test_widget_says_when_the_investigation_gave_no_cause(state):
+    text = await _run_with_brief(PagingBrief(
+        case_id="case-123", service="fraud-detect", severity=2, summary="SEV-2", state=state))
+    assert text["cause"] == "Likely cause: not known: the investigation gave none"
+
+
+@pytest.mark.asyncio
 async def test_widget_renders_recommended_action_without_target():
     brief = PagingBrief(
         case_id="case-123",

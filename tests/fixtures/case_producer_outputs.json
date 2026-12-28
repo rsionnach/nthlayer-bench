@@ -1,427 +1,15 @@
 {
-  "infrastructure": {
+  "approved_and_failed": {
     "assessments": [
       {
-        "created_at": "2026-12-28T10:59:59.252772+00:00",
+        "created_at": "2026-12-28T11:43:56.764475+00:00",
         "data": {
           "affected_services": [
             "payment-api"
           ],
           "breaches": [
             {
-              "at": "2026-12-28T10:45:59.164305+00:00",
-              "current": 82.0,
-              "kind": "slo_status",
-              "service": "payment-api",
-              "slo": "availability",
-              "source_id": "asm-2026-12-28-c104189c-00002",
-              "status": "EXHAUSTED",
-              "target": 99.9
-            }
-          ],
-          "change_candidates": [
-            {
-              "change_type": "deploy",
-              "dependency_of": null,
-              "id": "chg-2",
-              "occurred_at": "2026-12-28T10:41:59.164305+00:00",
-              "same_service": true,
-              "seconds_before_anchor": 240.0,
-              "service": "payment-api",
-              "summary": "deploy 2"
-            },
-            {
-              "change_type": "deploy",
-              "dependency_of": null,
-              "id": "chg-1",
-              "occurred_at": "2026-12-28T10:34:59.164305+00:00",
-              "same_service": true,
-              "seconds_before_anchor": 660.0,
-              "service": "payment-api",
-              "summary": "deploy 1"
-            }
-          ],
-          "change_lookup": {
-            "lookback_seconds": 1800,
-            "skew_seconds": 60,
-            "status": "ok"
-          },
-          "context": [
-            {
-              "applies_to": {
-                "service": "payment-api",
-                "slo": null
-              },
-              "kind": "runbook",
-              "ref": "https://runbooks.example.com/payment-api",
-              "source": "manifest:ownership.runbook",
-              "title": "Runbook"
-            },
-            {
-              "applies_to": {
-                "service": "payment-api",
-                "slo": null
-              },
-              "kind": "documentation",
-              "ref": "https://docs.example.com/payment-api",
-              "source": "manifest:ownership.documentation",
-              "title": "Documentation"
-            },
-            {
-              "applies_to": {
-                "service": "payment-api",
-                "slo": "availability"
-              },
-              "kind": "slo_query",
-              "ref": "sum(rate(http_requests_total{service=\"payment-api\",code!~\"5..\"}[5m]))",
-              "source": "manifest:slos.indicator_query",
-              "title": "SLO query: availability"
-            }
-          ],
-          "domain": {
-            "environment": "production",
-            "service": "payment-api"
-          },
-          "environment_source": "default",
-          "event_count": 1,
-          "event_types": {
-            "metric_breach": 1
-          },
-          "parent_ids": [],
-          "peak_severity": 1.0,
-          "window": {
-            "close_reason": "max_duration",
-            "closed_at": "2026-12-28T10:59:59.252772+00:00",
-            "duration_seconds": 900.088467,
-            "opened_at": "2026-12-28T10:44:59.164305+00:00"
-          }
-        },
-        "id": "csn-payment-api-production-43504c10e2be6116",
-        "kind": "correlation_snapshot",
-        "service": "payment-api"
-      }
-    ],
-    "cases": [
-      {
-        "blast_radius": "production",
-        "briefing": "Correlation snapshot: 1 event(s) on payment-api",
-        "created_at": "2026-12-28T10:59:59.253192+00:00",
-        "has_active_incident": true,
-        "id": "case-INC-PAYMENT-API-72165c27fa2aa162",
-        "kind": "incident",
-        "priority": "P1",
-        "service": "payment-api",
-        "state": "pending",
-        "underlying_verdict": "vrd-4e042253021f48b5"
-      }
-    ],
-    "verdicts": [
-      {
-        "chain_depth": 0,
-        "created_at": "2026-12-28T10:59:59.254688+00:00",
-        "decision_id": null,
-        "id": "vrd-4e042253021f48b5",
-        "judgment": {
-          "action": "flag",
-          "confidence": 0.7,
-          "dimensions": null,
-          "reasoning": "Reversals doubled; rollback may help.",
-          "score": null,
-          "tags": null
-        },
-        "lineage": {
-          "children": [],
-          "context": [
-            "csn-payment-api-production-43504c10e2be6116"
-          ],
-          "parent": null
-        },
-        "metadata": {
-          "cost_currency": null,
-          "cost_tokens": null,
-          "custom": {
-            "result": {
-              "affected_slos": [
-                "reversal_rate"
-              ],
-              "assigned_team": "payments",
-              "blast_radius": [
-                "payment-api"
-              ],
-              "confidence": 0.7,
-              "reasoning": "Reversals doubled; rollback may help.",
-              "severity": 2
-            }
-          },
-          "latency_ms": null,
-          "ttl": 7776000
-        },
-        "outcome": {
-          "closed_at": null,
-          "ground_truth": null,
-          "override": null,
-          "resolution": null,
-          "status": "pending"
-        },
-        "parent_ids": [
-          "csn-payment-api-production-43504c10e2be6116"
-        ],
-        "pipeline_latency_ms": null,
-        "producer": {
-          "instance": null,
-          "model": "claude-sonnet-4-20250514",
-          "prompt_version": null,
-          "system": "nthlayer-respond"
-        },
-        "relations": [],
-        "service": "payment-api",
-        "subject": {
-          "agent": null,
-          "content_hash": null,
-          "environment": null,
-          "ref": "INC-PAYMENT-API-72165c27fa2aa162",
-          "service": "payment-api",
-          "summary": "SEV-2: Reversals doubled; rollback may help",
-          "type": "triage"
-        },
-        "type": "triage",
-        "version": 1
-      },
-      {
-        "chain_depth": 0,
-        "created_at": "2026-12-28T10:59:59.256570+00:00",
-        "decision_id": null,
-        "id": "vrd-c98caa7087e00fbf",
-        "judgment": {
-          "action": "flag",
-          "confidence": 0.8,
-          "dimensions": null,
-          "reasoning": "The breach began after deploy 2.",
-          "score": null,
-          "tags": null
-        },
-        "lineage": {
-          "children": [],
-          "context": [
-            "csn-payment-api-production-43504c10e2be6116"
-          ],
-          "parent": "vrd-4e042253021f48b5"
-        },
-        "metadata": {
-          "cost_currency": null,
-          "cost_tokens": null,
-          "custom": {
-            "result": {
-              "confidence": 0.0,
-              "hypotheses": [
-                {
-                  "change_candidate": null,
-                  "confidence": 0.8,
-                  "description": "deploy 2 changed the model",
-                  "evidence": [
-                    "deploy 2"
-                  ]
-                }
-              ],
-              "reasoning": "The breach began after deploy 2.",
-              "root_cause": "deploy 2 changed the model",
-              "root_cause_confidence": 0.8
-            }
-          },
-          "latency_ms": null,
-          "ttl": 7776000
-        },
-        "outcome": {
-          "closed_at": null,
-          "ground_truth": null,
-          "override": null,
-          "resolution": null,
-          "status": "pending"
-        },
-        "parent_ids": [
-          "vrd-4e042253021f48b5"
-        ],
-        "pipeline_latency_ms": null,
-        "producer": {
-          "instance": null,
-          "model": "claude-sonnet-4-20250514",
-          "prompt_version": null,
-          "system": "nthlayer-respond"
-        },
-        "relations": [],
-        "service": "payment-api",
-        "subject": {
-          "agent": null,
-          "content_hash": null,
-          "environment": null,
-          "ref": "INC-PAYMENT-API-72165c27fa2aa162",
-          "service": "payment-api",
-          "summary": "Root cause (80% confidence): deploy 2 changed the model",
-          "type": "investigation"
-        },
-        "type": "investigation",
-        "version": 1
-      },
-      {
-        "chain_depth": 0,
-        "created_at": "2026-12-28T10:59:59.257864+00:00",
-        "decision_id": null,
-        "id": "vrd-e9f4b275bac57669",
-        "judgment": {
-          "action": "flag",
-          "confidence": 0.7,
-          "dimensions": null,
-          "reasoning": "First update.",
-          "score": null,
-          "tags": null
-        },
-        "lineage": {
-          "children": [],
-          "context": [
-            "csn-payment-api-production-43504c10e2be6116"
-          ],
-          "parent": "vrd-c98caa7087e00fbf"
-        },
-        "metadata": {
-          "cost_currency": null,
-          "cost_tokens": null,
-          "custom": {
-            "result": {
-              "confidence": 0.7,
-              "reasoning": "First update.",
-              "updates_sent": [
-                {
-                  "channel": "slack",
-                  "content": "Investigating.",
-                  "timestamp": "2026-12-28T10:59:59.257831+00:00",
-                  "update_type": "initial"
-                }
-              ]
-            }
-          },
-          "latency_ms": null,
-          "ttl": 7776000
-        },
-        "outcome": {
-          "closed_at": null,
-          "ground_truth": null,
-          "override": null,
-          "resolution": null,
-          "status": "pending"
-        },
-        "parent_ids": [
-          "vrd-c98caa7087e00fbf"
-        ],
-        "pipeline_latency_ms": null,
-        "producer": {
-          "instance": null,
-          "model": "claude-sonnet-4-20250514",
-          "prompt_version": null,
-          "system": "nthlayer-respond"
-        },
-        "relations": [],
-        "service": "payment-api",
-        "subject": {
-          "agent": null,
-          "content_hash": null,
-          "environment": null,
-          "ref": "INC-PAYMENT-API-72165c27fa2aa162",
-          "service": "payment-api",
-          "summary": "via slack: Investigating.",
-          "type": "communication"
-        },
-        "type": "communication",
-        "version": 1
-      },
-      {
-        "chain_depth": 0,
-        "created_at": "2026-12-28T10:59:59.262224+00:00",
-        "decision_id": null,
-        "id": "vrd-261cf6b2d40bb952",
-        "judgment": {
-          "action": "flag",
-          "confidence": 0.82,
-          "dimensions": null,
-          "reasoning": "rollback is safe.",
-          "score": null,
-          "tags": null
-        },
-        "lineage": {
-          "children": [],
-          "context": [
-            "csn-payment-api-production-43504c10e2be6116"
-          ],
-          "parent": "vrd-e9f4b275bac57669"
-        },
-        "metadata": {
-          "cost_currency": null,
-          "cost_tokens": null,
-          "custom": {
-            "proposed_action": "rollback",
-            "result": {
-              "autonomy_reduced": false,
-              "autonomy_reduction": {},
-              "autonomy_target": null,
-              "confidence": 0.82,
-              "executed": false,
-              "execution_result": null,
-              "new_autonomy_level": null,
-              "previous_autonomy_level": null,
-              "proposed_action": "rollback",
-              "reasoning": "rollback is safe.",
-              "requires_human_approval": true,
-              "risk_assessment": "low",
-              "target": "payment-api"
-            },
-            "target": "payment-api"
-          },
-          "latency_ms": null,
-          "ttl": 7776000
-        },
-        "outcome": {
-          "closed_at": null,
-          "ground_truth": null,
-          "override": null,
-          "resolution": null,
-          "status": "pending"
-        },
-        "parent_ids": [
-          "vrd-e9f4b275bac57669"
-        ],
-        "pipeline_latency_ms": null,
-        "producer": {
-          "instance": null,
-          "model": "claude-sonnet-4-20250514",
-          "prompt_version": null,
-          "system": "nthlayer-respond"
-        },
-        "relations": [],
-        "service": "payment-api",
-        "subject": {
-          "agent": null,
-          "content_hash": null,
-          "environment": null,
-          "ref": "INC-PAYMENT-API-72165c27fa2aa162",
-          "service": "payment-api",
-          "summary": "rollback on payment-api (requires approval)",
-          "type": "remediation"
-        },
-        "type": "remediation",
-        "version": 1
-      }
-    ]
-  },
-  "ordinary": {
-    "assessments": [
-      {
-        "created_at": "2026-12-28T10:59:59.164788+00:00",
-        "data": {
-          "affected_services": [
-            "payment-api"
-          ],
-          "breaches": [
-            {
-              "at": "2026-12-28T10:44:59.164305+00:00",
+              "at": "2026-12-28T11:28:56.664288+00:00",
               "current": 0.12,
               "kind": "quality_breach",
               "service": "payment-api",
@@ -429,16 +17,6 @@
               "source_id": "vrd-breach-1",
               "status": "critical",
               "target": 0.05
-            },
-            {
-              "at": "2026-12-28T10:45:59.164305+00:00",
-              "current": 82.0,
-              "kind": "slo_status",
-              "service": "payment-api",
-              "slo": "availability",
-              "source_id": "asm-2026-12-28-c9eb8bec-00001",
-              "status": "EXHAUSTED",
-              "target": 99.9
             }
           ],
           "change_candidates": [
@@ -446,7 +24,7 @@
               "change_type": "deploy",
               "dependency_of": null,
               "id": "chg-2",
-              "occurred_at": "2026-12-28T10:41:59.164305+00:00",
+              "occurred_at": "2026-12-28T11:25:56.664288+00:00",
               "same_service": true,
               "seconds_before_anchor": 180.0,
               "service": "payment-api",
@@ -456,7 +34,7 @@
               "change_type": "deploy",
               "dependency_of": null,
               "id": "chg-1",
-              "occurred_at": "2026-12-28T10:34:59.164305+00:00",
+              "occurred_at": "2026-12-28T11:18:56.664288+00:00",
               "same_service": true,
               "seconds_before_anchor": 600.0,
               "service": "payment-api",
@@ -488,16 +66,6 @@
               "ref": "https://docs.example.com/payment-api",
               "source": "manifest:ownership.documentation",
               "title": "Documentation"
-            },
-            {
-              "applies_to": {
-                "service": "payment-api",
-                "slo": "availability"
-              },
-              "kind": "slo_query",
-              "ref": "sum(rate(http_requests_total{service=\"payment-api\",code!~\"5..\"}[5m]))",
-              "source": "manifest:slos.indicator_query",
-              "title": "SLO query: availability"
             }
           ],
           "domain": {
@@ -505,20 +73,19 @@
             "service": "payment-api"
           },
           "environment_source": "default",
-          "event_count": 2,
+          "event_count": 1,
           "event_types": {
-            "metric_breach": 1,
             "quality_score": 1
           },
           "parent_ids": [
             "vrd-breach-1"
           ],
-          "peak_severity": 1.0,
+          "peak_severity": 0.9,
           "window": {
             "close_reason": "max_duration",
-            "closed_at": "2026-12-28T10:59:59.164788+00:00",
-            "duration_seconds": 900.000483,
-            "opened_at": "2026-12-28T10:44:59.164305+00:00"
+            "closed_at": "2026-12-28T11:43:56.764475+00:00",
+            "duration_seconds": 900.100187,
+            "opened_at": "2026-12-28T11:28:56.664288+00:00"
           }
         },
         "id": "csn-payment-api-production-f82aeef9e1b8d4c0",
@@ -529,8 +96,8 @@
     "cases": [
       {
         "blast_radius": "production",
-        "briefing": "Correlation snapshot: 2 event(s) on payment-api",
-        "created_at": "2026-12-28T10:59:59.210390+00:00",
+        "briefing": "Correlation snapshot: 1 event(s) on payment-api",
+        "created_at": "2026-12-28T11:43:56.764787+00:00",
         "has_active_incident": true,
         "id": "case-INC-PAYMENT-API-f82aeef9e1b8d4c0",
         "kind": "incident",
@@ -543,7 +110,7 @@
     "verdicts": [
       {
         "chain_depth": 0,
-        "created_at": "2026-12-28T10:44:59.164305+00:00",
+        "created_at": "2026-12-28T11:28:56.664288+00:00",
         "decision_id": null,
         "id": "vrd-breach-1",
         "judgment": {
@@ -604,7 +171,7 @@
       },
       {
         "chain_depth": 0,
-        "created_at": "2026-12-28T10:59:59.212135+00:00",
+        "created_at": "2026-12-28T11:43:56.766121+00:00",
         "decision_id": null,
         "id": "vrd-4248d560de6f1729",
         "judgment": {
@@ -677,7 +244,7 @@
       },
       {
         "chain_depth": 0,
-        "created_at": "2026-12-28T10:59:59.213957+00:00",
+        "created_at": "2026-12-28T11:43:56.767801+00:00",
         "decision_id": null,
         "id": "vrd-eb1c1bc5a6b2033e",
         "judgment": {
@@ -753,7 +320,7 @@
       },
       {
         "chain_depth": 0,
-        "created_at": "2026-12-28T10:59:59.215209+00:00",
+        "created_at": "2026-12-28T11:43:56.769000+00:00",
         "decision_id": null,
         "id": "vrd-b7a27a2640dda040",
         "judgment": {
@@ -783,7 +350,7 @@
                 {
                   "channel": "slack",
                   "content": "Investigating.",
-                  "timestamp": "2026-12-28T10:59:59.215179+00:00",
+                  "timestamp": "2026-12-28T11:43:56.768976+00:00",
                   "update_type": "initial"
                 }
               ]
@@ -825,7 +392,2001 @@
       },
       {
         "chain_depth": 0,
-        "created_at": "2026-12-28T10:59:59.220746+00:00",
+        "created_at": "2026-12-28T11:43:56.772937+00:00",
+        "decision_id": null,
+        "id": "vrd-bc8e452fa7f7dd48",
+        "judgment": {
+          "action": "flag",
+          "confidence": 0.82,
+          "dimensions": null,
+          "reasoning": "rollback is safe.",
+          "score": null,
+          "tags": null
+        },
+        "lineage": {
+          "children": [],
+          "context": [
+            "csn-payment-api-production-f82aeef9e1b8d4c0",
+            "vrd-breach-1"
+          ],
+          "parent": "vrd-b7a27a2640dda040"
+        },
+        "metadata": {
+          "cost_currency": null,
+          "cost_tokens": null,
+          "custom": {
+            "proposed_action": "rollback",
+            "result": {
+              "autonomy_reduced": false,
+              "autonomy_reduction": {},
+              "autonomy_target": null,
+              "confidence": 0.82,
+              "executed": false,
+              "execution_result": null,
+              "new_autonomy_level": null,
+              "previous_autonomy_level": null,
+              "proposed_action": "rollback",
+              "reasoning": "rollback is safe.",
+              "requires_human_approval": true,
+              "risk_assessment": "low",
+              "target": "payment-api"
+            },
+            "target": "payment-api"
+          },
+          "latency_ms": null,
+          "ttl": 7776000
+        },
+        "outcome": {
+          "closed_at": null,
+          "ground_truth": null,
+          "override": null,
+          "resolution": null,
+          "status": "pending"
+        },
+        "parent_ids": [
+          "vrd-b7a27a2640dda040"
+        ],
+        "pipeline_latency_ms": null,
+        "producer": {
+          "instance": null,
+          "model": "claude-sonnet-4-20250514",
+          "prompt_version": null,
+          "system": "nthlayer-respond"
+        },
+        "relations": [],
+        "service": "payment-api",
+        "subject": {
+          "agent": null,
+          "content_hash": null,
+          "environment": null,
+          "ref": "INC-PAYMENT-API-f82aeef9e1b8d4c0",
+          "service": "payment-api",
+          "summary": "rollback on payment-api (requires approval)",
+          "type": "remediation"
+        },
+        "type": "remediation",
+        "version": 1
+      },
+      {
+        "chain_depth": 0,
+        "created_at": "2026-12-28T11:43:56.773078+00:00",
+        "decision_id": null,
+        "id": "approval-vrd-bc8e452fa7f7dd48",
+        "judgment": {
+          "action": "approve",
+          "confidence": 1.0,
+          "dimensions": null,
+          "reasoning": "approved",
+          "score": null,
+          "tags": null
+        },
+        "lineage": {
+          "children": [],
+          "context": [],
+          "parent": null
+        },
+        "metadata": {
+          "cost_currency": null,
+          "cost_tokens": null,
+          "custom": {},
+          "latency_ms": null,
+          "ttl": 7776000
+        },
+        "outcome": {
+          "closed_at": null,
+          "ground_truth": null,
+          "override": null,
+          "resolution": null,
+          "status": "pending"
+        },
+        "parent_ids": [
+          "vrd-bc8e452fa7f7dd48"
+        ],
+        "pipeline_latency_ms": null,
+        "producer": {
+          "instance": null,
+          "model": null,
+          "prompt_version": null,
+          "system": "nthlayer-bench"
+        },
+        "recorded_by": "operator-1",
+        "relations": [],
+        "service": null,
+        "subject": {
+          "agent": null,
+          "content_hash": null,
+          "environment": null,
+          "ref": "vrd-bc8e452fa7f7dd48",
+          "service": null,
+          "summary": "approved",
+          "type": "custom"
+        },
+        "type": "approval",
+        "version": 1
+      },
+      {
+        "chain_depth": 0,
+        "created_at": "2026-12-28T11:43:56.773493+00:00",
+        "decision_id": null,
+        "id": "vrd-b20a4c92d1cf974c",
+        "judgment": {
+          "action": "escalate",
+          "confidence": 0.0,
+          "dimensions": null,
+          "reasoning": "execution_failed: the deploy API answered 500",
+          "score": null,
+          "tags": null
+        },
+        "lineage": {
+          "children": [],
+          "context": [
+            "csn-payment-api-production-f82aeef9e1b8d4c0",
+            "vrd-breach-1"
+          ],
+          "parent": "approval-vrd-bc8e452fa7f7dd48"
+        },
+        "metadata": {
+          "cost_currency": null,
+          "cost_tokens": null,
+          "custom": {
+            "approval_id": "approval-vrd-bc8e452fa7f7dd48",
+            "approved_action": "rollback",
+            "approved_by": "operator-1",
+            "target": "payment-api"
+          },
+          "latency_ms": null,
+          "ttl": 7776000
+        },
+        "outcome": {
+          "closed_at": null,
+          "ground_truth": null,
+          "override": null,
+          "resolution": null,
+          "status": "pending"
+        },
+        "parent_ids": [
+          "approval-vrd-bc8e452fa7f7dd48"
+        ],
+        "pipeline_latency_ms": null,
+        "producer": {
+          "instance": "approval",
+          "model": null,
+          "prompt_version": null,
+          "system": "nthlayer-respond"
+        },
+        "relations": [],
+        "service": "payment-api",
+        "subject": {
+          "agent": null,
+          "content_hash": null,
+          "environment": null,
+          "ref": "INC-PAYMENT-API-f82aeef9e1b8d4c0",
+          "service": "payment-api",
+          "summary": "approved action failed (execution_failed): rollback on payment-api",
+          "type": "remediation"
+        },
+        "type": "remediation",
+        "version": 1
+      }
+    ]
+  },
+  "approved_and_run": {
+    "assessments": [
+      {
+        "created_at": "2026-12-28T11:43:56.754393+00:00",
+        "data": {
+          "affected_services": [
+            "payment-api"
+          ],
+          "breaches": [
+            {
+              "at": "2026-12-28T11:28:56.664288+00:00",
+              "current": 0.12,
+              "kind": "quality_breach",
+              "service": "payment-api",
+              "slo": "reversal_rate",
+              "source_id": "vrd-breach-1",
+              "status": "critical",
+              "target": 0.05
+            }
+          ],
+          "change_candidates": [
+            {
+              "change_type": "deploy",
+              "dependency_of": null,
+              "id": "chg-2",
+              "occurred_at": "2026-12-28T11:25:56.664288+00:00",
+              "same_service": true,
+              "seconds_before_anchor": 180.0,
+              "service": "payment-api",
+              "summary": "deploy 2"
+            },
+            {
+              "change_type": "deploy",
+              "dependency_of": null,
+              "id": "chg-1",
+              "occurred_at": "2026-12-28T11:18:56.664288+00:00",
+              "same_service": true,
+              "seconds_before_anchor": 600.0,
+              "service": "payment-api",
+              "summary": "deploy 1"
+            }
+          ],
+          "change_lookup": {
+            "lookback_seconds": 1800,
+            "skew_seconds": 60,
+            "status": "ok"
+          },
+          "context": [
+            {
+              "applies_to": {
+                "service": "payment-api",
+                "slo": null
+              },
+              "kind": "runbook",
+              "ref": "https://runbooks.example.com/payment-api",
+              "source": "manifest:ownership.runbook",
+              "title": "Runbook"
+            },
+            {
+              "applies_to": {
+                "service": "payment-api",
+                "slo": null
+              },
+              "kind": "documentation",
+              "ref": "https://docs.example.com/payment-api",
+              "source": "manifest:ownership.documentation",
+              "title": "Documentation"
+            }
+          ],
+          "domain": {
+            "environment": "production",
+            "service": "payment-api"
+          },
+          "environment_source": "default",
+          "event_count": 1,
+          "event_types": {
+            "quality_score": 1
+          },
+          "parent_ids": [
+            "vrd-breach-1"
+          ],
+          "peak_severity": 0.9,
+          "window": {
+            "close_reason": "max_duration",
+            "closed_at": "2026-12-28T11:43:56.754393+00:00",
+            "duration_seconds": 900.090105,
+            "opened_at": "2026-12-28T11:28:56.664288+00:00"
+          }
+        },
+        "id": "csn-payment-api-production-f82aeef9e1b8d4c0",
+        "kind": "correlation_snapshot",
+        "service": "payment-api"
+      }
+    ],
+    "cases": [
+      {
+        "blast_radius": "production",
+        "briefing": "Correlation snapshot: 1 event(s) on payment-api",
+        "created_at": "2026-12-28T11:43:56.754738+00:00",
+        "has_active_incident": true,
+        "id": "case-INC-PAYMENT-API-f82aeef9e1b8d4c0",
+        "kind": "incident",
+        "priority": "P1",
+        "service": "payment-api",
+        "state": "pending",
+        "underlying_verdict": "vrd-breach-1"
+      }
+    ],
+    "verdicts": [
+      {
+        "chain_depth": 0,
+        "created_at": "2026-12-28T11:28:56.664288+00:00",
+        "decision_id": null,
+        "id": "vrd-breach-1",
+        "judgment": {
+          "action": "flag",
+          "confidence": 1.0,
+          "dimensions": null,
+          "reasoning": null,
+          "score": null,
+          "tags": null
+        },
+        "lineage": {
+          "children": [],
+          "context": [],
+          "parent": null
+        },
+        "metadata": {
+          "cost_currency": null,
+          "cost_tokens": null,
+          "custom": {
+            "current_value": 0.12,
+            "judgment_type": "reversal_rate",
+            "severity": "critical",
+            "slo_key": "payment-api:reversal_rate",
+            "slo_name": "reversal_rate",
+            "target": 0.05
+          },
+          "latency_ms": null,
+          "ttl": 7776000
+        },
+        "outcome": {
+          "closed_at": null,
+          "ground_truth": null,
+          "override": null,
+          "resolution": null,
+          "status": "pending"
+        },
+        "parent_ids": [],
+        "pipeline_latency_ms": null,
+        "producer": {
+          "instance": null,
+          "model": null,
+          "prompt_version": null,
+          "system": "nthlayer-measure"
+        },
+        "relations": [],
+        "service": "payment-api",
+        "subject": {
+          "agent": null,
+          "content_hash": null,
+          "environment": null,
+          "ref": "payment-api:reversal_rate",
+          "service": "payment-api",
+          "summary": "reversal_rate breach on payment-api: 0.12 vs target 0.05",
+          "type": "evaluation"
+        },
+        "type": "quality_breach",
+        "version": 1
+      },
+      {
+        "chain_depth": 0,
+        "created_at": "2026-12-28T11:43:56.756108+00:00",
+        "decision_id": null,
+        "id": "vrd-4248d560de6f1729",
+        "judgment": {
+          "action": "flag",
+          "confidence": 0.7,
+          "dimensions": null,
+          "reasoning": "Reversals doubled; rollback may help.",
+          "score": null,
+          "tags": null
+        },
+        "lineage": {
+          "children": [],
+          "context": [
+            "csn-payment-api-production-f82aeef9e1b8d4c0",
+            "vrd-breach-1"
+          ],
+          "parent": null
+        },
+        "metadata": {
+          "cost_currency": null,
+          "cost_tokens": null,
+          "custom": {
+            "result": {
+              "affected_slos": [
+                "reversal_rate"
+              ],
+              "assigned_team": "payments",
+              "blast_radius": [
+                "payment-api"
+              ],
+              "confidence": 0.7,
+              "reasoning": "Reversals doubled; rollback may help.",
+              "severity": 2
+            }
+          },
+          "latency_ms": null,
+          "ttl": 7776000
+        },
+        "outcome": {
+          "closed_at": null,
+          "ground_truth": null,
+          "override": null,
+          "resolution": null,
+          "status": "pending"
+        },
+        "parent_ids": [
+          "csn-payment-api-production-f82aeef9e1b8d4c0",
+          "vrd-breach-1"
+        ],
+        "pipeline_latency_ms": null,
+        "producer": {
+          "instance": null,
+          "model": "claude-sonnet-4-20250514",
+          "prompt_version": null,
+          "system": "nthlayer-respond"
+        },
+        "relations": [],
+        "service": "payment-api",
+        "subject": {
+          "agent": null,
+          "content_hash": null,
+          "environment": null,
+          "ref": "INC-PAYMENT-API-f82aeef9e1b8d4c0",
+          "service": "payment-api",
+          "summary": "SEV-2: Reversals doubled; rollback may help",
+          "type": "triage"
+        },
+        "type": "triage",
+        "version": 1
+      },
+      {
+        "chain_depth": 0,
+        "created_at": "2026-12-28T11:43:56.757794+00:00",
+        "decision_id": null,
+        "id": "vrd-eb1c1bc5a6b2033e",
+        "judgment": {
+          "action": "flag",
+          "confidence": 0.8,
+          "dimensions": null,
+          "reasoning": "The breach began after deploy 2.",
+          "score": null,
+          "tags": null
+        },
+        "lineage": {
+          "children": [],
+          "context": [
+            "csn-payment-api-production-f82aeef9e1b8d4c0",
+            "vrd-breach-1"
+          ],
+          "parent": "vrd-4248d560de6f1729"
+        },
+        "metadata": {
+          "cost_currency": null,
+          "cost_tokens": null,
+          "custom": {
+            "result": {
+              "confidence": 0.0,
+              "hypotheses": [
+                {
+                  "change_candidate": null,
+                  "confidence": 0.8,
+                  "description": "deploy 2 changed the model",
+                  "evidence": [
+                    "deploy 2"
+                  ]
+                }
+              ],
+              "reasoning": "The breach began after deploy 2.",
+              "root_cause": "deploy 2 changed the model",
+              "root_cause_confidence": 0.8
+            }
+          },
+          "latency_ms": null,
+          "ttl": 7776000
+        },
+        "outcome": {
+          "closed_at": null,
+          "ground_truth": null,
+          "override": null,
+          "resolution": null,
+          "status": "pending"
+        },
+        "parent_ids": [
+          "vrd-4248d560de6f1729"
+        ],
+        "pipeline_latency_ms": null,
+        "producer": {
+          "instance": null,
+          "model": "claude-sonnet-4-20250514",
+          "prompt_version": null,
+          "system": "nthlayer-respond"
+        },
+        "relations": [],
+        "service": "payment-api",
+        "subject": {
+          "agent": null,
+          "content_hash": null,
+          "environment": null,
+          "ref": "INC-PAYMENT-API-f82aeef9e1b8d4c0",
+          "service": "payment-api",
+          "summary": "Root cause (80% confidence): deploy 2 changed the model",
+          "type": "investigation"
+        },
+        "type": "investigation",
+        "version": 1
+      },
+      {
+        "chain_depth": 0,
+        "created_at": "2026-12-28T11:43:56.759008+00:00",
+        "decision_id": null,
+        "id": "vrd-b7a27a2640dda040",
+        "judgment": {
+          "action": "flag",
+          "confidence": 0.7,
+          "dimensions": null,
+          "reasoning": "First update.",
+          "score": null,
+          "tags": null
+        },
+        "lineage": {
+          "children": [],
+          "context": [
+            "csn-payment-api-production-f82aeef9e1b8d4c0",
+            "vrd-breach-1"
+          ],
+          "parent": "vrd-eb1c1bc5a6b2033e"
+        },
+        "metadata": {
+          "cost_currency": null,
+          "cost_tokens": null,
+          "custom": {
+            "result": {
+              "confidence": 0.7,
+              "reasoning": "First update.",
+              "updates_sent": [
+                {
+                  "channel": "slack",
+                  "content": "Investigating.",
+                  "timestamp": "2026-12-28T11:43:56.758984+00:00",
+                  "update_type": "initial"
+                }
+              ]
+            }
+          },
+          "latency_ms": null,
+          "ttl": 7776000
+        },
+        "outcome": {
+          "closed_at": null,
+          "ground_truth": null,
+          "override": null,
+          "resolution": null,
+          "status": "pending"
+        },
+        "parent_ids": [
+          "vrd-eb1c1bc5a6b2033e"
+        ],
+        "pipeline_latency_ms": null,
+        "producer": {
+          "instance": null,
+          "model": "claude-sonnet-4-20250514",
+          "prompt_version": null,
+          "system": "nthlayer-respond"
+        },
+        "relations": [],
+        "service": "payment-api",
+        "subject": {
+          "agent": null,
+          "content_hash": null,
+          "environment": null,
+          "ref": "INC-PAYMENT-API-f82aeef9e1b8d4c0",
+          "service": "payment-api",
+          "summary": "via slack: Investigating.",
+          "type": "communication"
+        },
+        "type": "communication",
+        "version": 1
+      },
+      {
+        "chain_depth": 0,
+        "created_at": "2026-12-28T11:43:56.763112+00:00",
+        "decision_id": null,
+        "id": "vrd-bc8e452fa7f7dd48",
+        "judgment": {
+          "action": "flag",
+          "confidence": 0.82,
+          "dimensions": null,
+          "reasoning": "rollback is safe.",
+          "score": null,
+          "tags": null
+        },
+        "lineage": {
+          "children": [],
+          "context": [
+            "csn-payment-api-production-f82aeef9e1b8d4c0",
+            "vrd-breach-1"
+          ],
+          "parent": "vrd-b7a27a2640dda040"
+        },
+        "metadata": {
+          "cost_currency": null,
+          "cost_tokens": null,
+          "custom": {
+            "proposed_action": "rollback",
+            "result": {
+              "autonomy_reduced": false,
+              "autonomy_reduction": {},
+              "autonomy_target": null,
+              "confidence": 0.82,
+              "executed": false,
+              "execution_result": null,
+              "new_autonomy_level": null,
+              "previous_autonomy_level": null,
+              "proposed_action": "rollback",
+              "reasoning": "rollback is safe.",
+              "requires_human_approval": true,
+              "risk_assessment": "low",
+              "target": "payment-api"
+            },
+            "target": "payment-api"
+          },
+          "latency_ms": null,
+          "ttl": 7776000
+        },
+        "outcome": {
+          "closed_at": null,
+          "ground_truth": null,
+          "override": null,
+          "resolution": null,
+          "status": "pending"
+        },
+        "parent_ids": [
+          "vrd-b7a27a2640dda040"
+        ],
+        "pipeline_latency_ms": null,
+        "producer": {
+          "instance": null,
+          "model": "claude-sonnet-4-20250514",
+          "prompt_version": null,
+          "system": "nthlayer-respond"
+        },
+        "relations": [],
+        "service": "payment-api",
+        "subject": {
+          "agent": null,
+          "content_hash": null,
+          "environment": null,
+          "ref": "INC-PAYMENT-API-f82aeef9e1b8d4c0",
+          "service": "payment-api",
+          "summary": "rollback on payment-api (requires approval)",
+          "type": "remediation"
+        },
+        "type": "remediation",
+        "version": 1
+      },
+      {
+        "chain_depth": 0,
+        "created_at": "2026-12-28T11:43:56.763247+00:00",
+        "decision_id": null,
+        "id": "approval-vrd-bc8e452fa7f7dd48",
+        "judgment": {
+          "action": "approve",
+          "confidence": 1.0,
+          "dimensions": null,
+          "reasoning": "approved",
+          "score": null,
+          "tags": null
+        },
+        "lineage": {
+          "children": [],
+          "context": [],
+          "parent": null
+        },
+        "metadata": {
+          "cost_currency": null,
+          "cost_tokens": null,
+          "custom": {},
+          "latency_ms": null,
+          "ttl": 7776000
+        },
+        "outcome": {
+          "closed_at": null,
+          "ground_truth": null,
+          "override": null,
+          "resolution": null,
+          "status": "pending"
+        },
+        "parent_ids": [
+          "vrd-bc8e452fa7f7dd48"
+        ],
+        "pipeline_latency_ms": null,
+        "producer": {
+          "instance": null,
+          "model": null,
+          "prompt_version": null,
+          "system": "nthlayer-bench"
+        },
+        "recorded_by": "operator-1",
+        "relations": [],
+        "service": null,
+        "subject": {
+          "agent": null,
+          "content_hash": null,
+          "environment": null,
+          "ref": "vrd-bc8e452fa7f7dd48",
+          "service": null,
+          "summary": "approved",
+          "type": "custom"
+        },
+        "type": "approval",
+        "version": 1
+      },
+      {
+        "chain_depth": 0,
+        "created_at": "2026-12-28T11:43:56.763692+00:00",
+        "decision_id": null,
+        "id": "vrd-5aab8f019ae98005",
+        "judgment": {
+          "action": "approve",
+          "confidence": 1.0,
+          "dimensions": null,
+          "reasoning": "operator-1 approved rollback on payment-api (approval-vrd-bc8e452fa7f7dd48): rolled back",
+          "score": null,
+          "tags": null
+        },
+        "lineage": {
+          "children": [],
+          "context": [
+            "csn-payment-api-production-f82aeef9e1b8d4c0",
+            "vrd-breach-1"
+          ],
+          "parent": "approval-vrd-bc8e452fa7f7dd48"
+        },
+        "metadata": {
+          "cost_currency": null,
+          "cost_tokens": null,
+          "custom": {
+            "approval_id": "approval-vrd-bc8e452fa7f7dd48",
+            "approved_action": "rollback",
+            "approved_by": "operator-1",
+            "target": "payment-api"
+          },
+          "latency_ms": null,
+          "ttl": 7776000
+        },
+        "outcome": {
+          "closed_at": null,
+          "ground_truth": null,
+          "override": null,
+          "resolution": null,
+          "status": "pending"
+        },
+        "parent_ids": [
+          "approval-vrd-bc8e452fa7f7dd48"
+        ],
+        "pipeline_latency_ms": null,
+        "producer": {
+          "instance": "approval",
+          "model": null,
+          "prompt_version": null,
+          "system": "nthlayer-respond"
+        },
+        "relations": [],
+        "service": "payment-api",
+        "subject": {
+          "agent": null,
+          "content_hash": null,
+          "environment": null,
+          "ref": "INC-PAYMENT-API-f82aeef9e1b8d4c0",
+          "service": "payment-api",
+          "summary": "executed: rollback on payment-api",
+          "type": "remediation"
+        },
+        "type": "remediation",
+        "version": 1
+      }
+    ]
+  },
+  "infrastructure": {
+    "assessments": [
+      {
+        "created_at": "2026-12-28T11:43:56.745586+00:00",
+        "data": {
+          "affected_services": [
+            "payment-api"
+          ],
+          "breaches": [
+            {
+              "at": "2026-12-28T11:29:56.664288+00:00",
+              "current": 82.0,
+              "kind": "slo_status",
+              "service": "payment-api",
+              "slo": "availability",
+              "source_id": "asm-2026-12-28-47d60063-00002",
+              "status": "EXHAUSTED",
+              "target": 99.9
+            }
+          ],
+          "change_candidates": [
+            {
+              "change_type": "deploy",
+              "dependency_of": null,
+              "id": "chg-2",
+              "occurred_at": "2026-12-28T11:25:56.664288+00:00",
+              "same_service": true,
+              "seconds_before_anchor": 240.0,
+              "service": "payment-api",
+              "summary": "deploy 2"
+            },
+            {
+              "change_type": "deploy",
+              "dependency_of": null,
+              "id": "chg-1",
+              "occurred_at": "2026-12-28T11:18:56.664288+00:00",
+              "same_service": true,
+              "seconds_before_anchor": 660.0,
+              "service": "payment-api",
+              "summary": "deploy 1"
+            }
+          ],
+          "change_lookup": {
+            "lookback_seconds": 1800,
+            "skew_seconds": 60,
+            "status": "ok"
+          },
+          "context": [
+            {
+              "applies_to": {
+                "service": "payment-api",
+                "slo": null
+              },
+              "kind": "runbook",
+              "ref": "https://runbooks.example.com/payment-api",
+              "source": "manifest:ownership.runbook",
+              "title": "Runbook"
+            },
+            {
+              "applies_to": {
+                "service": "payment-api",
+                "slo": null
+              },
+              "kind": "documentation",
+              "ref": "https://docs.example.com/payment-api",
+              "source": "manifest:ownership.documentation",
+              "title": "Documentation"
+            },
+            {
+              "applies_to": {
+                "service": "payment-api",
+                "slo": "availability"
+              },
+              "kind": "slo_query",
+              "ref": "sum(rate(http_requests_total{service=\"payment-api\",code!~\"5..\"}[5m]))",
+              "source": "manifest:slos.indicator_query",
+              "title": "SLO query: availability"
+            }
+          ],
+          "domain": {
+            "environment": "production",
+            "service": "payment-api"
+          },
+          "environment_source": "default",
+          "event_count": 1,
+          "event_types": {
+            "metric_breach": 1
+          },
+          "parent_ids": [],
+          "peak_severity": 1.0,
+          "window": {
+            "close_reason": "max_duration",
+            "closed_at": "2026-12-28T11:43:56.745586+00:00",
+            "duration_seconds": 900.081298,
+            "opened_at": "2026-12-28T11:28:56.664288+00:00"
+          }
+        },
+        "id": "csn-payment-api-production-7ea66c7d9e3f6311",
+        "kind": "correlation_snapshot",
+        "service": "payment-api"
+      }
+    ],
+    "cases": [
+      {
+        "blast_radius": "production",
+        "briefing": "Correlation snapshot: 1 event(s) on payment-api",
+        "created_at": "2026-12-28T11:43:56.745907+00:00",
+        "has_active_incident": true,
+        "id": "case-INC-PAYMENT-API-ecc3f0916e835325",
+        "kind": "incident",
+        "priority": "P1",
+        "service": "payment-api",
+        "state": "pending",
+        "underlying_verdict": "vrd-3b4b01813a12f590"
+      }
+    ],
+    "verdicts": [
+      {
+        "chain_depth": 0,
+        "created_at": "2026-12-28T11:43:56.747239+00:00",
+        "decision_id": null,
+        "id": "vrd-3b4b01813a12f590",
+        "judgment": {
+          "action": "flag",
+          "confidence": 0.7,
+          "dimensions": null,
+          "reasoning": "Reversals doubled; rollback may help.",
+          "score": null,
+          "tags": null
+        },
+        "lineage": {
+          "children": [],
+          "context": [
+            "csn-payment-api-production-7ea66c7d9e3f6311"
+          ],
+          "parent": null
+        },
+        "metadata": {
+          "cost_currency": null,
+          "cost_tokens": null,
+          "custom": {
+            "result": {
+              "affected_slos": [
+                "reversal_rate"
+              ],
+              "assigned_team": "payments",
+              "blast_radius": [
+                "payment-api"
+              ],
+              "confidence": 0.7,
+              "reasoning": "Reversals doubled; rollback may help.",
+              "severity": 2
+            }
+          },
+          "latency_ms": null,
+          "ttl": 7776000
+        },
+        "outcome": {
+          "closed_at": null,
+          "ground_truth": null,
+          "override": null,
+          "resolution": null,
+          "status": "pending"
+        },
+        "parent_ids": [
+          "csn-payment-api-production-7ea66c7d9e3f6311"
+        ],
+        "pipeline_latency_ms": null,
+        "producer": {
+          "instance": null,
+          "model": "claude-sonnet-4-20250514",
+          "prompt_version": null,
+          "system": "nthlayer-respond"
+        },
+        "relations": [],
+        "service": "payment-api",
+        "subject": {
+          "agent": null,
+          "content_hash": null,
+          "environment": null,
+          "ref": "INC-PAYMENT-API-ecc3f0916e835325",
+          "service": "payment-api",
+          "summary": "SEV-2: Reversals doubled; rollback may help",
+          "type": "triage"
+        },
+        "type": "triage",
+        "version": 1
+      },
+      {
+        "chain_depth": 0,
+        "created_at": "2026-12-28T11:43:56.748900+00:00",
+        "decision_id": null,
+        "id": "vrd-705ec005827400f7",
+        "judgment": {
+          "action": "flag",
+          "confidence": 0.8,
+          "dimensions": null,
+          "reasoning": "The breach began after deploy 2.",
+          "score": null,
+          "tags": null
+        },
+        "lineage": {
+          "children": [],
+          "context": [
+            "csn-payment-api-production-7ea66c7d9e3f6311"
+          ],
+          "parent": "vrd-3b4b01813a12f590"
+        },
+        "metadata": {
+          "cost_currency": null,
+          "cost_tokens": null,
+          "custom": {
+            "result": {
+              "confidence": 0.0,
+              "hypotheses": [
+                {
+                  "change_candidate": null,
+                  "confidence": 0.8,
+                  "description": "deploy 2 changed the model",
+                  "evidence": [
+                    "deploy 2"
+                  ]
+                }
+              ],
+              "reasoning": "The breach began after deploy 2.",
+              "root_cause": "deploy 2 changed the model",
+              "root_cause_confidence": 0.8
+            }
+          },
+          "latency_ms": null,
+          "ttl": 7776000
+        },
+        "outcome": {
+          "closed_at": null,
+          "ground_truth": null,
+          "override": null,
+          "resolution": null,
+          "status": "pending"
+        },
+        "parent_ids": [
+          "vrd-3b4b01813a12f590"
+        ],
+        "pipeline_latency_ms": null,
+        "producer": {
+          "instance": null,
+          "model": "claude-sonnet-4-20250514",
+          "prompt_version": null,
+          "system": "nthlayer-respond"
+        },
+        "relations": [],
+        "service": "payment-api",
+        "subject": {
+          "agent": null,
+          "content_hash": null,
+          "environment": null,
+          "ref": "INC-PAYMENT-API-ecc3f0916e835325",
+          "service": "payment-api",
+          "summary": "Root cause (80% confidence): deploy 2 changed the model",
+          "type": "investigation"
+        },
+        "type": "investigation",
+        "version": 1
+      },
+      {
+        "chain_depth": 0,
+        "created_at": "2026-12-28T11:43:56.750132+00:00",
+        "decision_id": null,
+        "id": "vrd-f072b50e92ce0df6",
+        "judgment": {
+          "action": "flag",
+          "confidence": 0.7,
+          "dimensions": null,
+          "reasoning": "First update.",
+          "score": null,
+          "tags": null
+        },
+        "lineage": {
+          "children": [],
+          "context": [
+            "csn-payment-api-production-7ea66c7d9e3f6311"
+          ],
+          "parent": "vrd-705ec005827400f7"
+        },
+        "metadata": {
+          "cost_currency": null,
+          "cost_tokens": null,
+          "custom": {
+            "result": {
+              "confidence": 0.7,
+              "reasoning": "First update.",
+              "updates_sent": [
+                {
+                  "channel": "slack",
+                  "content": "Investigating.",
+                  "timestamp": "2026-12-28T11:43:56.750106+00:00",
+                  "update_type": "initial"
+                }
+              ]
+            }
+          },
+          "latency_ms": null,
+          "ttl": 7776000
+        },
+        "outcome": {
+          "closed_at": null,
+          "ground_truth": null,
+          "override": null,
+          "resolution": null,
+          "status": "pending"
+        },
+        "parent_ids": [
+          "vrd-705ec005827400f7"
+        ],
+        "pipeline_latency_ms": null,
+        "producer": {
+          "instance": null,
+          "model": "claude-sonnet-4-20250514",
+          "prompt_version": null,
+          "system": "nthlayer-respond"
+        },
+        "relations": [],
+        "service": "payment-api",
+        "subject": {
+          "agent": null,
+          "content_hash": null,
+          "environment": null,
+          "ref": "INC-PAYMENT-API-ecc3f0916e835325",
+          "service": "payment-api",
+          "summary": "via slack: Investigating.",
+          "type": "communication"
+        },
+        "type": "communication",
+        "version": 1
+      },
+      {
+        "chain_depth": 0,
+        "created_at": "2026-12-28T11:43:56.754123+00:00",
+        "decision_id": null,
+        "id": "vrd-8e44749700ecf058",
+        "judgment": {
+          "action": "flag",
+          "confidence": 0.82,
+          "dimensions": null,
+          "reasoning": "rollback is safe.",
+          "score": null,
+          "tags": null
+        },
+        "lineage": {
+          "children": [],
+          "context": [
+            "csn-payment-api-production-7ea66c7d9e3f6311"
+          ],
+          "parent": "vrd-f072b50e92ce0df6"
+        },
+        "metadata": {
+          "cost_currency": null,
+          "cost_tokens": null,
+          "custom": {
+            "proposed_action": "rollback",
+            "result": {
+              "autonomy_reduced": false,
+              "autonomy_reduction": {},
+              "autonomy_target": null,
+              "confidence": 0.82,
+              "executed": false,
+              "execution_result": null,
+              "new_autonomy_level": null,
+              "previous_autonomy_level": null,
+              "proposed_action": "rollback",
+              "reasoning": "rollback is safe.",
+              "requires_human_approval": true,
+              "risk_assessment": "low",
+              "target": "payment-api"
+            },
+            "target": "payment-api"
+          },
+          "latency_ms": null,
+          "ttl": 7776000
+        },
+        "outcome": {
+          "closed_at": null,
+          "ground_truth": null,
+          "override": null,
+          "resolution": null,
+          "status": "pending"
+        },
+        "parent_ids": [
+          "vrd-f072b50e92ce0df6"
+        ],
+        "pipeline_latency_ms": null,
+        "producer": {
+          "instance": null,
+          "model": "claude-sonnet-4-20250514",
+          "prompt_version": null,
+          "system": "nthlayer-respond"
+        },
+        "relations": [],
+        "service": "payment-api",
+        "subject": {
+          "agent": null,
+          "content_hash": null,
+          "environment": null,
+          "ref": "INC-PAYMENT-API-ecc3f0916e835325",
+          "service": "payment-api",
+          "summary": "rollback on payment-api (requires approval)",
+          "type": "remediation"
+        },
+        "type": "remediation",
+        "version": 1
+      }
+    ]
+  },
+  "investigation_failed": {
+    "assessments": [
+      {
+        "created_at": "2026-12-28T11:43:56.773700+00:00",
+        "data": {
+          "affected_services": [
+            "payment-api"
+          ],
+          "breaches": [
+            {
+              "at": "2026-12-28T11:28:56.664288+00:00",
+              "current": 0.12,
+              "kind": "quality_breach",
+              "service": "payment-api",
+              "slo": "reversal_rate",
+              "source_id": "vrd-breach-1",
+              "status": "critical",
+              "target": 0.05
+            }
+          ],
+          "change_candidates": [
+            {
+              "change_type": "deploy",
+              "dependency_of": null,
+              "id": "chg-2",
+              "occurred_at": "2026-12-28T11:25:56.664288+00:00",
+              "same_service": true,
+              "seconds_before_anchor": 180.0,
+              "service": "payment-api",
+              "summary": "deploy 2"
+            },
+            {
+              "change_type": "deploy",
+              "dependency_of": null,
+              "id": "chg-1",
+              "occurred_at": "2026-12-28T11:18:56.664288+00:00",
+              "same_service": true,
+              "seconds_before_anchor": 600.0,
+              "service": "payment-api",
+              "summary": "deploy 1"
+            }
+          ],
+          "change_lookup": {
+            "lookback_seconds": 1800,
+            "skew_seconds": 60,
+            "status": "ok"
+          },
+          "context": [
+            {
+              "applies_to": {
+                "service": "payment-api",
+                "slo": null
+              },
+              "kind": "runbook",
+              "ref": "https://runbooks.example.com/payment-api",
+              "source": "manifest:ownership.runbook",
+              "title": "Runbook"
+            },
+            {
+              "applies_to": {
+                "service": "payment-api",
+                "slo": null
+              },
+              "kind": "documentation",
+              "ref": "https://docs.example.com/payment-api",
+              "source": "manifest:ownership.documentation",
+              "title": "Documentation"
+            }
+          ],
+          "domain": {
+            "environment": "production",
+            "service": "payment-api"
+          },
+          "environment_source": "default",
+          "event_count": 1,
+          "event_types": {
+            "quality_score": 1
+          },
+          "parent_ids": [
+            "vrd-breach-1"
+          ],
+          "peak_severity": 0.9,
+          "window": {
+            "close_reason": "max_duration",
+            "closed_at": "2026-12-28T11:43:56.773700+00:00",
+            "duration_seconds": 900.109412,
+            "opened_at": "2026-12-28T11:28:56.664288+00:00"
+          }
+        },
+        "id": "csn-payment-api-production-f82aeef9e1b8d4c0",
+        "kind": "correlation_snapshot",
+        "service": "payment-api"
+      }
+    ],
+    "cases": [
+      {
+        "blast_radius": "production",
+        "briefing": "Correlation snapshot: 1 event(s) on payment-api",
+        "created_at": "2026-12-28T11:43:56.774373+00:00",
+        "has_active_incident": true,
+        "id": "case-INC-PAYMENT-API-f82aeef9e1b8d4c0",
+        "kind": "incident",
+        "priority": "P1",
+        "service": "payment-api",
+        "state": "pending",
+        "underlying_verdict": "vrd-breach-1"
+      }
+    ],
+    "verdicts": [
+      {
+        "chain_depth": 0,
+        "created_at": "2026-12-28T11:28:56.664288+00:00",
+        "decision_id": null,
+        "id": "vrd-breach-1",
+        "judgment": {
+          "action": "flag",
+          "confidence": 1.0,
+          "dimensions": null,
+          "reasoning": null,
+          "score": null,
+          "tags": null
+        },
+        "lineage": {
+          "children": [],
+          "context": [],
+          "parent": null
+        },
+        "metadata": {
+          "cost_currency": null,
+          "cost_tokens": null,
+          "custom": {
+            "current_value": 0.12,
+            "judgment_type": "reversal_rate",
+            "severity": "critical",
+            "slo_key": "payment-api:reversal_rate",
+            "slo_name": "reversal_rate",
+            "target": 0.05
+          },
+          "latency_ms": null,
+          "ttl": 7776000
+        },
+        "outcome": {
+          "closed_at": null,
+          "ground_truth": null,
+          "override": null,
+          "resolution": null,
+          "status": "pending"
+        },
+        "parent_ids": [],
+        "pipeline_latency_ms": null,
+        "producer": {
+          "instance": null,
+          "model": null,
+          "prompt_version": null,
+          "system": "nthlayer-measure"
+        },
+        "relations": [],
+        "service": "payment-api",
+        "subject": {
+          "agent": null,
+          "content_hash": null,
+          "environment": null,
+          "ref": "payment-api:reversal_rate",
+          "service": "payment-api",
+          "summary": "reversal_rate breach on payment-api: 0.12 vs target 0.05",
+          "type": "evaluation"
+        },
+        "type": "quality_breach",
+        "version": 1
+      },
+      {
+        "chain_depth": 0,
+        "created_at": "2026-12-28T11:43:56.775695+00:00",
+        "decision_id": null,
+        "id": "vrd-4248d560de6f1729",
+        "judgment": {
+          "action": "flag",
+          "confidence": 0.7,
+          "dimensions": null,
+          "reasoning": "Reversals doubled; rollback may help.",
+          "score": null,
+          "tags": null
+        },
+        "lineage": {
+          "children": [],
+          "context": [
+            "csn-payment-api-production-f82aeef9e1b8d4c0",
+            "vrd-breach-1"
+          ],
+          "parent": null
+        },
+        "metadata": {
+          "cost_currency": null,
+          "cost_tokens": null,
+          "custom": {
+            "result": {
+              "affected_slos": [
+                "reversal_rate"
+              ],
+              "assigned_team": "payments",
+              "blast_radius": [
+                "payment-api"
+              ],
+              "confidence": 0.7,
+              "reasoning": "Reversals doubled; rollback may help.",
+              "severity": 2
+            }
+          },
+          "latency_ms": null,
+          "ttl": 7776000
+        },
+        "outcome": {
+          "closed_at": null,
+          "ground_truth": null,
+          "override": null,
+          "resolution": null,
+          "status": "pending"
+        },
+        "parent_ids": [
+          "csn-payment-api-production-f82aeef9e1b8d4c0",
+          "vrd-breach-1"
+        ],
+        "pipeline_latency_ms": null,
+        "producer": {
+          "instance": null,
+          "model": "claude-sonnet-4-20250514",
+          "prompt_version": null,
+          "system": "nthlayer-respond"
+        },
+        "relations": [],
+        "service": "payment-api",
+        "subject": {
+          "agent": null,
+          "content_hash": null,
+          "environment": null,
+          "ref": "INC-PAYMENT-API-f82aeef9e1b8d4c0",
+          "service": "payment-api",
+          "summary": "SEV-2: Reversals doubled; rollback may help",
+          "type": "triage"
+        },
+        "type": "triage",
+        "version": 1
+      },
+      {
+        "chain_depth": 0,
+        "created_at": "2026-12-28T11:43:56.893040+00:00",
+        "decision_id": null,
+        "id": "vrd-d2b3b3a94d3f96a0",
+        "judgment": {
+          "action": "escalate",
+          "confidence": 0.0,
+          "dimensions": null,
+          "reasoning": "Agent operating in degraded mode: the model did not answer",
+          "score": null,
+          "tags": [
+            "degraded",
+            "human-takeover-required"
+          ]
+        },
+        "lineage": {
+          "children": [],
+          "context": [
+            "csn-payment-api-production-f82aeef9e1b8d4c0",
+            "vrd-breach-1"
+          ],
+          "parent": "vrd-4248d560de6f1729"
+        },
+        "metadata": {
+          "cost_currency": null,
+          "cost_tokens": null,
+          "custom": {},
+          "latency_ms": null,
+          "ttl": 7776000
+        },
+        "outcome": {
+          "closed_at": null,
+          "ground_truth": null,
+          "override": null,
+          "resolution": null,
+          "status": "pending"
+        },
+        "parent_ids": [
+          "vrd-4248d560de6f1729"
+        ],
+        "pipeline_latency_ms": null,
+        "producer": {
+          "instance": null,
+          "model": "claude-sonnet-4-20250514",
+          "prompt_version": null,
+          "system": "nthlayer-respond"
+        },
+        "relations": [],
+        "service": "payment-api",
+        "subject": {
+          "agent": null,
+          "content_hash": null,
+          "environment": null,
+          "ref": "INC-PAYMENT-API-f82aeef9e1b8d4c0",
+          "service": "payment-api",
+          "summary": "DEGRADED: Manual investigation required \u2014 root cause from correlation: unknown (unknown)",
+          "type": "investigation"
+        },
+        "type": "investigation",
+        "version": 1
+      },
+      {
+        "chain_depth": 0,
+        "created_at": "2026-12-28T11:43:56.894515+00:00",
+        "decision_id": null,
+        "id": "vrd-b7a27a2640dda040",
+        "judgment": {
+          "action": "flag",
+          "confidence": 0.7,
+          "dimensions": null,
+          "reasoning": "First update.",
+          "score": null,
+          "tags": null
+        },
+        "lineage": {
+          "children": [],
+          "context": [
+            "csn-payment-api-production-f82aeef9e1b8d4c0",
+            "vrd-breach-1"
+          ],
+          "parent": "vrd-d2b3b3a94d3f96a0"
+        },
+        "metadata": {
+          "cost_currency": null,
+          "cost_tokens": null,
+          "custom": {
+            "result": {
+              "confidence": 0.7,
+              "reasoning": "First update.",
+              "updates_sent": [
+                {
+                  "channel": "slack",
+                  "content": "Investigating.",
+                  "timestamp": "2026-12-28T11:43:56.894482+00:00",
+                  "update_type": "initial"
+                }
+              ]
+            }
+          },
+          "latency_ms": null,
+          "ttl": 7776000
+        },
+        "outcome": {
+          "closed_at": null,
+          "ground_truth": null,
+          "override": null,
+          "resolution": null,
+          "status": "pending"
+        },
+        "parent_ids": [
+          "vrd-d2b3b3a94d3f96a0"
+        ],
+        "pipeline_latency_ms": null,
+        "producer": {
+          "instance": null,
+          "model": "claude-sonnet-4-20250514",
+          "prompt_version": null,
+          "system": "nthlayer-respond"
+        },
+        "relations": [],
+        "service": "payment-api",
+        "subject": {
+          "agent": null,
+          "content_hash": null,
+          "environment": null,
+          "ref": "INC-PAYMENT-API-f82aeef9e1b8d4c0",
+          "service": "payment-api",
+          "summary": "via slack: Investigating.",
+          "type": "communication"
+        },
+        "type": "communication",
+        "version": 1
+      }
+    ]
+  },
+  "ordinary": {
+    "assessments": [
+      {
+        "created_at": "2026-12-28T11:43:56.664891+00:00",
+        "data": {
+          "affected_services": [
+            "payment-api"
+          ],
+          "breaches": [
+            {
+              "at": "2026-12-28T11:28:56.664288+00:00",
+              "current": 0.12,
+              "kind": "quality_breach",
+              "service": "payment-api",
+              "slo": "reversal_rate",
+              "source_id": "vrd-breach-1",
+              "status": "critical",
+              "target": 0.05
+            },
+            {
+              "at": "2026-12-28T11:29:56.664288+00:00",
+              "current": 82.0,
+              "kind": "slo_status",
+              "service": "payment-api",
+              "slo": "availability",
+              "source_id": "asm-2026-12-28-1d1a6dab-00001",
+              "status": "EXHAUSTED",
+              "target": 99.9
+            }
+          ],
+          "change_candidates": [
+            {
+              "change_type": "deploy",
+              "dependency_of": null,
+              "id": "chg-2",
+              "occurred_at": "2026-12-28T11:25:56.664288+00:00",
+              "same_service": true,
+              "seconds_before_anchor": 180.0,
+              "service": "payment-api",
+              "summary": "deploy 2"
+            },
+            {
+              "change_type": "deploy",
+              "dependency_of": null,
+              "id": "chg-1",
+              "occurred_at": "2026-12-28T11:18:56.664288+00:00",
+              "same_service": true,
+              "seconds_before_anchor": 600.0,
+              "service": "payment-api",
+              "summary": "deploy 1"
+            }
+          ],
+          "change_lookup": {
+            "lookback_seconds": 1800,
+            "skew_seconds": 60,
+            "status": "ok"
+          },
+          "context": [
+            {
+              "applies_to": {
+                "service": "payment-api",
+                "slo": null
+              },
+              "kind": "runbook",
+              "ref": "https://runbooks.example.com/payment-api",
+              "source": "manifest:ownership.runbook",
+              "title": "Runbook"
+            },
+            {
+              "applies_to": {
+                "service": "payment-api",
+                "slo": null
+              },
+              "kind": "documentation",
+              "ref": "https://docs.example.com/payment-api",
+              "source": "manifest:ownership.documentation",
+              "title": "Documentation"
+            },
+            {
+              "applies_to": {
+                "service": "payment-api",
+                "slo": "availability"
+              },
+              "kind": "slo_query",
+              "ref": "sum(rate(http_requests_total{service=\"payment-api\",code!~\"5..\"}[5m]))",
+              "source": "manifest:slos.indicator_query",
+              "title": "SLO query: availability"
+            }
+          ],
+          "domain": {
+            "environment": "production",
+            "service": "payment-api"
+          },
+          "environment_source": "default",
+          "event_count": 2,
+          "event_types": {
+            "metric_breach": 1,
+            "quality_score": 1
+          },
+          "parent_ids": [
+            "vrd-breach-1"
+          ],
+          "peak_severity": 1.0,
+          "window": {
+            "close_reason": "max_duration",
+            "closed_at": "2026-12-28T11:43:56.664891+00:00",
+            "duration_seconds": 900.000603,
+            "opened_at": "2026-12-28T11:28:56.664288+00:00"
+          }
+        },
+        "id": "csn-payment-api-production-f82aeef9e1b8d4c0",
+        "kind": "correlation_snapshot",
+        "service": "payment-api"
+      }
+    ],
+    "cases": [
+      {
+        "blast_radius": "production",
+        "briefing": "Correlation snapshot: 2 event(s) on payment-api",
+        "created_at": "2026-12-28T11:43:56.708620+00:00",
+        "has_active_incident": true,
+        "id": "case-INC-PAYMENT-API-f82aeef9e1b8d4c0",
+        "kind": "incident",
+        "priority": "P1",
+        "service": "payment-api",
+        "state": "pending",
+        "underlying_verdict": "vrd-breach-1"
+      }
+    ],
+    "verdicts": [
+      {
+        "chain_depth": 0,
+        "created_at": "2026-12-28T11:28:56.664288+00:00",
+        "decision_id": null,
+        "id": "vrd-breach-1",
+        "judgment": {
+          "action": "flag",
+          "confidence": 1.0,
+          "dimensions": null,
+          "reasoning": null,
+          "score": null,
+          "tags": null
+        },
+        "lineage": {
+          "children": [],
+          "context": [],
+          "parent": null
+        },
+        "metadata": {
+          "cost_currency": null,
+          "cost_tokens": null,
+          "custom": {
+            "current_value": 0.12,
+            "judgment_type": "reversal_rate",
+            "severity": "critical",
+            "slo_key": "payment-api:reversal_rate",
+            "slo_name": "reversal_rate",
+            "target": 0.05
+          },
+          "latency_ms": null,
+          "ttl": 7776000
+        },
+        "outcome": {
+          "closed_at": null,
+          "ground_truth": null,
+          "override": null,
+          "resolution": null,
+          "status": "pending"
+        },
+        "parent_ids": [],
+        "pipeline_latency_ms": null,
+        "producer": {
+          "instance": null,
+          "model": null,
+          "prompt_version": null,
+          "system": "nthlayer-measure"
+        },
+        "relations": [],
+        "service": "payment-api",
+        "subject": {
+          "agent": null,
+          "content_hash": null,
+          "environment": null,
+          "ref": "payment-api:reversal_rate",
+          "service": "payment-api",
+          "summary": "reversal_rate breach on payment-api: 0.12 vs target 0.05",
+          "type": "evaluation"
+        },
+        "type": "quality_breach",
+        "version": 1
+      },
+      {
+        "chain_depth": 0,
+        "created_at": "2026-12-28T11:43:56.710291+00:00",
+        "decision_id": null,
+        "id": "vrd-4248d560de6f1729",
+        "judgment": {
+          "action": "flag",
+          "confidence": 0.7,
+          "dimensions": null,
+          "reasoning": "Reversals doubled; rollback may help.",
+          "score": null,
+          "tags": null
+        },
+        "lineage": {
+          "children": [],
+          "context": [
+            "csn-payment-api-production-f82aeef9e1b8d4c0",
+            "vrd-breach-1"
+          ],
+          "parent": null
+        },
+        "metadata": {
+          "cost_currency": null,
+          "cost_tokens": null,
+          "custom": {
+            "result": {
+              "affected_slos": [
+                "reversal_rate"
+              ],
+              "assigned_team": "payments",
+              "blast_radius": [
+                "payment-api"
+              ],
+              "confidence": 0.7,
+              "reasoning": "Reversals doubled; rollback may help.",
+              "severity": 2
+            }
+          },
+          "latency_ms": null,
+          "ttl": 7776000
+        },
+        "outcome": {
+          "closed_at": null,
+          "ground_truth": null,
+          "override": null,
+          "resolution": null,
+          "status": "pending"
+        },
+        "parent_ids": [
+          "csn-payment-api-production-f82aeef9e1b8d4c0",
+          "vrd-breach-1"
+        ],
+        "pipeline_latency_ms": null,
+        "producer": {
+          "instance": null,
+          "model": "claude-sonnet-4-20250514",
+          "prompt_version": null,
+          "system": "nthlayer-respond"
+        },
+        "relations": [],
+        "service": "payment-api",
+        "subject": {
+          "agent": null,
+          "content_hash": null,
+          "environment": null,
+          "ref": "INC-PAYMENT-API-f82aeef9e1b8d4c0",
+          "service": "payment-api",
+          "summary": "SEV-2: Reversals doubled; rollback may help",
+          "type": "triage"
+        },
+        "type": "triage",
+        "version": 1
+      },
+      {
+        "chain_depth": 0,
+        "created_at": "2026-12-28T11:43:56.712065+00:00",
+        "decision_id": null,
+        "id": "vrd-eb1c1bc5a6b2033e",
+        "judgment": {
+          "action": "flag",
+          "confidence": 0.8,
+          "dimensions": null,
+          "reasoning": "The breach began after deploy 2.",
+          "score": null,
+          "tags": null
+        },
+        "lineage": {
+          "children": [],
+          "context": [
+            "csn-payment-api-production-f82aeef9e1b8d4c0",
+            "vrd-breach-1"
+          ],
+          "parent": "vrd-4248d560de6f1729"
+        },
+        "metadata": {
+          "cost_currency": null,
+          "cost_tokens": null,
+          "custom": {
+            "result": {
+              "confidence": 0.0,
+              "hypotheses": [
+                {
+                  "change_candidate": null,
+                  "confidence": 0.8,
+                  "description": "deploy 2 changed the model",
+                  "evidence": [
+                    "deploy 2"
+                  ]
+                }
+              ],
+              "reasoning": "The breach began after deploy 2.",
+              "root_cause": "deploy 2 changed the model",
+              "root_cause_confidence": 0.8
+            }
+          },
+          "latency_ms": null,
+          "ttl": 7776000
+        },
+        "outcome": {
+          "closed_at": null,
+          "ground_truth": null,
+          "override": null,
+          "resolution": null,
+          "status": "pending"
+        },
+        "parent_ids": [
+          "vrd-4248d560de6f1729"
+        ],
+        "pipeline_latency_ms": null,
+        "producer": {
+          "instance": null,
+          "model": "claude-sonnet-4-20250514",
+          "prompt_version": null,
+          "system": "nthlayer-respond"
+        },
+        "relations": [],
+        "service": "payment-api",
+        "subject": {
+          "agent": null,
+          "content_hash": null,
+          "environment": null,
+          "ref": "INC-PAYMENT-API-f82aeef9e1b8d4c0",
+          "service": "payment-api",
+          "summary": "Root cause (80% confidence): deploy 2 changed the model",
+          "type": "investigation"
+        },
+        "type": "investigation",
+        "version": 1
+      },
+      {
+        "chain_depth": 0,
+        "created_at": "2026-12-28T11:43:56.713291+00:00",
+        "decision_id": null,
+        "id": "vrd-b7a27a2640dda040",
+        "judgment": {
+          "action": "flag",
+          "confidence": 0.7,
+          "dimensions": null,
+          "reasoning": "First update.",
+          "score": null,
+          "tags": null
+        },
+        "lineage": {
+          "children": [],
+          "context": [
+            "csn-payment-api-production-f82aeef9e1b8d4c0",
+            "vrd-breach-1"
+          ],
+          "parent": "vrd-eb1c1bc5a6b2033e"
+        },
+        "metadata": {
+          "cost_currency": null,
+          "cost_tokens": null,
+          "custom": {
+            "result": {
+              "confidence": 0.7,
+              "reasoning": "First update.",
+              "updates_sent": [
+                {
+                  "channel": "slack",
+                  "content": "Investigating.",
+                  "timestamp": "2026-12-28T11:43:56.713262+00:00",
+                  "update_type": "initial"
+                }
+              ]
+            }
+          },
+          "latency_ms": null,
+          "ttl": 7776000
+        },
+        "outcome": {
+          "closed_at": null,
+          "ground_truth": null,
+          "override": null,
+          "resolution": null,
+          "status": "pending"
+        },
+        "parent_ids": [
+          "vrd-eb1c1bc5a6b2033e"
+        ],
+        "pipeline_latency_ms": null,
+        "producer": {
+          "instance": null,
+          "model": "claude-sonnet-4-20250514",
+          "prompt_version": null,
+          "system": "nthlayer-respond"
+        },
+        "relations": [],
+        "service": "payment-api",
+        "subject": {
+          "agent": null,
+          "content_hash": null,
+          "environment": null,
+          "ref": "INC-PAYMENT-API-f82aeef9e1b8d4c0",
+          "service": "payment-api",
+          "summary": "via slack: Investigating.",
+          "type": "communication"
+        },
+        "type": "communication",
+        "version": 1
+      },
+      {
+        "chain_depth": 0,
+        "created_at": "2026-12-28T11:43:56.718299+00:00",
         "decision_id": null,
         "id": "vrd-bc8e452fa7f7dd48",
         "judgment": {
@@ -905,14 +2466,14 @@
   "shared_breach": {
     "assessments": [
       {
-        "created_at": "2026-12-28T10:59:59.243008+00:00",
+        "created_at": "2026-12-28T11:43:56.736726+00:00",
         "data": {
           "affected_services": [
             "payment-api"
           ],
           "breaches": [
             {
-              "at": "2026-12-28T10:44:59.164305+00:00",
+              "at": "2026-12-28T11:28:56.664288+00:00",
               "current": 0.12,
               "kind": "quality_breach",
               "service": "payment-api",
@@ -922,7 +2483,7 @@
               "target": 0.05
             },
             {
-              "at": "2026-12-28T10:44:59.164305+00:00",
+              "at": "2026-12-28T11:28:56.664288+00:00",
               "current": 0.12,
               "kind": "quality_breach",
               "service": "payment-api",
@@ -937,7 +2498,7 @@
               "change_type": "deploy",
               "dependency_of": null,
               "id": "chg-2",
-              "occurred_at": "2026-12-28T10:41:59.164305+00:00",
+              "occurred_at": "2026-12-28T11:25:56.664288+00:00",
               "same_service": true,
               "seconds_before_anchor": 180.0,
               "service": "payment-api",
@@ -947,7 +2508,7 @@
               "change_type": "deploy",
               "dependency_of": null,
               "id": "chg-1",
-              "occurred_at": "2026-12-28T10:34:59.164305+00:00",
+              "occurred_at": "2026-12-28T11:18:56.664288+00:00",
               "same_service": true,
               "seconds_before_anchor": 600.0,
               "service": "payment-api",
@@ -997,9 +2558,9 @@
           "peak_severity": 0.9,
           "window": {
             "close_reason": "max_duration",
-            "closed_at": "2026-12-28T10:59:59.243008+00:00",
-            "duration_seconds": 900.078703,
-            "opened_at": "2026-12-28T10:44:59.164305+00:00"
+            "closed_at": "2026-12-28T11:43:56.736726+00:00",
+            "duration_seconds": 900.072438,
+            "opened_at": "2026-12-28T11:28:56.664288+00:00"
           }
         },
         "id": "csn-payment-api-production-f82aeef9e1b8d4c0",
@@ -1011,7 +2572,7 @@
       {
         "blast_radius": "production",
         "briefing": "reversal_rate breach on payment-api: 0.12 vs target 0.05",
-        "created_at": "2026-12-28T10:59:59.221382+00:00",
+        "created_at": "2026-12-28T11:43:56.718829+00:00",
         "has_active_incident": true,
         "id": "case-INC-PAYMENT-API-f82aeef9e1b8d4c0",
         "kind": "incident",
@@ -1023,7 +2584,7 @@
       {
         "blast_radius": "production",
         "briefing": "Correlation snapshot: 2 event(s) on payment-api",
-        "created_at": "2026-12-28T10:59:59.243444+00:00",
+        "created_at": "2026-12-28T11:43:56.737128+00:00",
         "has_active_incident": true,
         "id": "case-INC-PAYMENT-API-55d807790e9d9778",
         "kind": "incident",
@@ -1036,7 +2597,7 @@
     "verdicts": [
       {
         "chain_depth": 0,
-        "created_at": "2026-12-28T10:44:59.164305+00:00",
+        "created_at": "2026-12-28T11:28:56.664288+00:00",
         "decision_id": null,
         "id": "vrd-breach-1",
         "judgment": {
@@ -1097,7 +2658,7 @@
       },
       {
         "chain_depth": 0,
-        "created_at": "2026-12-28T10:59:59.235419+00:00",
+        "created_at": "2026-12-28T11:43:56.729477+00:00",
         "decision_id": null,
         "id": "vrd-4248d560de6f1729",
         "judgment": {
@@ -1168,7 +2729,7 @@
       },
       {
         "chain_depth": 0,
-        "created_at": "2026-12-28T10:59:59.237410+00:00",
+        "created_at": "2026-12-28T11:43:56.731293+00:00",
         "decision_id": null,
         "id": "vrd-eb1c1bc5a6b2033e",
         "judgment": {
@@ -1243,7 +2804,7 @@
       },
       {
         "chain_depth": 0,
-        "created_at": "2026-12-28T10:59:59.238710+00:00",
+        "created_at": "2026-12-28T11:43:56.732561+00:00",
         "decision_id": null,
         "id": "vrd-b7a27a2640dda040",
         "judgment": {
@@ -1272,7 +2833,7 @@
                 {
                   "channel": "slack",
                   "content": "Investigating.",
-                  "timestamp": "2026-12-28T10:59:59.238677+00:00",
+                  "timestamp": "2026-12-28T11:43:56.732521+00:00",
                   "update_type": "initial"
                 }
               ]
@@ -1314,7 +2875,7 @@
       },
       {
         "chain_depth": 0,
-        "created_at": "2026-12-28T10:59:59.242837+00:00",
+        "created_at": "2026-12-28T11:43:56.736582+00:00",
         "decision_id": null,
         "id": "vrd-bc8e452fa7f7dd48",
         "judgment": {
@@ -1390,7 +2951,7 @@
       },
       {
         "chain_depth": 0,
-        "created_at": "2026-12-28T10:44:59.164305+00:00",
+        "created_at": "2026-12-28T11:28:56.664288+00:00",
         "decision_id": null,
         "id": "vrd-breach-2",
         "judgment": {
@@ -1451,7 +3012,7 @@
       },
       {
         "chain_depth": 0,
-        "created_at": "2026-12-28T10:59:59.244866+00:00",
+        "created_at": "2026-12-28T11:43:56.738478+00:00",
         "decision_id": null,
         "id": "vrd-a4b632853caedc09",
         "judgment": {
@@ -1526,7 +3087,7 @@
       },
       {
         "chain_depth": 0,
-        "created_at": "2026-12-28T10:59:59.246772+00:00",
+        "created_at": "2026-12-28T11:43:56.740191+00:00",
         "decision_id": null,
         "id": "vrd-1f8ec5a121520f87",
         "judgment": {
@@ -1603,7 +3164,7 @@
       },
       {
         "chain_depth": 0,
-        "created_at": "2026-12-28T10:59:59.248109+00:00",
+        "created_at": "2026-12-28T11:43:56.741390+00:00",
         "decision_id": null,
         "id": "vrd-d4ead36fe7cf505d",
         "judgment": {
@@ -1634,7 +3195,7 @@
                 {
                   "channel": "slack",
                   "content": "Investigating.",
-                  "timestamp": "2026-12-28T10:59:59.248071+00:00",
+                  "timestamp": "2026-12-28T11:43:56.741366+00:00",
                   "update_type": "initial"
                 }
               ]
@@ -1676,7 +3237,7 @@
       },
       {
         "chain_depth": 0,
-        "created_at": "2026-12-28T10:59:59.252442+00:00",
+        "created_at": "2026-12-28T11:43:56.745370+00:00",
         "decision_id": null,
         "id": "vrd-8254fe9025bc1d39",
         "judgment": {

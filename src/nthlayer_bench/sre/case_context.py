@@ -87,12 +87,19 @@ def _changes_line(data: dict) -> str | None:
     changes, lookup = data.get("change_candidates"), safe_dict(data.get("change_lookup"))
     if not isinstance(changes, list):
         return None
+    # correlate also keeps those of the first minute after it, for clocks that differ.
+    before = [c for c in changes if not _after_the_breach(safe_dict(c))]
     status = lookup.get("status")
     if status == "failed":
         return "Changes  not known: correlate could not read them"
-    count = f"at least {len(changes)}" if status == "capped" else str(len(changes) or "none")
+    count = f"at least {len(before)}" if status == "capped" else str(len(before) or "none")
     partly = " (not every dependency was searched)" if status == "partial" else ""
     return f"Changes  {count} {_before_the_breach(lookup.get('lookback_seconds'))}{partly}"
+
+
+def _after_the_breach(change: dict) -> bool:
+    seconds = change.get("seconds_before_anchor")
+    return isinstance(seconds, (int, float)) and seconds < 0
 
 
 def _before_the_breach(seconds: object) -> str:

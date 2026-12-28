@@ -35,6 +35,22 @@ def result_of(verdict: dict) -> dict:
     return safe_dict(custom_of(verdict).get("result"))
 
 
+def is_degraded(verdict: dict) -> bool:
+    """Whether the respond agent failed, and wrote its error as the reasoning
+    (workers ``respond/agents/base.py::_degraded_verdict``)."""
+    tags = safe_dict(verdict.get("judgment")).get("tags")
+    return isinstance(tags, list) and "degraded" in tags
+
+
+def approval_result_of(remediation: dict) -> str | None:
+    """What respond says became of an approved action, or None when
+    ``remediation`` is not that but a proposal. Only the first names an
+    ``approved_action`` (workers ``respond/worker.py::_emit_approval_verdict``)."""
+    if "approved_action" not in custom_of(remediation):
+        return None
+    return subject_summary_of(remediation) or "not described"
+
+
 def severity_of(triage: dict) -> int | None:
     """The severity respond's triage gave, or None: never one made up."""
     severity = result_of(triage).get("severity")

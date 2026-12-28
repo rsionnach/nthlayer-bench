@@ -30,6 +30,11 @@ The scenarios:
   first and ``scale_up`` on the second.
 - ``infrastructure``: an SLO breach only observe saw. No breach verdict exists,
   so the case is anchored on respond's own triage verdict.
+- ``approved_and_run``, ``approved_and_failed``: ``ordinary``, then an operator's
+  approval, then respond with its approved-actions switch on. The action's
+  handler, canned, succeeds and is verified, or fails. The outcome respond asks
+  core to record afterwards is core's own row, and is not held.
+- ``investigation_failed``: the model does not answer the investigation agent.
 """
 import asyncio
 import json
@@ -39,6 +44,8 @@ from unittest.mock import AsyncMock
 
 import structlog
 from nthlayer_common.api_client import APIResult
+from nthlayer_common.verdicts import create
+from nthlayer_common.verdicts import to_dict as verdict_to_dict
 
 from nthlayer_workers.correlate.session import CorrelationDomain, SessionWindow
 from nthlayer_workers.correlate.worker import (
@@ -50,6 +57,7 @@ from nthlayer_workers.measure.verdict_shape import slo_breach_verdict
 from nthlayer_workers.observe.assessment import to_dict
 from nthlayer_workers.observe.slo.collector import SLOResult, results_to_assessments
 from nthlayer_workers.respond.config import RespondConfig
+from nthlayer_workers.respond.safe_actions.registry import SafeAction, SafeActionRegistry
 from nthlayer_workers.respond.types import AgentRole
 from nthlayer_workers.respond.worker import RespondModule
 
@@ -103,8 +111,8 @@ class Core(AsyncMock):
                 return _ok(verdict)
         return APIResult(ok=False, status_code=404, error="not_found")
 
-    async def get_descendants(self, _verdict_id):
-        return _ok([])
+    async def get_descendants(self, verdict_id):
+        return _ok([v for v in self.held["verdicts"] if verdict_id in v["parent_ids"]])
 
     async def create_case(self, case):
         self.held["cases"].append({**case, "state": "pending", "priority": "P1"})
@@ -199,8 +207,59 @@ async def infrastructure() -> dict:
     return core.held
 
 
+async def _approved(result: dict) -> dict:
+    """``ordinary``, its proposal approved and run, the handler giving ``result``."""
+    core, breach = Core(), _breach("1")
+    core.held["verdicts"].append(breach)
+    core.held["assessments"].append(await _snapshot(core, verdict_to_event(breach)))
+    respond = _respond(core)
+    respond.execute_approved_actions = True
+    await respond.process_cycle()
+
+    async def handler(target, context, **_kwargs) -> dict:
+        return result
+
+    respond._registry = SafeActionRegistry(cooldowns=respond._cooldowns)
+    respond._registry.register(SafeAction(
+        name="rollback", description="Roll back", target_type="service", requires_approval=True,
+        cooldown_seconds=300, handler=handler))
+    (proposal,) = [v for v in core.held["verdicts"] if v["type"] == "remediation"]
+    approval = create(
+        subject={"type": "custom", "ref": proposal["id"], "summary": "approved"},
+        judgment={"action": "approve", "confidence": 1.0, "reasoning": "approved"},
+        producer={"system": "nthlayer-bench"})
+    approval.id, approval.verdict_type = f"approval-{proposal['id']}", "approval"
+    approval.parent_ids = [proposal["id"]]
+    # recorded_by: core's stamp, without which respond does not count it.
+    core.held["verdicts"].append({**verdict_to_dict(approval), "recorded_by": "operator-1"})
+    await respond.process_cycle()
+    return core.held
+
+
+async def approved_and_run() -> dict:
+    return await _approved({"success": True, "detail": "rolled back", "verified": True,
+                            "verification_detail": "Verified: error rate low"})
+
+
+async def approved_and_failed() -> dict:
+    return await _approved({"success": False, "detail": "the deploy API answered 500"})
+
+
+async def investigation_failed() -> dict:
+    core, breach = Core(), _breach("1")
+    core.held["verdicts"].append(breach)
+    core.held["assessments"].append(await _snapshot(core, verdict_to_event(breach)))
+    respond = _respond(core)
+    respond._agents[AgentRole.INVESTIGATION]._call_model_structured = AsyncMock(
+        side_effect=TimeoutError("the model did not answer"))
+    await respond.process_cycle()
+    return core.held
+
+
 async def main() -> dict:
-    return {s.__name__: await s() for s in (ordinary, shared_breach, infrastructure)}
+    scenarios = (ordinary, shared_breach, infrastructure,
+                 approved_and_run, approved_and_failed, investigation_failed)
+    return {s.__name__: await s() for s in scenarios}
 
 
 if __name__ == "__main__":

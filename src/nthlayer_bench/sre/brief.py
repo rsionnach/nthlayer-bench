@@ -18,8 +18,10 @@ from nthlayer_common.api_client import CoreAPIClient
 
 from nthlayer_bench.sre.thresholds import one_line, safe_dict
 from nthlayer_bench.sre.verdict_fields import (
+    approval_result_of,
     confidence_of,
     custom_of,
+    is_degraded,
     nonempty_str,
     own_chain,
     reasoning_of,
@@ -36,6 +38,9 @@ BriefState = Literal[
     "remediation_proposed",     # Triage + investigation + remediation present
 ]
 
+# Shown for the cause once there is an investigation verdict without one.
+NO_CAUSE = "not known: the investigation gave none"
+
 
 @dataclass
 class PagingBrief:
@@ -50,6 +55,9 @@ class PagingBrief:
     blast_radius: list[str] = field(default_factory=list)
     recommended_action: str | None = None
     recommended_target: str | None = None
+    # What became of the action once approved, in respond's words. When set,
+    # there is no recommendation: it has been acted on.
+    approval_result: str | None = None
     state: BriefState = "minimal"
     awaiting: list[str] = field(default_factory=list)
     # What opened the incident, by the case's own verdicts: breach verdicts and,
@@ -156,6 +164,7 @@ async def build_paging_brief(
         blast_radius=blast_radius,
         recommended_action=recommended_action,
         recommended_target=recommended_target,
+        approval_result=approval_result_of(remediation) if remediation else None,
         state=state,
         awaiting=awaiting,
         trigger_ids=trigger_ids(case_id, chain),
@@ -217,7 +226,8 @@ def _project_triage(
 def _project_investigation(
     investigation: dict | None,
 ) -> tuple[str | None, float | None]:
-    if investigation is None:
+    # A failed agent's reasoning is its own error, not why the service broke.
+    if investigation is None or is_degraded(investigation):
         return None, None
     return reasoning_of(investigation), confidence_of(investigation)
 
@@ -228,6 +238,8 @@ def _project_remediation(
     if remediation is None:
         return None, None
     custom = custom_of(remediation)
+    if approval_result_of(remediation):
+        return None, None
     return nonempty_str(custom.get("proposed_action")), nonempty_str(custom.get("target"))
 
 
@@ -268,6 +280,8 @@ def render_brief(brief: PagingBrief) -> str:
             )
         else:
             lines.append(f"Likely cause: {brief.likely_cause}")
+    elif brief.state in ("investigation_complete", "remediation_proposed"):
+        lines.append(f"Likely cause: {NO_CAUSE}")
     else:
         lines.append("Likely cause: Investigation in progress")
 
@@ -275,7 +289,9 @@ def render_brief(brief: PagingBrief) -> str:
         lines.append(f"Blast radius: {', '.join(brief.blast_radius)}")
 
     if brief.state == "remediation_proposed":
-        if brief.recommended_action:
+        if brief.approval_result:
+            lines.append(f"Approval result: {brief.approval_result}")
+        elif brief.recommended_action:
             if brief.recommended_target:
                 lines.append(
                     f"Recommended: {brief.recommended_action} on {brief.recommended_target}"
