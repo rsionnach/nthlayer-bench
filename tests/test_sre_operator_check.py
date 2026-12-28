@@ -37,7 +37,7 @@ IDENTITIES = {
     "no_token": ALICE,
     "unknown_token": ALICE,
 }
-assert len(IDENTITIES) >= 8, "no answers of core's to test"
+assert len(IDENTITIES) == 8
 
 
 async def _check(name: str, named: OperatorIdentity = ALICE) -> OperatorCheck:
@@ -48,7 +48,7 @@ def test_every_answer_core_gives_is_covered():
     assert set(IDENTITIES) == set(WHOAMI)
 
 
-@pytest.mark.parametrize("name", list(IDENTITIES))
+@pytest.mark.parametrize("name", IDENTITIES)
 async def test_the_identity_is_core_s_when_it_authenticates(name):
     check = await _check(name)
     assert check.identity == IDENTITIES[name]
