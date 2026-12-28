@@ -6,6 +6,22 @@ across the ecosystem under the v1.5 epic plan; we did not reconstruct phase-by-p
 git history because that history did not exist as commits at the time the work
 was being done. This narrative is the honest substitute.
 
+## [1.13.0](https://github.com/rsionnach/nthlayer-bench/compare/v1.12.5...v1.13.0) (2026-12-28)
+
+
+### Features
+
+* track record fits an 80-column terminal (opensrm-c7ix) ([cc19156](https://github.com/rsionnach/nthlayer-bench/commit/cc19156c724951b24b7caa1731ea859e5f90317b))
+* track record screen and simulated decisions (opensrm-c7ix) ([0dbccf4](https://github.com/rsionnach/nthlayer-bench/commit/0dbccf43be72da479eccd69a100adce533494c6c))
+
+
+### Bug Fixes
+
+* a slow core no longer freezes the panel it is read for (opensrm-is3o) ([18a9779](https://github.com/rsionnach/nthlayer-bench/commit/18a9779385b9d7056535d26ab697ebc76cce871b))
+* only a panel's first read held up its keys (opensrm-is3o) ([91d2a1b](https://github.com/rsionnach/nthlayer-bench/commit/91d2a1bf9352acc1ae68a549e30b4955b1dfdcc3))
+* open the rejected proposal's own case (opensrm-c7ix) ([e3507d7](https://github.com/rsionnach/nthlayer-bench/commit/e3507d73a3a28b27916cc14f2e306751f0e9f641))
+* track record edge cases from review (opensrm-c7ix) ([16be2c3](https://github.com/rsionnach/nthlayer-bench/commit/16be2c374345623d7af93f8fef8836d192eea9fd))
+
 ## [1.12.5](https://github.com/rsionnach/nthlayer-bench/compare/v1.12.4...v1.12.5) (2026-12-27)
 
 
