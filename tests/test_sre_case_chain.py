@@ -27,6 +27,8 @@ async def test_the_brief_shows_what_respond_found_and_proposes(scenario):
     assert brief.cause_confidence == 0.8
     assert (brief.recommended_action, brief.recommended_target) == ("rollback", "payment-api")
     assert brief.summary == "Reversals doubled; rollback may help."  # not the subject's summary
+    # A proposal says how far respond has come: no status line.
+    assert render_brief(brief).split("\n")[1:3] == ["", f"What's happening: {brief.summary}"]
 
 
 async def test_the_review_words_a_verdict_by_its_subject_summary():

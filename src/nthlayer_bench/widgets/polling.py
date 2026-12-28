@@ -41,7 +41,7 @@ class PollingPanel:
     def on_mount(self) -> None:
         self._timer = self.set_interval(self._refresh_seconds, self._tick)
         # Textual changes it each time the panel's screen is covered or shown.
-        self.watch(self.screen, "stack_updates", self._catch_up, init=False)
+        self.watch(self.screen, "stack_updates", self._catch_up)
         # The interval first fires a whole period from now; do not make the
         # operator wait for it.
         self.call_later(self.refresh_soon)
@@ -59,7 +59,9 @@ class PollingPanel:
             self._missed_tick = True
 
     def _catch_up(self) -> None:
-        if self._missed_tick and self._in_view():
+        """Only a covered panel misses a tick, so the change after one is that
+        its screen is shown again."""
+        if self._missed_tick:
             self._missed_tick = False
             self.refresh_soon()
 
