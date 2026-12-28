@@ -79,7 +79,7 @@ def _problem(result: APIResult) -> str:
         # Common's client says whether it had a token to send.
         sent = result.detail["token_sent"]
         return (f"it does not accept the token in {CORE_TOKEN_ENV}" if sent
-                else f"it needs a token in {CORE_TOKEN_ENV}")
+                else f"it needs a token in {CORE_TOKEN_ENV}") + ", read when the Bench starts"
     if result.status_code == 0:
         return "no answer"
     return short_reason(f"status={result.status_code}: {result.error}")
@@ -99,7 +99,7 @@ def decision_refusal(check: OperatorCheck, *, approving: bool) -> Refusal | None
     a dialog that can only fail."""
     if check.problem:
         return Refusal.UNKNOWN_OPERATOR
-    if check.whoami is None or not check.whoami.authenticated:
+    if not check.authenticated:
         return Refusal.UNNAMED_OPERATOR if check.identity.name == DEFAULT_OPERATOR else None
     allowed = APPROVER_ROLE in check.whoami.roles if approving else check.whoami.can_write
     return None if allowed else Refusal.NOT_ALLOWED
@@ -113,5 +113,6 @@ def refusal_message(refusal: Refusal, check: OperatorCheck, *, approving: bool) 
         return ("A decision needs a name: restart the Bench with --operator NAME, "
                 f"or set {OPERATOR_ENV}. Nothing was sent. Notes need no name.")
     decide = "approve" if approving else "reject"
+    role = "operator" if approving else "operator or writer"
     return (f"Core knows you as {one_line(check.identity.name)}, whose roles do not allow you "
-            f"to {decide}. Nothing was sent.")
+            f"to {decide}: it takes the {role} role. Nothing was sent.")

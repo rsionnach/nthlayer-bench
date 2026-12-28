@@ -40,26 +40,23 @@ def _core(whoami: str) -> AsyncMock:
     return client
 
 
-@pytest.fixture
-def run():
+async def _run(client, steps, *, named: OperatorIdentity) -> CaseDetailScreen:
     """Open the case in a real BenchApp of ``named`` against ``client``."""
-    async def _run(client, steps, *, named: OperatorIdentity) -> CaseDetailScreen:
-        app = BenchApp(core_url="http://core", identity=named)
-        app._client = client
-        screen = CaseDetailScreen(client, CASE_ID)
-        # What the panels show does not matter here.
-        down = AsyncMock(side_effect=CoreUnreachableError({}))
-        with (
-            patch("nthlayer_bench.app.httpx.AsyncClient"),
-            patch("nthlayer_bench.widgets.case_bench.fetch_case_bench", down),
-            patch("nthlayer_bench.widgets.case_brief.build_paging_brief", down),
-        ):
-            async with app.run_test() as pilot:
-                await app.push_screen(screen)
-                await _settle(pilot)
-                await steps(app, screen, pilot)
-        return screen
-    return _run
+    app = BenchApp(core_url="http://core", identity=named)
+    app._client = client
+    screen = CaseDetailScreen(client, CASE_ID)
+    # What the panels show does not matter here.
+    down = AsyncMock(side_effect=CoreUnreachableError({}))
+    with (
+        patch("nthlayer_bench.app.httpx.AsyncClient"),
+        patch("nthlayer_bench.widgets.case_bench.fetch_case_bench", down),
+        patch("nthlayer_bench.widgets.case_brief.build_paging_brief", down),
+    ):
+        async with app.run_test() as pilot:
+            await app.push_screen(screen)
+            await _settle(pilot)
+            await steps(app, screen, pilot)
+    return screen
 
 
 async def _settle(pilot) -> None:
@@ -90,26 +87,26 @@ def _reviewer(client: AsyncMock, key: str) -> str:
     ("absent", ALICE, ALICE.recorded),
 ])
 async def test_the_reviewer_is_the_principal_when_core_authenticates(
-    run, key, whoami, named, reviewer,
+    key, whoami, named, reviewer,
 ):
     client = _core(whoami)
 
     async def steps(app, screen, pilot):
         await _decide(pilot, key)
 
-    screen = await run(client, steps, named=named)
+    screen = await _run(client, steps, named=named)
     assert _reviewer(client, key) == reviewer
     assert screen.last_refusal is None
 
 
-async def test_a_writer_s_token_may_reject(run):
+async def test_a_writer_s_token_may_reject():
     """Core lets any role that can write override; only an approval takes more."""
     client = _core("token_writer")
 
     async def steps(app, screen, pilot):
         await _decide(pilot, "x")
 
-    await run(client, steps, named=ALICE)
+    await _run(client, steps, named=ALICE)
     assert _reviewer(client, "x") == "workers"
 
 
@@ -122,16 +119,18 @@ async def test_a_writer_s_token_may_reject(run):
     ("x", "unknown_token", ALICE, Refusal.UNKNOWN_OPERATOR),
 ])
 async def test_a_refused_decision_opens_no_dialog_and_sends_nothing(
-    run, key, whoami, named, refusal,
+    key, whoami, named, refusal,
 ):
     client = _core(whoami)
 
-    async def steps(app, screen, pilot):
-        before = len(app._notifications)
+    async def refused_then_allowed(app, screen, pilot):
         await pilot.press(key)
         await _settle(pilot)
         assert app.screen is screen
-        assert len(app._notifications) == before + 1
+        assert screen.last_refusal is refusal
+        check = await check_operator(client, named)
+        (toast,) = app._notifications
+        assert toast.message == refusal_message(refusal, check, approving=key == "a")
         # The case is free again, and core is asked afresh: a token core
         # accepts by then is enough.
         client.whoami.return_value = WHOAMI["token_operator"]
@@ -140,23 +139,14 @@ async def test_a_refused_decision_opens_no_dialog_and_sends_nothing(
         assert isinstance(app.screen, DIALOGS[key])
         assert screen.last_refusal is None
 
-    async def refused(app, screen, pilot):
-        await pilot.press(key)
-        await _settle(pilot)
-        assert screen.last_refusal is refusal
-        check = await check_operator(client, named)
-        (toast,) = app._notifications
-        assert toast.message == refusal_message(refusal, check, approving=key == "a")
-
-    await run(client, refused, named=named)
-    await run(client, steps, named=named)
+    await _run(client, refused_then_allowed, named=named)
     client.submit_verdict.assert_not_awaited()
     client.apply_override.assert_not_awaited()
     client.resolve_case.assert_not_awaited()
 
 
 @pytest.mark.parametrize("key", ["a", "x"])
-async def test_a_refusal_keeps_the_decision_core_did_not_confirm(run, key):
+async def test_a_refusal_keeps_the_decision_core_did_not_confirm(key):
     """It is replayed as it was sent once core answers who the operator is."""
     client = _core("token_operator")
     lost = APIResult(ok=False, status_code=0, error="connection_failed")
@@ -177,12 +167,12 @@ async def test_a_refusal_keeps_the_decision_core_did_not_confirm(run, key):
         await _settle(pilot)
         assert app.screen is screen
 
-    await run(client, steps, named=ALICE)
+    await _run(client, steps, named=ALICE)
     first, second = write.await_args_list
     assert first == second
 
 
-async def test_the_header_follows_what_a_decision_learns(run):
+async def test_the_header_follows_what_a_decision_learns():
     client = _core("token_operator")
 
     async def steps(app, screen, pilot):
@@ -191,4 +181,4 @@ async def test_the_header_follows_what_a_decision_learns(run):
         await _settle(pilot)
         assert app.identity == OperatorIdentity("alice-oncall", "alice-oncall")
 
-    await run(client, steps, named=ALICE)
+    await _run(client, steps, named=ALICE)

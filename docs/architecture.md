@@ -407,6 +407,8 @@ src/nthlayer_bench/
   `test_sre_escalation.py` (exempted by `request.node.path.name`
   check); prevents unmocked `get_verdicts` round-trips from doubling
   suite runtime when escalation poller fires during `BenchApp.run_test`.
+  Autouse `_quiet_operator_check` does the same for the app's `GET /whoami`,
+  and clears `NTHLAYER_CORE_TOKEN`.
 - `smoke/test_imports.py` — walks every module under `nthlayer_bench`
   via `pkgutil`; asserts every `__all__` symbol resolves via
   `getattr`.
@@ -429,7 +431,8 @@ src/nthlayer_bench/
   `--plaintext-operator`, a non-printable name exits.
 - `test_screens_*.py` — one file per screen (`test_screens_reject_proposal.py`
   and `test_screens_approve_proposal.py` drive the reject and approve
-  flows through CaseDetailScreen).
+  flows through CaseDetailScreen; `test_screens_operator_check.py` drives
+  both against each answer core gives about who the operator is).
 - `core_read.py`, `threshold_fixtures.py`, `remediation_fixtures.py`,
   `track_record_fixtures.py`, `case_fixtures.py`, `respond_read.py` — fixture helpers traced to core, to respond (its
   `read_decision`, copied from nthlayer-workers 5.4.0) and to the
@@ -437,6 +440,9 @@ src/nthlayer_bench/
 - `fixtures/case_producer_outputs.json` — cases as measure, correlate and
   respond write them; `fixtures/generate_case_fixtures.py` runs their code to
   make it, and `case_fixtures.py` serves it as core would.
+- `fixtures/core_auth_answers.json` — core's own answers about who calls;
+  `fixtures/generate_core_auth_answers.py` asks it, and `core_auth.py`
+  reads them through nthlayer-common's client.
 - `test_sre_*.py` — one file per SRE logic module; defensive guards
   pinned. Across the modules that read a case: `test_sre_case_chain.py`
   (against what the producers write) and `test_sre_case_hostile.py` (every

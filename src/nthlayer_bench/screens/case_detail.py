@@ -180,7 +180,7 @@ class CaseDetailScreen(Screen):
         """Who decides, asked of core now: a restarted core may have other
         tokens. None, having said why, when they may not."""
         check = await check_operator(self._client, self._app_identity("named_operator"))
-        self._show_check(check)
+        self._tell_app(check)
         self.last_refusal = decision_refusal(check, approving=approving)
         if self.last_refusal is None:
             return check.identity
@@ -188,8 +188,9 @@ class CaseDetailScreen(Screen):
                         severity="warning", markup=False)
         return None
 
-    def _show_check(self, check: OperatorCheck) -> None:
-        """Have the app's header follow what core just said."""
+    def _tell_app(self, check: OperatorCheck) -> None:
+        """Have the app's identity, and so its header and the author of new
+        notes, follow what core just said."""
         operator_checked = getattr(self.app, "operator_checked", None)
         if callable(operator_checked):
             operator_checked(check)

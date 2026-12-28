@@ -61,7 +61,8 @@ def main():
                              f"principal.")
     parser.add_argument("--plaintext-operator", action="store_true",
                         help="Record your name (from --operator or $NTHLAYER_OPERATOR) "
-                             "in core as plain text instead of a hash.")
+                             "in core as plain text instead of a hash. Not used either when "
+                             "core authenticates you by a token.")
 
     args = parser.parse_args()
 

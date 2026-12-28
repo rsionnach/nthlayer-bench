@@ -25,6 +25,8 @@ NTHLAYER_CORE_TOKEN=... nthlayer-bench             # when core uses tokens: it r
 nthlayer-bench -V                                  # print version
 ```
 
+Approving (`a`) and rejecting (`x`) a proposal need to know who you are: a token core accepts, or, on a core without tokens, `--operator` or `NTHLAYER_OPERATOR`. Notes do not.
+
 ## What's in v1.5
 
 The first cut establishes the connection model and the shell:

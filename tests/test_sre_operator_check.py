@@ -58,8 +58,8 @@ async def test_the_identity_is_core_s_when_it_authenticates(name):
 
 
 @pytest.mark.parametrize(("name", "problem"), [
-    ("no_token", "it needs a token in NTHLAYER_CORE_TOKEN"),
-    ("unknown_token", "it does not accept the token in NTHLAYER_CORE_TOKEN"),
+    ("no_token", "it needs a token in NTHLAYER_CORE_TOKEN, read when the Bench starts"),
+    ("unknown_token", "it does not accept the token in NTHLAYER_CORE_TOKEN, read when the Bench starts"),
 ])
 async def test_a_missing_token_and_a_refused_one_read_as_what_they_are(name, problem):
     """The operator sets a token for one and replaces it for the other."""
@@ -149,7 +149,7 @@ async def test_the_approver_role_is_the_one_core_requires():
 async def test_a_role_refusal_names_the_decision(approving, decision):
     message = refusal_message(
         Refusal.NOT_ALLOWED, await _check("token_reader"), approving=approving)
-    assert {"approve", "reject"} & set(message.replace(".", "").split()) == {decision}
+    assert {"approve", "reject"} & set(message.replace(":", "").split()) == {decision}
 
 
 def test_a_principal_cannot_add_a_line_to_a_refusal():

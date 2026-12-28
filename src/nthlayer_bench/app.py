@@ -49,8 +49,8 @@ ESCALATION_POLL_SECONDS = 5.0
 WRITE_QUEUE_DRAIN_SECONDS = 5.0
 
 # How often the Bench asks core who the operator is, besides on connecting and
-# at each decision. It only keeps the header right: a restarted core may have
-# other tokens.
+# at each decision: a restarted core may have other tokens. It keeps the header
+# and the author of new notes right; a decision asks core itself.
 OPERATOR_CHECK_SECONDS = 30.0
 
 # Map breach severity to Textual's toast severity (which controls
