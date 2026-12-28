@@ -37,6 +37,7 @@ IDENTITIES = {
     "no_token": ALICE,
     "unknown_token": ALICE,
 }
+assert len(IDENTITIES) >= 8, "no answers of core's to test"
 
 
 async def _check(name: str, named: OperatorIdentity = ALICE) -> OperatorCheck:
