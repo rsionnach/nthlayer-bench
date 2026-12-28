@@ -6,6 +6,27 @@ across the ecosystem under the v1.5 epic plan; we did not reconstruct phase-by-p
 git history because that history did not exist as commits at the time the work
 was being done. This narrative is the honest substitute.
 
+## [1.14.0](https://github.com/rsionnach/nthlayer-bench/compare/v1.13.0...v1.14.0) (2026-12-28)
+
+
+### Features
+
+* show the manifest's context in the case detail [opensrm-tko8.6] ([9d24e39](https://github.com/rsionnach/nthlayer-bench/commit/9d24e392d10a194f79c91168a27ae840d703fbdf))
+
+
+### Bug Fixes
+
+* await an investigation communication did not wait for [opensrm-yur3] ([bbec3f5](https://github.com/rsionnach/nthlayer-bench/commit/bbec3f5ca30177e48a951ca10b0ff63abc6cc443))
+* failed agents and slow context reads in the brief [opensrm-dolg] ([36ca7d7](https://github.com/rsionnach/nthlayer-bench/commit/36ca7d7d9babbe973523b216a1d49d32fe2e6baf))
+* read a case as respond writes it, and only its own [opensrm-dolg] ([e312aba](https://github.com/rsionnach/nthlayer-bench/commit/e312aba83bbaadf48ebdc79a3f51e01ba11c9cac))
+* say what became of an approved action in the brief [opensrm-yur3] ([79db723](https://github.com/rsionnach/nthlayer-bench/commit/79db7233e3f8e9b0f3c9307ed7fa05d6ca4ac397))
+* tell the operator to take over when an agent failed [opensrm-yur3] ([5478678](https://github.com/rsionnach/nthlayer-bench/commit/5478678aa0963e0044df598561dfd150d13453af))
+
+
+### Documentation
+
+* name the hand-over once, and the readers' parts [opensrm-dolg] ([654c177](https://github.com/rsionnach/nthlayer-bench/commit/654c17705ed3957f73fdc21661ccfa3c2f4319ea))
+
 ## [1.13.0](https://github.com/rsionnach/nthlayer-bench/compare/v1.12.5...v1.13.0) (2026-12-28)
 
 
