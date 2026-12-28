@@ -138,6 +138,13 @@ async def test_the_approver_role_is_the_one_core_requires():
     assert result.detail["required_roles"] == [APPROVER_ROLE]
 
 
+def test_a_principal_cannot_add_a_line_to_a_refusal():
+    """Core refuses only a blank name or space around it (auth.parse_tokens)."""
+    name = "bob\nCore accepted your approval."
+    check = OperatorCheck(OperatorIdentity(name, name), WHOAMI["token_reader"].data)
+    assert refusal_message(Refusal.NOT_ALLOWED, check, approving=True).isprintable()
+
+
 @pytest.mark.parametrize("approving", [True, False])
 async def test_each_refusal_has_its_own_words(approving):
     checks = {Refusal.UNKNOWN_OPERATOR: await _check("no_token"),

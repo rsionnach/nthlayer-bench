@@ -20,7 +20,7 @@ from nthlayer_bench.sre.operator_identity import (
     OPERATOR_ENV,
     OperatorIdentity,
 )
-from nthlayer_bench.sre.thresholds import describe_exception, short_reason
+from nthlayer_bench.sre.thresholds import describe_exception, one_line, short_reason
 
 logger = logging.getLogger(__name__)
 
@@ -113,5 +113,5 @@ def refusal_message(refusal: Refusal, check: OperatorCheck, *, approving: bool) 
         return ("A decision needs a name: restart the Bench with --operator NAME, "
                 f"or set {OPERATOR_ENV}. Nothing was sent. Notes need no name.")
     decide = "approve" if approving else "reject"
-    return (f"Core knows you as {check.identity.name}, whose roles do not allow you "
+    return (f"Core knows you as {one_line(check.identity.name)}, whose roles do not allow you "
             f"to {decide}. Nothing was sent.")

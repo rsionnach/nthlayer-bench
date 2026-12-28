@@ -231,6 +231,8 @@ class BenchApp(App):
         self.sub_title = self._operator_label
         # Skip-if-locked guard, as for the escalation poll below.
         self._operator_lock = asyncio.Lock()
+        # How many answers operator_checked has taken.
+        self._operator_answers = 0
         # CoreAPIClient is async-managed; instantiated lazily so screens
         # share a single client instance per app run.
         self._client: CoreAPIClient | None = None
@@ -390,11 +392,16 @@ class BenchApp(App):
         if self._operator_lock.locked():
             return
         async with self._operator_lock:
-            self.operator_checked(await check_operator(self.client, self.named_operator))
+            answers = self._operator_answers
+            check = await check_operator(self.client, self.named_operator)
+            # An a or x may have asked, and been answered, since: that is newer.
+            if self._operator_answers == answers:
+                self.operator_checked(check)
 
     def operator_checked(self, check: OperatorCheck) -> None:
         """Take core's word on who the operator is, and show it. When core did
         not say, whoever it was before stands."""
+        self._operator_answers += 1
         if not check.problem:
             self.identity = check.identity
             self._operator_label = _operator_label(check.identity)

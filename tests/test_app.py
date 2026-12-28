@@ -899,6 +899,22 @@ class TestOperatorFromCore:
                     await app._check_operator()
                 assert app.client.whoami.await_count == asked
 
+    async def test_a_slow_check_does_not_undo_a_newer_answer(self):
+        """An a or x asks core itself, without waiting for the app's check."""
+        with self._core("open") as app:
+            async with app.run_test() as pilot:
+                await pilot.pause()
+                await pilot.pause()
+                newer = OperatorCheck(self.PRINCIPAL, WHOAMI["token_operator"].data)
+
+                async def answered_meanwhile():
+                    app.operator_checked(newer)
+                    return WHOAMI["open"]
+
+                app.client.whoami.side_effect = answered_meanwhile
+                await app._check_operator()
+                assert app.identity == self.PRINCIPAL
+
     async def test_a_principal_cannot_break_the_header(self):
         """Core refuses only a blank name or space around it (auth.parse_tokens)."""
         hostile = OperatorIdentity("a\x1b[2J\nb", "a\x1b[2J\nb")
