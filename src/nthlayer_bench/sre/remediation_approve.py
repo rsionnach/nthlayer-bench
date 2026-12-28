@@ -169,9 +169,8 @@ def build_approval_verdict(
 
     Build it once per approve and keep it for retries: its id is fixed
     (:func:`approval_id`), so a replay core already holds answers 409.
-    ``reviewer`` is the operator as core records them, the value a reject
-    sends: a hash of the name unless they opted in to plain text
-    (opensrm-mww9). ``reason`` is optional.
+    ``reviewer`` is the operator as core records them
+    (``OperatorIdentity.recorded``), the value a reject sends. ``reason`` is optional.
     """
     if now.tzinfo is None:
         raise ValueError("now must be timezone-aware")

@@ -16,6 +16,7 @@ inside their own context, as ``test_app.py`` does for the
 from __future__ import annotations
 
 import pytest
+from nthlayer_common.api_client import CORE_TOKEN_ENV
 
 
 @pytest.fixture(autouse=True)
@@ -31,3 +32,17 @@ def _quiet_escalation_monitor(
         return []
 
     monkeypatch.setattr(EscalationMonitor, "poll", _noop)
+
+
+@pytest.fixture(autouse=True)
+def _quiet_operator_check(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No token from the developer's shell, and no ``GET /whoami`` from the
+    app's own check: like the escalation poll it runs in every ``BenchApp``,
+    whose core does not exist. A test of it patches the name again."""
+    from nthlayer_bench.sre.operator_check import OperatorCheck
+
+    async def _as_named(client, named):
+        return OperatorCheck(named)
+
+    monkeypatch.delenv(CORE_TOKEN_ENV, raising=False)
+    monkeypatch.setattr("nthlayer_bench.app.check_operator", _as_named)

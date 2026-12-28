@@ -15,6 +15,7 @@ from textual.app import App, ComposeResult
 from textual.widgets import Static
 
 from nthlayer_bench.screens.case_detail import CaseDetailScreen
+from nthlayer_bench.sre.operator_identity import OperatorIdentity
 from nthlayer_bench.sre.brief import PagingBrief
 from nthlayer_bench.widgets.case_brief import CaseBriefPanel
 
@@ -185,19 +186,20 @@ async def test_case_detail_screen_mounts_reasoning_capture_panel():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("operator", "author"), [
-    (None, "operator"),
-    ("alice", "alice"),
-])
-async def test_case_detail_notes_are_authored_by_the_operator(operator, author):
-    """opensrm-4ohq: the reasoning-capture panel writes notes as the app's
-    operator (the role label on an app that has none)."""
+@pytest.mark.parametrize("identity", [OperatorIdentity("alice", "a" * 64), None, "not-an-identity"])
+async def test_case_detail_notes_follow_the_app_identity(identity):
+    """opensrm-4ohq, opensrm-ss3b: notes are written, and the operator's own
+    are named, as the app's identity; an app with none (or a stray attribute)
+    gives the role label. Core may name the operator while the panel is open
+    [opensrm-hz6y]: the next note is the principal's."""
+    from textual.widgets import Input
+
     from nthlayer_bench.widgets.reasoning_capture import ReasoningCapturePanel
 
     screen = CaseDetailScreen(AsyncMock(), "case-123")
     app = _Harness(screen)
-    if operator is not None:
-        app.operator = operator
+    if identity is not None:
+        app.identity = identity
     submit_mock = AsyncMock()
     with patch(
         "nthlayer_bench.widgets.case_brief.build_paging_brief",
@@ -212,39 +214,17 @@ async def test_case_detail_notes_are_authored_by_the_operator(operator, author):
         async with app.run_test() as pilot:
             await pilot.pause()
             panel = screen.query_one(ReasoningCapturePanel)
-            from textual.widgets import Input
-
             note_input = panel.query_one("#note-input", Input)
-            note_input.value = "looked at the deploy"
-            await note_input.action_submit()
-            await pilot.pause()
-    assert submit_mock.await_args.kwargs["author"] == author
 
+            async def author_of_a_note() -> str:
+                note_input.value = "looked at the deploy"
+                await note_input.action_submit()
+                await pilot.pause()
+                return submit_mock.await_args.kwargs["author"]
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("identity", ["set", None, "not-an-identity"])
-async def test_case_detail_shows_own_notes_through_the_app_identity(identity):
-    """opensrm-ss3b: the panel gets the app's OperatorIdentity to name the
-    operator's own notes; anything else (no identity, a stray attribute)
-    gives it none."""
-    from nthlayer_bench.sre.operator_identity import OperatorIdentity
-    from nthlayer_bench.widgets.reasoning_capture import ReasoningCapturePanel
-
-    own = OperatorIdentity("alice", "a" * 64)
-    screen = CaseDetailScreen(AsyncMock(), "case-123")
-    app = _Harness(screen)
-    if identity == "set":
-        app.identity = own
-    elif identity is not None:
-        app.identity = identity
-    with patch(
-        "nthlayer_bench.widgets.case_brief.build_paging_brief",
-        new=AsyncMock(return_value=_make_brief()),
-    ), patch(
-        "nthlayer_bench.widgets.reasoning_capture.fetch_operator_notes",
-        new=AsyncMock(return_value=[]),
-    ):
-        async with app.run_test() as pilot:
-            await pilot.pause()
-            panel = screen.query_one(ReasoningCapturePanel)
-            assert panel._own == (own if identity == "set" else None)
+            expected = identity if isinstance(identity, OperatorIdentity) else OperatorIdentity(
+                "operator", "operator")
+            assert panel._operator() == expected
+            assert await author_of_a_note() == expected.recorded
+            app.identity = OperatorIdentity("alice-oncall", "alice-oncall")
+            assert await author_of_a_note() == "alice-oncall"

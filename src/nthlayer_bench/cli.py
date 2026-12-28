@@ -4,6 +4,8 @@ import argparse
 import os
 import sys
 
+from nthlayer_common.api_client import CORE_TOKEN_ENV, CoreAPIClient
+
 from nthlayer_bench import __version__
 from nthlayer_bench.sre.operator_identity import (
     DEFAULT_OPERATOR,
@@ -51,9 +53,12 @@ def main():
                         help="Open the case-detail screen for this case on launch.")
     parser.add_argument("--operator", default=None,
                         help=f"Your name, recorded as the author of your notes and the "
-                             f"reviewer of your rejects (default: ${OPERATOR_ENV}, else "
-                             f"{DEFAULT_OPERATOR!r}). Core records a SHA-256 hash of your "
-                             f"name, not the name (the role label is not hashed).")
+                             f"reviewer of your decisions (default: ${OPERATOR_ENV}, else "
+                             f"{DEFAULT_OPERATOR!r}, which may write notes but not approve "
+                             f"or reject). Core records a SHA-256 hash of your name, not "
+                             f"the name. Not used when core authenticates you by the "
+                             f"token in ${CORE_TOKEN_ENV}: it records the token's "
+                             f"principal.")
     parser.add_argument("--plaintext-operator", action="store_true",
                         help="Record your name (from --operator or $NTHLAYER_OPERATOR) "
                              "in core as plain text instead of a hash.")
@@ -65,6 +70,13 @@ def main():
         operator = operator_identity(resolve_operator(args.operator, os.environ),
                                      plaintext=args.plaintext_operator)
     except ValueError as exc:
+        sys.exit(str(exc))
+
+    try:
+        CoreAPIClient(base_url=args.core_url)
+    except ValueError as exc:
+        # A token no request could carry. The app makes its client later, and
+        # there it would end in a traceback [opensrm-hz6y].
         sys.exit(str(exc))
 
     from nthlayer_bench.app import BenchApp

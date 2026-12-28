@@ -27,6 +27,7 @@ nthlayer-bench --core-url http://localhost:8000        # start the TUI
 nthlayer-bench --case-id <id> --core-url <url>         # deep-link to a case
 nthlayer-bench --operator <name>                       # or NTHLAYER_OPERATOR=<name>; hashed in core
 nthlayer-bench --operator <name> --plaintext-operator  # record the name in plain text
+NTHLAYER_CORE_TOKEN=<token> nthlayer-bench            # a core with tokens: it names the operator
 ```
 
 Ecosystem testing conventions: [../nthlayer/docs/testing.md](../nthlayer/docs/testing.md).

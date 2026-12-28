@@ -18,7 +18,7 @@ dependencies = [
     # CI checks common out at this floor's tag (scripts/common_floor_tag.py), so
     # a common release changes nothing here until the floor is raised; the
     # common-main canary shows what a raise would meet [opensrm-nzs2.4].
-    "nthlayer-common>=6.0.0,<7.0.0",
+    "nthlayer-common>=6.6.0,<7.0.0",
     # The oldest versions the suite passes on: CI runs it on these two floors
     # as well as on the locked versions [opensrm-o5j3.1]. No ceiling, so
     # that their fixes are not held back: CLAUDE.md rule 11's is for common.

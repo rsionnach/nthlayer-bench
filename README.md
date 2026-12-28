@@ -21,6 +21,7 @@ The operator's window into the NthLayer runtime. SREs use it to triage cases, fo
 nthlayer-bench --core-url http://localhost:8000   # launch TUI
 nthlayer-bench --operator alice                    # sign your notes, rejects and approvals (core stores a hash)
 nthlayer-bench --operator alice --plaintext-operator  # ...or the name itself
+NTHLAYER_CORE_TOKEN=... nthlayer-bench             # when core uses tokens: it records the token's owner
 nthlayer-bench -V                                  # print version
 ```
 
@@ -52,7 +53,7 @@ Bench is a pure HTTP consumer of core. No direct SQLite access — that boundary
 
 | Direction | Endpoint(s) |
 |---|---|
-| Read state | `GET /cases`, `GET /verdicts/{id}`, `GET /verdicts/{id}/ancestors`, `GET /assessments`, `GET /heartbeats` |
+| Read state | `GET /whoami`, `GET /cases`, `GET /verdicts/{id}`, `GET /verdicts/{id}/ancestors`, `GET /assessments`, `GET /heartbeats` |
 | Operator write | `POST /verdicts` (operator-note verdicts from reasoning capture), `POST /verdicts/{id}/override` then `PUT /cases/{id}/resolve` (rejecting a remediation proposal), `POST /verdicts` (an `approval` child approving one) |
 
 Write operations queued during disconnection are replayed on reconnect; conflicts return 409 and surface in the UI.
