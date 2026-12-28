@@ -73,7 +73,8 @@ def _verdict(
             "reasoning": reasoning,
         },
         "producer": {"system": producer, "instance": "test"},
-        "metadata": {"custom": custom or {}},
+        # respond's triage keeps its answer under "result".
+        "metadata": {"custom": {"result": custom} if subject_type == "triage" else custom or {}},
     }
     if wire_type is not None:
         v["type"] = wire_type
@@ -95,7 +96,7 @@ def _anchor() -> dict:
 
 
 def _case(
-    case_id: str = "case-123",
+    case_id: str = "case-INC-TEST",
     service: str = "fraud-detect",
     state: str = "resolved",
     created_at: str = "2026-04-28T09:55:00Z",
@@ -163,7 +164,7 @@ async def test_resolved_case_yields_state_resolved():
         anchor=_anchor(),
         descendants=[],
     )
-    review = await build_post_incident_review(client, "case-123")
+    review = await build_post_incident_review(client, "case-INC-TEST")
     assert review.state == "resolved"
 
 
@@ -174,7 +175,7 @@ async def test_open_case_yields_state_in_progress():
         anchor=_anchor(),
         descendants=[],
     )
-    review = await build_post_incident_review(client, "case-123")
+    review = await build_post_incident_review(client, "case-INC-TEST")
     assert review.state == "in_progress"
 
 
@@ -192,9 +193,9 @@ async def test_timeline_is_chronological_ascending():
         created_at="2026-04-28T10:00:00Z",
         reasoning="SEV-2 triage",
     )
-    correlation = _verdict(
-        verdict_id="vrd-correlation-001",
-        subject_type="correlation",
+    investigation = _verdict(
+        verdict_id="vrd-investigation-001",
+        subject_type="investigation",
         created_at="2026-04-28T10:01:00Z",
         reasoning="bad deploy",
     )
@@ -207,13 +208,13 @@ async def test_timeline_is_chronological_ascending():
     client = _make_client(
         case=_case(),
         anchor=_anchor(),
-        descendants=[remediation, triage, correlation],  # deliberately scrambled
+        descendants=[remediation, triage, investigation],  # deliberately scrambled
     )
 
-    review = await build_post_incident_review(client, "case-123")
+    review = await build_post_incident_review(client, "case-INC-TEST")
 
     roles_in_order = [entry.role for entry in review.timeline]
-    assert roles_in_order == ["quality_breach", "triage", "correlation", "remediation"]
+    assert roles_in_order == ["quality_breach", "triage", "investigation", "remediation"]
 
 
 @pytest.mark.asyncio
@@ -229,7 +230,7 @@ async def test_timeline_entry_summary_falls_back_to_reasoning():
     )
     client = _make_client(case=_case(), anchor=_anchor(), descendants=[triage])
 
-    review = await build_post_incident_review(client, "case-123")
+    review = await build_post_incident_review(client, "case-INC-TEST")
 
     triage_entry = next(e for e in review.timeline if e.role == "triage")
     assert triage_entry.summary == "reversal rate at 8%, target 1.5%"
@@ -250,7 +251,7 @@ async def test_confirmed_outcome_classified_as_worked():
     outcome = outcome_child("vrd-triage-001", "confirmed", created_at="2026-04-28T11:00:00Z", child_id="out-vrd-triage-001")
     client = _make_client(case=_case(), anchor=_anchor(), descendants=[triage, outcome])
 
-    review = await build_post_incident_review(client, "case-123")
+    review = await build_post_incident_review(client, "case-INC-TEST")
 
     assert any("triage" in line and "fraud-detect" in line for line in review.worked)
     assert review.to_improve == []
@@ -272,7 +273,7 @@ async def test_overridden_outcome_classified_as_to_improve():
         descendants=[remediation, outcome],
     )
 
-    review = await build_post_incident_review(client, "case-123")
+    review = await build_post_incident_review(client, "case-INC-TEST")
 
     assert any("remediation" in line for line in review.to_improve)
     assert review.worked == []
@@ -292,7 +293,7 @@ async def test_other_outcome_statuses_not_classified():
     outcome = outcome_child("vrd-triage-001", "partial", created_at="2026-04-28T11:00:00Z", child_id="out-vrd-triage-001")
     client = _make_client(case=_case(), anchor=_anchor(), descendants=[triage, outcome])
 
-    review = await build_post_incident_review(client, "case-123")
+    review = await build_post_incident_review(client, "case-INC-TEST")
 
     assert review.worked == []
     assert review.to_improve == []
@@ -316,7 +317,7 @@ async def test_latest_outcome_resolution_wins():
         descendants=[triage, earlier_outcome, later_outcome],
     )
 
-    review = await build_post_incident_review(client, "case-123")
+    review = await build_post_incident_review(client, "case-INC-TEST")
 
     # Latest outcome (confirmed) wins → in worked, not to_improve.
     assert any("triage" in line for line in review.worked)
@@ -338,7 +339,7 @@ async def test_accuracy_pairs_verdict_with_outcome():
     outcome = outcome_child("vrd-triage-001", "confirmed", created_at="2026-04-28T11:00:00Z", child_id="out-vrd-triage-001")
     client = _make_client(case=_case(), anchor=_anchor(), descendants=[triage, outcome])
 
-    review = await build_post_incident_review(client, "case-123")
+    review = await build_post_incident_review(client, "case-INC-TEST")
 
     triage_record = next(r for r in review.accuracy if r.verdict_id == "vrd-triage-001")
     assert triage_record.confidence == 0.85
@@ -356,7 +357,7 @@ async def test_accuracy_unresolved_verdict_outcome_is_none():
     )
     client = _make_client(case=_case(), anchor=_anchor(), descendants=[triage])
 
-    review = await build_post_incident_review(client, "case-123")
+    review = await build_post_incident_review(client, "case-INC-TEST")
 
     triage_record = next(r for r in review.accuracy if r.verdict_id == "vrd-triage-001")
     assert triage_record.outcome_status is None
@@ -375,7 +376,7 @@ async def test_accuracy_excludes_outcome_resolution_verdicts():
     outcome = outcome_child("vrd-triage-001", "confirmed", created_at="2026-04-28T11:00:00Z", child_id="out-vrd-triage-001")
     client = _make_client(case=_case(), anchor=_anchor(), descendants=[triage, outcome])
 
-    review = await build_post_incident_review(client, "case-123")
+    review = await build_post_incident_review(client, "case-INC-TEST")
 
     accuracy_ids = {r.verdict_id for r in review.accuracy}
     assert "out-vrd-triage-001" not in accuracy_ids
@@ -405,7 +406,7 @@ async def test_severity_pulled_from_latest_triage():
         descendants=[triage_v1, triage_v2],
     )
 
-    review = await build_post_incident_review(client, "case-123")
+    review = await build_post_incident_review(client, "case-INC-TEST")
 
     assert review.severity == 1
 
@@ -413,7 +414,7 @@ async def test_severity_pulled_from_latest_triage():
 @pytest.mark.asyncio
 async def test_severity_none_when_no_triage():
     client = _make_client(case=_case(), anchor=_anchor(), descendants=[])
-    review = await build_post_incident_review(client, "case-123")
+    review = await build_post_incident_review(client, "case-INC-TEST")
     assert review.severity is None
 
 
@@ -430,7 +431,7 @@ async def test_duration_minutes_computed_from_case_to_last_event():
         descendants=[triage],
     )
 
-    review = await build_post_incident_review(client, "case-123")
+    review = await build_post_incident_review(client, "case-INC-TEST")
 
     assert review.duration_minutes == 40
 
@@ -441,7 +442,7 @@ async def test_duration_minutes_none_when_chain_empty():
     only), so duration is computable from anchor's created_at. This pins
     the behavior for the 'minimal' case."""
     client = _make_client(case=_case(), anchor=_anchor(), descendants=[])
-    review = await build_post_incident_review(client, "case-123")
+    review = await build_post_incident_review(client, "case-INC-TEST")
     # Chain has anchor (created at 09:55) and case is at 09:55 → 0 min.
     assert review.duration_minutes == 0
 
@@ -461,7 +462,7 @@ async def test_case_not_found_raises_case_not_found_error():
 async def test_anchor_missing_raises_anchor_verdict_missing_error():
     client = _make_client(case=_case(), anchor=None, anchor_status=404)
     with pytest.raises(AnchorVerdictMissingError):
-        await build_post_incident_review(client, "case-123")
+        await build_post_incident_review(client, "case-INC-TEST")
 
 
 @pytest.mark.asyncio
@@ -473,7 +474,7 @@ async def test_connection_failed_raises_core_unreachable():
         descendants_status=0,
     )
     with pytest.raises(CoreUnreachableError):
-        await build_post_incident_review(client, "case-123")
+        await build_post_incident_review(client, "case-INC-TEST")
 
 
 # ------------------------------------------------------------------ #
@@ -496,7 +497,7 @@ async def test_duration_minutes_none_on_mixed_naive_and_aware_datetimes():
         descendants=[triage],
     )
 
-    review = await build_post_incident_review(client, "case-123")
+    review = await build_post_incident_review(client, "case-INC-TEST")
 
     assert review.duration_minutes is None  # fail-closed, not crash
 
@@ -516,7 +517,7 @@ async def test_an_outcome_child_naming_nothing_resolves_nothing():
               "relations": [], "parent_ids": []}
     client = _make_client(case=_case(), anchor=_anchor(), descendants=[triage, orphan])
 
-    review = await build_post_incident_review(client, "case-123")
+    review = await build_post_incident_review(client, "case-INC-TEST")
 
     assert {r.verdict_id for r in review.accuracy} == {"vrd-anchor-001", "vrd-triage-001"}
     triage_record = next(r for r in review.accuracy if r.verdict_id == "vrd-triage-001")
@@ -546,7 +547,7 @@ async def test_verdict_missing_id_is_skipped_from_accuracy():
         descendants=[triage, malformed],
     )
 
-    review = await build_post_incident_review(client, "case-123")
+    review = await build_post_incident_review(client, "case-INC-TEST")
 
     accuracy_ids = {r.verdict_id for r in review.accuracy}
     assert "" not in accuracy_ids
@@ -565,7 +566,7 @@ async def test_severity_non_int_falls_back_to_none():
     )
     client = _make_client(case=_case(), anchor=_anchor(), descendants=[triage])
 
-    review = await build_post_incident_review(client, "case-123")
+    review = await build_post_incident_review(client, "case-INC-TEST")
 
     assert review.severity is None
 
@@ -598,7 +599,7 @@ async def test_a_row_typed_outcome_resolution_anywhere_is_not_a_decision():
     client = _make_client(case=_case(), anchor=_anchor(),
                           descendants=[triage, by_verdict_type, by_subject, by_type])
 
-    review = await build_post_incident_review(client, "case-123")
+    review = await build_post_incident_review(client, "case-INC-TEST")
 
     assert {r.verdict_id for r in review.accuracy} == {"vrd-anchor-001", "vrd-triage-001"}
 
@@ -613,7 +614,7 @@ async def test_an_operator_note_is_never_scored(subject_type):
     note["subject"]["type"] = subject_type
     client = _make_client(case=_case(), anchor=_anchor(), descendants=[note])
 
-    review = await build_post_incident_review(client, "case-123")
+    review = await build_post_incident_review(client, "case-INC-TEST")
 
     assert {r.verdict_id for r in review.accuracy} == {"vrd-anchor-001"}
 
@@ -625,7 +626,7 @@ async def test_an_operator_note_is_named_in_the_timeline():
     note["id"] = "vrd-note-001"
     client = _make_client(case=_case(), anchor=_anchor(), descendants=[note])
 
-    review = await build_post_incident_review(client, "case-123")
+    review = await build_post_incident_review(client, "case-INC-TEST")
 
     assert [e.role for e in review.timeline if e.verdict_id == "vrd-note-001"] == ["operator_note"]
 
@@ -634,11 +635,11 @@ async def test_an_operator_note_is_named_in_the_timeline():
 async def test_an_approval_is_named_wherever_the_review_lists_it():
     """An approval's subject.type is ``custom`` too. It is a decision, so
     unlike a note it keeps its accuracy row."""
-    target = ApproveTarget("case-123", "vrd-anchor-001", "rollback", "payment-api", "svc")
+    target = ApproveTarget("case-INC-TEST", "vrd-anchor-001", "rollback", "payment-api", "svc")
     approval = build_approval_verdict(target, "go", now=datetime(2026, 4, 28, 12, tzinfo=UTC))
     client = _make_client(case=_case(), anchor=_anchor(), descendants=[approval])
 
-    review = await build_post_incident_review(client, "case-123")
+    review = await build_post_incident_review(client, "case-INC-TEST")
 
     listed = [*review.timeline, *review.accuracy]
     assert [r.role for r in listed if r.verdict_id == approval["id"]] == ["approval"] * 2
@@ -650,7 +651,7 @@ async def test_a_breach_is_named_by_its_type_not_by_what_it_judged():
     breach = breach_verdict("audit_backlog_lower_bound", verdict_id="vrd-anchor-001")
     client = _make_client(case=_case(), anchor=breach, descendants=[])
 
-    review = await build_post_incident_review(client, "case-123")
+    review = await build_post_incident_review(client, "case-INC-TEST")
 
     listed = [*review.timeline, *review.accuracy]
     assert [r.role for r in listed] == ["quality_breach"] * 2
@@ -692,7 +693,7 @@ async def test_a_legacy_outcome_child_reaches_its_decision():
     }
     client = _make_client(case=_case(), anchor=_anchor(), descendants=[triage, legacy])
 
-    review = await build_post_incident_review(client, "case-123")
+    review = await build_post_incident_review(client, "case-INC-TEST")
 
     assert {r.verdict_id: r.outcome_status for r in review.accuracy} == {
         "vrd-anchor-001": None, "vrd-triage-001": "confirmed"}
@@ -740,7 +741,7 @@ async def test_review_flags_a_core_without_derived_reads(derived_read, lacks):
     client = _make_client(case=_case(), anchor=_anchor(), descendants=[triage, child],
                           derived_read=derived_read)
 
-    review = await build_post_incident_review(client, "case-123")
+    review = await build_post_incident_review(client, "case-INC-TEST")
 
     assert review.core_lacks_derived is lacks
     triage_status = {r.verdict_id: r.outcome_status for r in review.accuracy}["vrd-triage-001"]
@@ -754,7 +755,7 @@ async def test_review_flags_a_core_without_derived_reads(derived_read, lacks):
 class TestRenderPostIncidentReview:
     def _make_review(self, **kwargs) -> PostIncidentReview:
         defaults = dict(
-            case_id="case-123",
+            case_id="case-INC-TEST",
             service="fraud-detect",
             severity=2,
             state="resolved",
@@ -765,7 +766,7 @@ class TestRenderPostIncidentReview:
 
     def test_header_contains_case_service_severity(self):
         text = render_post_incident_review(self._make_review())
-        assert "Post-incident review: case-123" in text
+        assert "Post-incident review: case-INC-TEST" in text
         assert "Service: fraud-detect" in text
         assert "Severity: P2" in text
         assert "State: resolved" in text
@@ -1044,10 +1045,10 @@ class TestMutationStyleOverride:
 @pytest.mark.parametrize(("reviewer", "simulator"), [
     ("nthlayer-sim", "nthlayer-sim"), ("alice", None)])
 async def test_the_review_marks_a_decision_a_simulator_made(decide, role, reviewer, simulator):
-    rows = read_all([_anchor(), proposal("p", parents=("vrd-anchor-001",)), decide("p", by=reviewer)])
+    rows = read_all([_anchor(), proposal("p", parents=("vrd-anchor-001",), incident="INC-TEST"), decide("p", by=reviewer)])
     client = _make_client(case=_case(), anchor=rows[0], descendants=rows[1:])
 
-    review = await build_post_incident_review(client, "case-123")
+    review = await build_post_incident_review(client, "case-INC-TEST")
 
     assert {e.role: e.simulator for e in review.timeline if e.role in ("remediation", role)} == {
         "remediation": None, role: simulator}
@@ -1066,3 +1067,32 @@ async def test_the_review_marks_a_decision_a_simulator_made(decide, role, review
 ])
 def test_a_decision_with_no_readable_reviewer_names_no_simulator(role, fields):
     assert _verdict_to_entry({"id": "d", "type": role, **fields}).simulator is None
+
+
+# What core accepts in a verdict's own fields [opensrm-ao2x].
+@pytest.mark.parametrize("value", ["text", 7, ["a"], {"a": {"b": 1}}])
+@pytest.mark.parametrize("name", ["subject", "judgment", "metadata", "producer", "parent_ids",
+                                  "outcome", "derived"])
+async def test_a_malformed_verdict_does_not_take_the_review_away(name, value):
+    triage = _verdict(verdict_id="vrd-t", subject_type="triage", reasoning="r",
+                      created_at="2026-04-28T10:00:00Z", custom={"severity": 2})
+    bad = {**triage, "id": "vrd-bad", "type": "triage", name: value}
+    client = _make_client(case=_case(), anchor={**_anchor(), name: value}, descendants=[triage, bad])
+    review = await build_post_incident_review(client, "case-INC-TEST")
+    assert {e.verdict_id for e in review.timeline} == {"vrd-anchor-001", "vrd-t", "vrd-bad"}
+    assert "r" in {e.summary for e in review.timeline}
+    render_post_incident_review(review)
+
+
+@pytest.mark.parametrize("field", ["by", "at", "action", "reasoning", "original_action"])
+async def test_an_override_field_that_is_not_text_is_left_out(field):
+    override = {"by": "alice", "at": "t", "action": "reject", "reasoning": "why",
+                "original_action": "flag"}
+    row = _verdict(verdict_id="vrd-r", subject_type="remediation",
+                   created_at="2026-04-28T10:00:00Z")
+    row["outcome"] = {"status": "overridden", "override": {**override, field: ["x"]}}
+    client = _make_client(case=_case(), anchor=_anchor(), descendants=[row])
+    review = await build_post_incident_review(client, "case-INC-TEST")
+    (record,) = [a for a in review.accuracy if a.verdict_id == "vrd-r"]
+    assert getattr(record, f"override_{field}") is None
+    assert "['x']" not in render_post_incident_review(review)

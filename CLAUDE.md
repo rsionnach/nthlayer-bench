@@ -48,8 +48,8 @@ operator work.
    outside the timer goes through `refresh_soon`: a read awaited in a
    panel's own message loop holds up its keys.
 
-5. **`severity` is `int` only, never fabricated.** When extracting
-   severity from `metadata.custom.severity`, return None on any
+5. **`severity` is `int` only, never fabricated.** Read a triage
+   verdict's with `severity_of` (`sre/verdict_fields.py`): None on any
    non-int value (incl. missing). The legacy default of 3 was wrong —
    it lets the brief / dashboard render with severity that no agent
    actually emitted. Pinned by R5 defensive tests in
@@ -112,6 +112,13 @@ operator work.
     not `fix:`. `chore` is hidden in `release-please-config.json`, so the bump
     alone cuts no release and ships with this repo's next real change; a
     `fix:` bump cuts a release that changes nothing for anyone [opensrm-nkve].
+
+12. **Read a case's verdicts through `own_chain`, and a verdict's fields
+    through `sre/verdict_fields.py`.** Two cases can share an anchor, so the
+    anchor's descendants are not all the case's own. Core stores a verdict as
+    sent, so any field but `id`, `type` and `created_at` may be anything.
+    Test against verdicts the producers wrote
+    (`tests/fixtures/generate_case_fixtures.py`), not hand-written ones.
 
 ## Where to find detail
 

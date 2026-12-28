@@ -43,7 +43,7 @@ def _make_brief(case_id: str = "case-123") -> PagingBrief:
         severity=2,
         summary="reversal-rate breach",
         state="triage_complete",
-        awaiting=["correlation", "remediation"],
+        awaiting=["investigation", "remediation"],
     )
 
 

@@ -481,7 +481,7 @@ class TestBenchApp:
             severity=2,
             summary="s",
             state="triage_complete",
-            awaiting=["correlation", "remediation"],
+            awaiting=["investigation", "remediation"],
         )
         app = BenchApp(core_url="http://test:8000", initial_case_id="case-XYZ")
         with patch(
@@ -800,7 +800,7 @@ class TestBenchApp:
             severity=2,
             summary="s",
             state="triage_complete",
-            awaiting=["correlation", "remediation"],
+            awaiting=["investigation", "remediation"],
         )
         app = BenchApp(core_url="http://test:8000", initial_case_id="case-XYZ")
         with _empty_case_bench(), patch(

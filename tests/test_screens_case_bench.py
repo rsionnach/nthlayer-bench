@@ -58,7 +58,7 @@ def _brief(case_id: str = "case-target") -> PagingBrief:
         severity=2,
         summary="s",
         state="triage_complete",
-        awaiting=["correlation", "remediation"],
+        awaiting=["investigation", "remediation"],
     )
 
 

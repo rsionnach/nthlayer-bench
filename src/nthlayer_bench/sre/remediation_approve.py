@@ -54,10 +54,10 @@ from nthlayer_bench.sre.remediation_proposal import (
     core_reason,
     is_pending,
     load_case_chain,
-    nonempty_str,
     respond_proposal,
 )
 from nthlayer_bench.sre.thresholds import one_line
+from nthlayer_bench.sre.verdict_fields import nonempty_str
 
 # respond's read_decision (nthlayer-workers respond/approval.py).
 APPROVAL = "approval"

@@ -10,7 +10,6 @@ from __future__ import annotations
 import enum
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any
 
 from nthlayer_common.api_client import APIResult, CoreAPIClient
 
@@ -22,9 +21,9 @@ from nthlayer_bench.sre.brief import (
 )
 from nthlayer_bench.sre.reasoning_capture import _require_anchor_id
 from nthlayer_bench.sre.stamps import UNDATED, parse_stamp
-from nthlayer_bench.sre.thresholds import one_line, safe_dict
+from nthlayer_bench.sre.thresholds import one_line
+from nthlayer_bench.sre.verdict_fields import custom_of, is_from_respond, nonempty_str, own_chain
 
-RESPOND_SYSTEM = "nthlayer-respond"
 REMEDIATION = "remediation"
 # The producer the Bench writes as.
 SOURCE_SYSTEM = "nthlayer-bench"
@@ -34,10 +33,6 @@ OPEN_CASE_STATES = frozenset({"pending", "leased"})
 PENDING = "pending"
 # How much of core's refusal reason the operator is shown.
 REASON_LIMIT = 200
-
-
-def nonempty_str(value: Any) -> str | None:
-    return value if isinstance(value, str) and value else None
 
 
 def _recency(verdict: dict) -> tuple[datetime, str]:
@@ -67,33 +62,12 @@ def is_pending(verdict: dict) -> bool:
     return status is None or status == PENDING
 
 
-def is_from_respond(verdict: dict) -> bool:
-    """Whether respond wrote ``verdict``."""
-    producer = verdict.get("producer")
-    return isinstance(producer, dict) and producer.get("system") == RESPOND_SYSTEM
-
-
 def proposed_action(verdict: dict) -> str | None:
     """The action respond proposes in ``verdict``, or None when it is not
     respond's, not a remediation, or names none (an escalation)."""
     if not (is_from_respond(verdict) and is_remediation(verdict)):
         return None
     return nonempty_str(custom_of(verdict).get("proposed_action"))
-
-
-def custom_of(verdict: dict) -> dict:
-    """``metadata.custom``, or ``{}`` where a verdict has none to read."""
-    return safe_dict(safe_dict(verdict.get("metadata")).get("custom"))
-
-
-def proposal_confidence(verdict: dict) -> float | None:
-    judgment = verdict.get("judgment")
-    value = judgment.get("confidence") if isinstance(judgment, dict) else None
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return None
-    # Compared before it is converted: float() raises on a huge integer. A NaN
-    # is in no range.
-    return float(value) if 0.0 <= value <= 1.0 else None
 
 
 class Ineligible(enum.Enum):
@@ -148,7 +122,8 @@ async def load_case_chain(
     client: CoreAPIClient,
     case_id: str,
 ) -> tuple[dict, list[dict]]:
-    """Read the case and its chain (anchor, then descendants) from core.
+    """Read the case and its own chain (anchor, then descendants) from core:
+    never a proposal made on another case of the same breach.
 
     Raises the brief's errors (CaseNotFoundError, AnchorVerdictMissingError,
     CoreUnreachableError, BriefError) as the brief does.
@@ -161,7 +136,7 @@ async def load_case_chain(
     descendants = await _get_descendants(client, anchor_id)
     if not isinstance(descendants, list):
         raise BriefError(f"get_descendants returned no list for {anchor_id}")
-    return case, [anchor, *descendants]
+    return case, own_chain(case_id, [anchor, *descendants])
 
 
 def detail_text(detail: object) -> str | None:

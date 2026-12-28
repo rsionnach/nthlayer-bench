@@ -34,14 +34,12 @@ from nthlayer_bench.sre.remediation_approve import APPROVAL, approved_ids
 from nthlayer_bench.sre.remediation_proposal import (
     REMEDIATION,
     capped_one_line,
-    custom_of,
     is_pending,
-    nonempty_str,
-    proposal_confidence,
     proposed_action,
 )
 from nthlayer_bench.sre.stamps import UNDATED, parse_stamp
 from nthlayer_bench.sre.thresholds import one_line, safe_dict
+from nthlayer_bench.sre.verdict_fields import confidence_of, custom_of, nonempty_str
 
 # The most core returns for one list (its LIMIT_CAP).
 PAGE = 1000
@@ -275,7 +273,7 @@ def _record(verdict: dict, action: str, approval: dict | None) -> ProposalRecord
         verdict_id=verdict["id"],
         service=nonempty_str(verdict.get("service")),
         action=action,
-        confidence=proposal_confidence(verdict),
+        confidence=confidence_of(verdict),
         created_at=parse_stamp(verdict.get("created_at")) or UNDATED,
         decision=decision,
         reviewer=nonempty_str(reviewer),

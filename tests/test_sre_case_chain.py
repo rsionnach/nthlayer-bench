@@ -1,0 +1,139 @@
+"""What the Bench reads on a case, against what respond, measure and correlate
+really write (tests/case_fixtures.py)."""
+from __future__ import annotations
+
+import pytest
+from case_fixtures import Core
+from track_record_fixtures import approval, rejection
+
+from nthlayer_bench.sre.brief import build_paging_brief
+from nthlayer_bench.sre.post_incident import build_post_incident_review
+from nthlayer_bench.sre.reasoning_capture import build_operator_note_verdict, fetch_operator_notes
+from nthlayer_bench.sre.remediation_approve import load_approve_target
+from nthlayer_bench.sre.remediation_reject import load_reject_target
+from nthlayer_bench.sre.verdict_fields import own_chain
+
+from nthlayer_common.verdicts import to_dict
+
+
+@pytest.mark.parametrize("scenario", ["ordinary", "infrastructure"])
+async def test_the_brief_shows_what_respond_found_and_proposes(scenario):
+    core = Core(scenario)
+    (case,) = core.cases
+    brief = await build_paging_brief(core.client, case["id"])
+    assert (brief.state, brief.awaiting) == ("remediation_proposed", [])
+    assert (brief.severity, brief.blast_radius) == (2, ["payment-api"])
+    assert brief.likely_cause == "The breach began after deploy 2."
+    assert brief.cause_confidence == 0.8
+    assert (brief.recommended_action, brief.recommended_target) == ("rollback", "payment-api")
+
+
+async def test_a_new_case_shows_the_breach_as_measure_worded_it():
+    """measure's breach verdict has a subject summary and no reasoning."""
+    core = Core("ordinary")
+    core.verdicts = core.verdicts[:1]
+    brief = await build_paging_brief(core.client, core.cases[0]["id"])
+    assert brief.state == "minimal"
+    assert brief.summary == "reversal_rate breach on payment-api: 0.12 vs target 0.05"
+    assert brief.trigger_ids == frozenset()
+
+
+async def test_the_brief_names_what_opened_the_incident():
+    core = Core("ordinary")
+    brief = await build_paging_brief(core.client, core.cases[0]["id"])
+    assert brief.trigger_ids == {"vrd-breach-1", core.assessments[0]["id"]}
+
+
+# -- two cases anchored on one breach (opensrm-ohn6) --------------------------
+
+@pytest.fixture(params=[(0, "rollback"), (1, "scale_up")], ids=["first case", "second case"])
+def shared(request):
+    core = Core("shared_breach")
+    first, second = core.cases
+    assert first["underlying_verdict"] == second["underlying_verdict"]
+    index, action = request.param
+    return core, core.cases[index], core.cases[1 - index], action
+
+
+@pytest.mark.parametrize("newest", ["its own", "the other's"])
+async def test_each_case_offers_its_own_proposal_only(shared, newest):
+    core, case, other, action = shared
+    last = case if newest == "its own" else other
+    core.of(last, "remediation")["created_at"] = "2099-01-01T00:00:00+00:00"
+    own = core.of(case, "remediation")["id"]
+    for load in (load_approve_target, load_reject_target):
+        target = await load(core.client, case["id"])
+        assert (target.remediation_id, target.proposed_action) == (own, action)
+    brief = await build_paging_brief(core.client, case["id"])
+    assert brief.recommended_action == action
+    assert action in brief.summary
+
+
+async def test_only_the_case_correlate_opened_names_its_snapshot(shared):
+    core, case, _, action = shared
+    brief = await build_paging_brief(core.client, case["id"])
+    named = {"rollback": set(), "scale_up": {"vrd-breach-2", core.assessments[0]["id"]}}[action]
+    assert brief.trigger_ids == {"vrd-breach-1", *named}
+
+
+@pytest.mark.parametrize("decide", [approval, rejection])
+async def test_the_review_leaves_out_the_other_case_and_what_was_decided_on_it(shared, decide):
+    core, case, other, _ = shared
+    core.verdicts += [decide(core.of(c, "remediation")["id"]) for c in (case, other)]
+    core.of(other, "triage")["metadata"]["custom"]["severity"] = 4
+    core.of(other, "triage")["created_at"] = "2099-01-01T00:00:00+00:00"
+    review = await build_post_incident_review(core.client, case["id"])
+    decision = decide(core.of(case, "remediation")["id"])["id"]
+    assert {e.verdict_id for e in review.timeline} == {
+        "vrd-breach-1", decision,
+        *(core.of(case, t)["id"] for t in ("triage", "investigation", "communication", "remediation"))}
+    assert review.severity == 2
+
+
+async def test_a_note_is_shown_on_the_case_it_was_written_on(shared):
+    core, case, other, _ = shared
+    for on, text in ((case, "mine"), (other, "theirs")):
+        core.verdicts.append(to_dict(build_operator_note_verdict(on, text)))
+    assert [n.text for n in await fetch_operator_notes(core.client, case["id"])] == ["mine"]
+
+
+def _row(vid: str, *parents: object, **fields) -> dict:
+    return {"id": vid, "type": "custom", "parent_ids": list(parents), **fields}
+
+
+def _by_respond(vid: str, *parents: object, incident: object) -> dict:
+    return _row(vid, *parents, producer={"system": "nthlayer-respond"}, subject={"ref": incident})
+
+
+def _kept(*rows) -> list[str]:
+    return [v["id"] for v in own_chain("case-INC-1", list(rows))]
+
+
+def test_what_hangs_off_another_case_goes_with_it_however_deep_and_in_any_order():
+    assert _kept(_row("grandchild", "child"), _row("child", "theirs"),
+                 _by_respond("theirs", "breach", incident="INC-2"), _row("breach")) == ["breach"]
+
+
+def test_a_row_with_a_parent_in_this_case_stays():
+    rows = [_row("breach"), _by_respond("mine", "breach", incident="INC-1"),
+            _by_respond("theirs", "breach", incident="INC-2")]
+    assert _kept(*rows, _row("both", "mine", "theirs")) == ["breach", "mine", "both"]
+    # A parent that is not in the chain (a snapshot) says nothing.
+    assert _kept(*rows, _row("odd", "theirs", "csn-1")) == ["breach", "mine"]
+    assert _kept(*rows, _row("loose", "csn-1")) == ["breach", "mine", "loose"]
+
+
+@pytest.mark.parametrize("ref", [None, "", 7, ["INC-2"]])
+def test_a_respond_verdict_that_names_no_incident_is_not_taken_for_anothers(ref):
+    assert _kept(_by_respond("odd", incident=ref)) == ["odd"]
+
+
+def test_a_breach_that_names_its_slo_is_not_taken_for_another_case():
+    assert _kept(_row("breach", subject={"ref": "payment-api:reversal_rate"},
+                      producer={"system": "nthlayer-measure"})) == ["breach"]
+
+
+@pytest.mark.parametrize("parents", [None, "theirs", 7, [None, {"a": 1}]])
+def test_parents_that_cannot_be_read_drop_nothing(parents):
+    rows = [_by_respond("theirs", incident="INC-2"), {"id": "odd", "parent_ids": parents}, "text", None]
+    assert _kept(*rows) == ["odd"]
