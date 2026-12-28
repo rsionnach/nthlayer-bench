@@ -59,7 +59,7 @@ async def test_no_field_of_a_verdict_can_take_a_case_away(scenario):
     core = Core(scenario)
     case, rows = core.cases[0], read_all(core.verdicts)
     client = core.client
-    raised, tried = [], 0
+    tried = 0
     for index, row in enumerate(rows):
         for path in _paths(row):
             for value in ANYTHING:
@@ -71,8 +71,8 @@ async def test_no_field_of_a_verdict_can_take_a_case_away(scenario):
                 try:
                     await _read_everything(client, case["id"])
                 except Exception as exc:
-                    raised.append((row["type"], ".".join(path), value, repr(exc)))
-    assert raised == []
+                    exc.add_note(f"{row['type']}: {'.'.join(path)} = {value!r}")
+                    raise
     assert tried > 1000
 
 
