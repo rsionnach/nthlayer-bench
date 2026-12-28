@@ -35,7 +35,8 @@ class PollingPanel:
         self._refresh_lock = asyncio.Lock()
         # The failure last logged, so that one that lasts is logged once.
         self._logged_failure = ""
-        # A tick was skipped while another screen covered this one.
+        # A tick was skipped while another screen covered this one, and no read
+        # has started since.
         self._missed_tick = False
 
     def on_mount(self) -> None:
@@ -62,7 +63,6 @@ class PollingPanel:
         """Only a covered panel misses a tick, so the change after one is that
         its screen is shown again."""
         if self._missed_tick:
-            self._missed_tick = False
             self.refresh_soon()
 
     def _in_view(self) -> bool:
@@ -92,20 +92,27 @@ class PollingPanel:
         if self._refresh_lock.locked():
             return
         async with self._refresh_lock:
-            try:
-                await self._do_refresh()
-            except Exception as exc:
-                # An exception leaving a timer callback or a worker ends the
-                # app, and the same data would end it again on every relaunch.
-                # Say so here and let the next tick try again [opensrm-9t7p,
-                # opensrm-6ec6].
-                failure = describe_exception(exc)
-                if failure != self._logged_failure:
-                    logger.exception("panel_refresh_failed panel=%s", type(self).__name__)
-                self._logged_failure = failure
-                # The panel's own widgets are gone if it was closing.
-                with contextlib.suppress(NoMatches):
-                    # The log goes nowhere in a default run: say what it was.
-                    self._render_error(f"Refresh failed ({failure}) — retrying.")
-            else:
-                self._logged_failure = ""
+            await self._refresh_once()
+            # Shown again during a read that began before it was covered.
+            while self._missed_tick and self._in_view():
+                await self._refresh_once()
+
+    async def _refresh_once(self) -> None:
+        self._missed_tick = False
+        try:
+            await self._do_refresh()
+        except Exception as exc:
+            # An exception leaving a timer callback or a worker ends the
+            # app, and the same data would end it again on every relaunch.
+            # Say so here and let the next tick try again [opensrm-9t7p,
+            # opensrm-6ec6].
+            failure = describe_exception(exc)
+            if failure != self._logged_failure:
+                logger.exception("panel_refresh_failed panel=%s", type(self).__name__)
+            self._logged_failure = failure
+            # The panel's own widgets are gone if it was closing.
+            with contextlib.suppress(NoMatches):
+                # The log goes nowhere in a default run: say what it was.
+                self._render_error(f"Refresh failed ({failure}) — retrying.")
+        else:
+            self._logged_failure = ""

@@ -129,6 +129,21 @@ async def test_a_failed_remediation_leaves_the_cause_and_says_it_failed():
     assert "Recommended: manual intervention required" in lines
 
 
+async def test_nothing_is_awaited_after_a_failed_remediation_even_with_a_verdict_missing():
+    """respond goes on when core does not store a verdict, and hangs the next
+    one off the last that was stored."""
+    core = Core("remediation_failed")
+    case = core.cases[0]
+    for later in ("communication", "remediation"):
+        core.of(case, later)["parent_ids"] = [core.of(case, "triage")["id"]]
+    core.verdicts = [v for v in core.verdicts if v["type"] != "investigation"]
+    brief = await build_paging_brief(core.client, case["id"])
+    assert (brief.state, brief.awaiting) == ("triage_complete", [])
+    lines = render_brief(brief).split("\n")
+    assert "Status: remediation failed" in lines
+    assert "Recommended: manual intervention required" in lines
+
+
 async def test_an_agent_that_answered_after_it_failed_did_not_fail():
     core = Core("ordinary")
     triage = core.of(core.cases[0], "triage")

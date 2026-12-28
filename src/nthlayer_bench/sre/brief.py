@@ -171,11 +171,11 @@ async def build_paging_brief(
     failed = [role for role in _AGENTS if is_degraded(latest_by_role.get(role, {}))]
     # respond escalates when an agent of a step failed, and runs no later step
     # (workers respond/coordinator.py ``_check_escalation``).
-    if "triage" in failed or "investigation" in failed:
-        awaiting = []
-    elif "communication" in failed:
+    if failed == ["communication"]:
         # The investigation is of the same step, and may still be running.
         awaiting = [role for role in awaiting if role != "remediation"]
+    elif failed:
+        awaiting = []
 
     return PagingBrief(
         case_id=case_id,

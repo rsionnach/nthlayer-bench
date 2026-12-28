@@ -1,6 +1,8 @@
 """``PollingPanel``'s timer while another screen covers the panel (opensrm-oicu)."""
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 from textual.app import App, ComposeResult
 from textual.screen import ModalScreen, Screen
@@ -15,9 +17,12 @@ class _Panel(PollingPanel, Static):
     def __init__(self) -> None:
         super().__init__(refresh_seconds=3600)
         self.reads = 0
+        self.core_answers = asyncio.Event()
+        self.core_answers.set()
 
     async def _do_refresh(self) -> None:
         self.reads += 1
+        await self.core_answers.wait()
 
     def _render_error(self, message: str) -> None:
         raise AssertionError(message)
@@ -80,6 +85,40 @@ async def test_a_covered_panel_does_not_read_and_reads_at_once_when_shown_again(
     await panel._tick()
     assert panel.reads == 3
     await pilot.app.push_screen(Screen())  # being covered again is no reason to read
+    await _settle(pilot)
+    assert panel.reads == 3
+
+
+async def _covered_during_a_slow_read(pilot, panel) -> asyncio.Task:
+    """A read core has not answered yet, and a tick missed since."""
+    panel.core_answers.clear()
+    slow = asyncio.create_task(panel._tick())
+    await pilot.pause()
+    await pilot.app.push_screen(Screen())
+    await panel._tick()
+    assert panel.reads == 2
+    return slow
+
+
+async def test_a_panel_shown_again_during_an_old_read_reads_once_more_after_it(shown):
+    pilot, panel = shown
+    slow = await _covered_during_a_slow_read(pilot, panel)
+    await pilot.app.pop_screen()
+    await pilot.pause()
+    assert panel.reads == 2  # one read at a time
+    panel.core_answers.set()
+    await slow
+    await _settle(pilot)
+    assert panel.reads == 3
+
+
+async def test_a_read_that_ends_under_a_cover_is_not_followed_by_another(shown):
+    pilot, panel = shown
+    slow = await _covered_during_a_slow_read(pilot, panel)
+    panel.core_answers.set()
+    await slow
+    assert panel.reads == 2
+    await pilot.app.pop_screen()
     await _settle(pilot)
     assert panel.reads == 3
 
