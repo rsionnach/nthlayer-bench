@@ -96,7 +96,9 @@ class Repo:
     def checkout(self) -> Path:
         """A fresh one of main, as each weekly run has, with nothing of the branch."""
         run = self.runs / str(len(list(self.runs.iterdir())))
-        self.git("clone", "-q", "--single-branch", "-b", "main", str(self.remote), str(run))
+        # --no-local: a plain local clone also copies what only the branch has.
+        self.git("clone", "-q", "--no-local", "--single-branch", "-b", "main",
+                 str(self.remote), str(run))
         for name, text in self.new.items():
             (run / name).write_text(text)
         self.new = {}
@@ -298,11 +300,12 @@ def test_a_fix_made_in_a_merge_is_not_overwritten(repo, name):
     repo.git("-c", "user.name=x", "-c", "user.email=x@example.com",
              "merge", "-q", "--no-ff", "--no-commit", "main")
     repo.commit(lock(textual="8.2.5", rich="14.3.4"), "one@example.com", name=name)
-    assert_kept(repo)
+    assert_kept(repo, name)
 
 
-def assert_kept(repo: Repo) -> None:
-    """Push HEAD to the open pull request; the next run must leave it as it is."""
+def assert_kept(repo: Repo, names: str = "one@example.com") -> None:
+    """Push HEAD to the open pull request; the next run must leave it as it is,
+    and say what it found: who committed, or the file a merge changed."""
     # GitHub keeps refs/pull/7/head at an open pull request's newest commit.
     repo.git("push", "-qf", "origin", "HEAD:lock-refresh", "HEAD:refs/pull/7/head")
     repo.pull_requests(7)
@@ -311,7 +314,7 @@ def assert_kept(repo: Repo) -> None:
     repo.upgrade(textual="8.2.8", rich="14.3.4")
     done = repo.propose()
     assert done.returncode == 1
-    assert "lock-refresh" in done.stderr
+    assert names in done.stderr
     assert repo.branch() == theirs
     assert [call[:2] for call in repo.asked()] == [["pr", "list"]]
 
