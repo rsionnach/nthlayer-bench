@@ -122,8 +122,9 @@ src/nthlayer_bench/
   `render_brief(brief) -> str`. PagingBrief fields: `case_id`,
   `service`, `severity`, `summary`, `likely_cause`, `cause_confidence`,
   `blast_radius`, `recommended_action`, `recommended_target`,
-  `approval_result`, `state`, `awaiting`, `trigger_ids`, and the property
-  `handed_over`. BriefError hierarchy: CaseNotFoundError,
+  `approval_result`, `state`, `awaiting`, `failed`, `triggers_outside_chain`, and the
+  property `handed_over`. `status_line(brief)` is the line the text and the
+  widget share. BriefError hierarchy: CaseNotFoundError,
   AnchorVerdictMissingError, CoreUnreachableError.
 - `case_bench.py` — `fetch_case_bench(client, state, limit, now) ->
   CaseBenchView`. `CaseSummary(case_id, priority, service, state,
@@ -221,7 +222,7 @@ src/nthlayer_bench/
   `severity_of`, `confidence_of`, `reasoning_of`, `subject_type_of`,
   `subject_summary_of`, `is_from_respond`, `is_degraded` (the agent failed),
   `approval_result_of`; and a case's chain: `case_of`, `own_chain(case_id,
-  chain)`, `trigger_ids(case_id, chain)`. Imports no other `sre/` module but
+  chain)`, `triggers_outside_chain(case_id, chain)`. Imports no other `sre/` module but
   `thresholds`.
 - `case_context.py` — `find_snapshot(client, service, ids) -> dict | None`,
   `render_context(snapshot, service) -> str` ("" when there is nothing to
@@ -272,7 +273,10 @@ src/nthlayer_bench/
   set grows unbounded (acceptable at v1.5 demo scale). An
   answer that is not ok is skipped (`_baseline_done` NOT set, so a failed
   first poll doesn't suppress future events); an error the client does
-  not turn into a result propagates to the app.
+  not turn into a result propagates to the app. `core_reached`: whether core
+  answered, if only with an error. While the header says there is no
+  connection, the app then checks `/health` at once instead of waiting out the
+  backoff (up to 60 s), whichever screen is open.
   `_to_escalation_event()` returns None for low-severity or
   malformed. Sorted newest-first by `(created_at, id)`. EscalationEvent
   dataclass (verdict_id, service, severity, summary, created_at,
@@ -344,7 +348,9 @@ src/nthlayer_bench/
   `refresh_soon` for one outside the timer (in a worker, so a slow read
   holds up no key, opensrm-is3o), skip-if-locked, timer stopped on unmount. An unexpected exception in
   `_do_refresh` is logged (once while it lasts) and shown through `_render_error`, and the next
-  tick tries again [opensrm-6ec6].
+  tick tries again [opensrm-6ec6]. While another screen covers the panel its
+  ticks do nothing, and it refreshes as soon as it is shown again if it missed
+  one; a dialog (`ModalScreen`) leaves it in view, so it goes on [opensrm-oicu].
 - `core_text.py` — `CoreText`, the Static for text from core: no markup,
   control characters escaped, line breaks kept [opensrm-hqe8].
 - `case_bench.py` — CaseBenchPanel (Vertical): mounts in
@@ -418,7 +424,7 @@ src/nthlayer_bench/
   TestConnectionStatus, TestReconnectBackoff (pure
   `_compute_next_interval` tests), TestConnectionStatusBackoffState,
   TestConnectionInHeader (every screen's header, changes of state,
-  colours, an answer to the queue ending the backoff),
+  colours, an answer to the breach poll ending the backoff),
   TestBenchApp (creates, stores initial_case_id, closes client on
   exit, chains super on close error, exit without client, pushes
   CaseBenchScreen when no initial_case_id, pushes CaseDetailScreen on
@@ -492,9 +498,6 @@ Priority-grouped list of active cases. Operator home view.
 - The scroll after a rebuild waits until the new rows are laid out
   (`screen_layout_refresh_signal`): an after-refresh callback can run
   before that, most often under an open case.
-- Each fetch core answers, if only with an error, posts `CoreAnswered`;
-  while the header says there is no connection, the app then checks
-  `/health` at once instead of waiting out the backoff (up to 60 s).
 - An unexpected exception in a refresh is logged and shown inline, and
   the next tick tries again. Leaving the timer callback, it would end
   the app, on every relaunch while the same data is open.
@@ -524,10 +527,17 @@ Highest-priority SRE command.
   there is no recommendation.
 - A failed agent (`judgment.tags` holds `degraded`) writes its own error as
   the reasoning, and respond then hands the incident to a person, whichever
-  agent it was. The brief does not show that error, awaits no proposal, and
-  asks for manual intervention. When the failed triage is itself the anchor (no
+  agent it was. The brief does not show that error, awaits no proposal, asks
+  for manual intervention, and names the agent in its status line
+  (`Status: investigation failed`). When respond's closing communication fails,
+  after the proposal, only the status line changes. Only a failed agent escalates: a
+  low-confidence answer goes on to approval. An incident respond gives up on
+  (a step timeout) has no verdict to say so, and the brief goes on waiting
+  (opensrm-g8eaa) [opensrm-m81ag]. When the failed triage is itself the anchor (no
   breach verdict), the summary is the case's `briefing`.
-- `trigger_ids`: what opened the incident, for the Context block.
+- `triggers_outside_chain`: what opened the incident and is not in the case's chain, for
+  the Context block. Empty when respond's fallback opened it from a breach
+  alone, and then no snapshot is looked for [opensrm-1krqj].
 - `BriefState`: minimal → triage_complete → investigation_complete →
   remediation_proposed.
 - `severity` is None when missing — never fabricated (legacy

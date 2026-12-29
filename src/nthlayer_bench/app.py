@@ -409,9 +409,6 @@ class BenchApp(App):
             self._operator_label = "operator: not accepted by core"
         self._show_header()
 
-    def on_case_bench_panel_core_answered(self) -> None:
-        self._connection.check_now()
-
     async def _poll_escalations(self) -> None:
         """Run one escalation poll and dispatch toasts for new events.
 
@@ -420,6 +417,9 @@ class BenchApp(App):
         would see the same `_seen_ids` snapshot and dispatch the same
         toast twice. Bail early if another poll holds the lock; the
         next clean tick will pick up newer data.
+
+        This is the one read of core that runs on every screen, so it also
+        tells the connection status that core is back.
         """
         if self._escalation_lock.locked():
             return
@@ -441,7 +441,9 @@ class BenchApp(App):
                     )
                 self._escalations_failing = True
             else:
-                if self._escalations_failing and self._escalation_monitor.last_poll_answered:
+                if self._escalation_monitor.core_reached:
+                    self._connection.check_now()
+                if self._escalations_failing and self._escalation_monitor.last_poll_ok:
                     self._escalations_failing = False
                     self.notify("New breaches are announced again.", title="Breach alerts")
 

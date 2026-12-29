@@ -29,6 +29,7 @@ from nthlayer_bench.sre.brief import (
     CoreUnreachableError,
     PagingBrief,
     build_paging_brief,
+    status_line,
 )
 from nthlayer_bench.sre.case_context import find_snapshot, render_context
 from nthlayer_bench.sre.thresholds import describe_exception
@@ -38,8 +39,8 @@ from nthlayer_bench.widgets.polling import PollingPanel
 logger = logging.getLogger(__name__)
 
 # Placeholder strings for the "cause" line, keyed by lifecycle state.
-# Other lines (status, recommended) inline their state-specific strings
-# directly in _render_brief — they don't share a uniform shape with cause.
+# The status line is sre/brief.py's status_line; _render_brief words the
+# recommendation itself.
 _CAUSE_PLACEHOLDER: dict[BriefState, str] = {
     "minimal": "Awaiting triage…",
     "triage_complete": "Investigation in progress",
@@ -77,7 +78,7 @@ class CaseBriefPanel(PollingPanel, VerticalScroll):
         super().__init__()
         self._client = client
         self._case_id = case_id
-        # What the shown context was read for (PagingBrief.trigger_ids).
+        # What the shown context was read for (PagingBrief.triggers_outside_chain).
         self._context_of: frozenset[str] = frozenset()
         self._context_text = ""
         self._context_read: Worker[None] | None = None
@@ -114,16 +115,16 @@ class CaseBriefPanel(PollingPanel, VerticalScroll):
         self._render_brief(brief)
         self._show_context()
         reading = self._context_read is not None and not self._context_read.is_finished
-        if brief.trigger_ids != self._context_of and not reading:
+        if brief.triggers_outside_chain != self._context_of and not reading:
             self._context_read = self.run_worker(self._read_context(brief), group="context")
 
     async def _read_context(self, brief: PagingBrief) -> None:
         """Read the snapshot the case names, and show its context. A read that
         fails says so in the block's place; the next refresh tries again."""
         try:
-            snapshot = await find_snapshot(self._client, brief.service, brief.trigger_ids)
+            snapshot = await find_snapshot(self._client, brief.service, brief.triggers_outside_chain)
             self._context_text = render_context(snapshot, brief.service) if snapshot else ""
-            self._context_of = brief.trigger_ids
+            self._context_of = brief.triggers_outside_chain
         except Exception as exc:  # one leaving a worker ends the app
             text = f"Context  could not be read ({describe_exception(exc)}) — retrying."
             if text != self._context_text:  # logged once while it lasts
@@ -147,16 +148,7 @@ class CaseBriefPanel(PollingPanel, VerticalScroll):
             label = f"P{brief.severity}"
             self._set("header", f"{label}: {brief.service}")
 
-        if brief.state == "remediation_proposed":
-            self._set("status", "")
-        elif brief.awaiting:
-            self._set(
-                "status",
-                f"Status: {brief.state} (awaiting: {', '.join(brief.awaiting)})",
-            )
-        else:
-            self._set("status", f"Status: {brief.state}")
-
+        self._set("status", status_line(brief))
         self._set("summary", f"What's happening: {brief.summary}")
 
         placeholder = _CAUSE_PLACEHOLDER.get(brief.state, "") if brief.awaiting else NO_CAUSE

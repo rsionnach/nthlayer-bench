@@ -720,33 +720,6 @@ async def test_a_list_scrolled_away_from_the_cursor_stays_where_it_is(cursor, sc
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("result", "answers"),
-    [
-        (CaseBenchView(), True),
-        (CaseBenchError("core answered 500"), True),  # an error is an answer too
-        (CoreUnreachableError({}), False),
-    ],
-)
-async def test_the_panel_says_when_core_answered(result, answers):
-    """The app uses it to notice at once that core is back."""
-    answered = []
-
-    class App_(_Harness):
-        def on_case_bench_panel_core_answered(self, message) -> None:
-            answered.append(message)
-
-    panel = CaseBenchPanel(AsyncMock(), refresh_seconds=3600)
-    with patch(
-        "nthlayer_bench.widgets.case_bench.fetch_case_bench",
-        new=AsyncMock(side_effect=[result]),
-    ):
-        async with App_(panel).run_test() as pilot:
-            await pilot.pause()
-            assert bool(answered) is answers
-
-
-@pytest.mark.asyncio
 async def test_a_selection_opens_the_case_the_operator_saw():
     """Enter is pressed, then a refresh replaces the rows before the message is
     handled: the case that was under the cursor is the one that opens."""

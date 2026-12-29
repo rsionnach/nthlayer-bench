@@ -29,7 +29,7 @@ from nthlayer_bench.sre.verdict_fields import (
     severity_of,
     subject_summary_of,
     subject_type_of,
-    trigger_ids,
+    triggers_outside_chain,
 )
 
 BriefState = Literal[
@@ -38,6 +38,10 @@ BriefState = Literal[
     "investigation_complete",   # Triage + investigation present
     "remediation_proposed",     # Triage + investigation + remediation present
 ]
+
+# respond's agents, in the order of its steps (investigation and communication
+# are one step).
+_AGENTS = ("triage", "investigation", "communication", "remediation")
 
 # Shown when no agent will give a cause any more.
 NO_CAUSE = "not known"
@@ -63,9 +67,12 @@ class PagingBrief:
     state: BriefState = "minimal"
     # The respond agents still to answer.
     awaiting: list[str] = field(default_factory=list)
-    # What opened the incident, by the case's own verdicts: breach verdicts and,
-    # when there is one, correlate's snapshot (sre/case_context.py finds it).
-    trigger_ids: frozenset[str] = frozenset()
+    # The respond agents that failed, in ``_AGENTS`` order.
+    failed: list[str] = field(default_factory=list)
+    # What opened the incident and is not in the case's own chain: correlate's
+    # snapshot, when there is one (sre/case_context.py finds it), and any other
+    # breach in it.
+    triggers_outside_chain: frozenset[str] = frozenset()
 
     @property
     def handed_over(self) -> bool:
@@ -162,14 +169,14 @@ async def build_paging_brief(
     likely_cause, cause_confidence = _project_investigation(investigation)
     recommended_action, recommended_target = _project_remediation(remediation)
     state, awaiting = _derive_state(triage, investigation, remediation)
-    failed = {role for role, v in latest_by_role.items() if is_degraded(v)}
+    failed = [role for role in _AGENTS if is_degraded(latest_by_role.get(role, {}))]
     # respond escalates when an agent of a step failed, and runs no later step
     # (workers respond/coordinator.py ``_check_escalation``).
-    if failed & {"triage", "investigation"}:
-        awaiting = []
-    elif "communication" in failed:
+    if failed == ["communication"]:
         # The investigation is of the same step, and may still be running.
         awaiting = [role for role in awaiting if role != "remediation"]
+    elif failed:
+        awaiting = []
 
     return PagingBrief(
         case_id=case_id,
@@ -184,7 +191,8 @@ async def build_paging_brief(
         approval_result=approval_result_of(remediation) if remediation else None,
         state=state,
         awaiting=awaiting,
-        trigger_ids=trigger_ids(case_id, chain),
+        failed=failed,
+        triggers_outside_chain=triggers_outside_chain(case_id, chain),
     )
 
 
@@ -270,11 +278,25 @@ _SEVERITY_EMOJI = {1: "\U0001f534", 2: "\U0001f7e0", 3: "\U0001f7e1", 4: "\U0001
 _SEVERITY_LABEL = {1: "P1", 2: "P2", 3: "P3", 4: "P4"}
 
 
+def status_line(brief: PagingBrief) -> str:
+    """How far respond has come, or "" when its proposal says so already.
+
+    A failed agent is named in place of the state, which counts it as done."""
+    if brief.failed:
+        status = f"{', '.join(brief.failed)} failed"
+    elif brief.state == "remediation_proposed":
+        return ""
+    else:
+        status = brief.state
+    awaiting = f" (awaiting: {', '.join(brief.awaiting)})" if brief.awaiting else ""
+    return f"Status: {status}{awaiting}"
+
+
 def render_brief(brief: PagingBrief) -> str:
     """Render a ``PagingBrief`` to plain text.
 
     Used by tests and any future text-only consumer (CLI wrapper, log
-    emission). The Textual widget renders independently using primitives.
+    emission). The Textual widget shares ``status_line`` and renders the rest itself.
     """
     if brief.severity is None:
         header = f"Severity: unknown — {brief.service}"
@@ -286,11 +308,8 @@ def render_brief(brief: PagingBrief) -> str:
 
     lines: list[str] = [header]
 
-    if brief.state != "remediation_proposed":
-        if brief.awaiting:
-            lines.append(f"Status: {brief.state} (awaiting: {', '.join(brief.awaiting)})")
-        else:
-            lines.append(f"Status: {brief.state}")
+    if status := status_line(brief):
+        lines.append(status)
 
     lines.append("")
     lines.append(f"What's happening: {brief.summary}")

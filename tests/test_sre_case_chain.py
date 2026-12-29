@@ -13,7 +13,7 @@ from nthlayer_bench.sre.reasoning_capture import build_operator_note_verdict, fe
 from nthlayer_bench.sre.remediation_approve import load_approve_target
 from nthlayer_bench.sre.remediation_proposal import Ineligible
 from nthlayer_bench.sre.remediation_reject import load_reject_target
-from nthlayer_bench.sre.verdict_fields import own_chain, trigger_ids
+from nthlayer_bench.sre.verdict_fields import own_chain, triggers_outside_chain
 
 
 @pytest.mark.parametrize("scenario", ["ordinary", "infrastructure"])
@@ -27,6 +27,8 @@ async def test_the_brief_shows_what_respond_found_and_proposes(scenario):
     assert brief.cause_confidence == 0.8
     assert (brief.recommended_action, brief.recommended_target) == ("rollback", "payment-api")
     assert brief.summary == "Reversals doubled; rollback may help."  # not the subject's summary
+    # A proposal says how far respond has come: no status line.
+    assert render_brief(brief).split("\n")[1:3] == ["", f"What's happening: {brief.summary}"]
 
 
 async def test_the_review_words_a_verdict_by_its_subject_summary():
@@ -45,13 +47,13 @@ async def test_a_new_case_shows_the_breach_as_measure_worded_it():
     brief = await build_paging_brief(core.client, core.cases[0]["id"])
     assert brief.state == "minimal"
     assert brief.summary == "reversal_rate breach on payment-api: 0.12 vs target 0.05"
-    assert brief.trigger_ids == frozenset()
+    assert brief.triggers_outside_chain == frozenset()
 
 
 async def test_the_brief_names_what_opened_the_incident():
     core = Core("ordinary")
     brief = await build_paging_brief(core.client, core.cases[0]["id"])
-    assert brief.trigger_ids == {"vrd-breach-1", core.assessments[0]["id"]}
+    assert brief.triggers_outside_chain == {core.assessments[0]["id"]}  # the breach is in the chain
 
 
 @pytest.mark.parametrize("scenario, result", [
@@ -85,21 +87,23 @@ async def test_an_approved_action_that_has_not_run_is_still_the_recommendation()
     assert (brief.approval_result, brief.recommended_action) == (None, "rollback")
 
 
-@pytest.mark.parametrize("scenario, state, summary", [
-    ("triage_failed", "triage_complete", "reversal_rate breach on payment-api: 0.12 vs target 0.05"),
-    ("infrastructure_triage_failed", "triage_complete", "Correlation snapshot: 1 event(s) on payment-api"),
-    ("investigation_failed", "investigation_complete", "Reversals doubled; rollback may help."),
+@pytest.mark.parametrize("scenario, failed, summary", [
+    ("triage_failed", ["triage"], "reversal_rate breach on payment-api: 0.12 vs target 0.05"),
+    ("infrastructure_triage_failed", ["triage"], "Correlation snapshot: 1 event(s) on payment-api"),
+    ("investigation_failed", ["investigation"], "Reversals doubled; rollback may help."),
+    ("investigation_and_communication_failed", ["investigation", "communication"],
+     "Reversals doubled; rollback may help."),
 ])
-async def test_when_an_agent_failed_the_operator_is_told_to_take_over(scenario, state, summary):
+async def test_when_an_agent_failed_the_operator_is_told_which_and_to_take_over(scenario, failed, summary):
     """The agent's own error is neither what is happening nor the cause, and
     no other agent is still to come."""
     core = Core(scenario)
     brief = await build_paging_brief(core.client, core.cases[0]["id"])
-    assert (brief.state, brief.awaiting, brief.summary) == (state, [], summary)
+    assert (brief.failed, brief.awaiting, brief.summary) == (failed, [], summary)
     assert brief.handed_over
     assert (brief.likely_cause, brief.cause_confidence) == (None, None)
     lines = render_brief(brief).split("\n")
-    assert f"Status: {state}" in lines
+    assert f"Status: {', '.join(failed)} failed" in lines  # not "investigation_complete"
     assert "Likely cause: not known" in lines
     assert "Recommended: manual intervention required" in lines
     assert "degraded" not in render_brief(brief)
@@ -108,10 +112,46 @@ async def test_when_an_agent_failed_the_operator_is_told_to_take_over(scenario, 
 async def test_a_failed_communication_leaves_the_cause_and_no_proposal_to_wait_for():
     core = Core("communication_failed")
     brief = await build_paging_brief(core.client, core.cases[0]["id"])
-    assert (brief.state, brief.awaiting) == ("investigation_complete", [])
+    assert (brief.state, brief.awaiting, brief.failed) == ("investigation_complete", [], ["communication"])
     lines = render_brief(brief).split("\n")
+    assert "Status: communication failed" in lines
     assert "Likely cause: The breach began after deploy 2. (confidence: 0.80)" in lines
     assert "Recommended: manual intervention required" in lines
+
+
+async def test_a_failed_remediation_leaves_the_cause_and_says_it_failed():
+    core = Core("remediation_failed")
+    brief = await build_paging_brief(core.client, core.cases[0]["id"])
+    assert (brief.state, brief.failed) == ("remediation_proposed", ["remediation"])
+    lines = render_brief(brief).split("\n")
+    assert "Status: remediation failed" in lines
+    assert "Likely cause: The breach began after deploy 2. (confidence: 0.80)" in lines
+    assert "Recommended: manual intervention required" in lines
+
+
+async def test_nothing_is_awaited_after_a_failed_remediation_even_with_a_verdict_missing():
+    """respond goes on when core does not store a verdict, and hangs the next
+    one off the last that was stored."""
+    core = Core("remediation_failed")
+    case = core.cases[0]
+    for later in ("communication", "remediation"):
+        core.of(case, later)["parent_ids"] = [core.of(case, "triage")["id"]]
+    core.verdicts = [v for v in core.verdicts if v["type"] != "investigation"]
+    brief = await build_paging_brief(core.client, case["id"])
+    assert (brief.state, brief.awaiting) == ("triage_complete", [])
+    lines = render_brief(brief).split("\n")
+    assert "Status: remediation failed" in lines
+    assert "Recommended: manual intervention required" in lines
+
+
+async def test_an_agent_that_answered_after_it_failed_did_not_fail():
+    core = Core("ordinary")
+    triage = core.of(core.cases[0], "triage")
+    core.verdicts.append({**triage, "id": "earlier", "created_at": "2020-01-01T00:00:00+00:00",
+                          "judgment": {**triage["judgment"], "tags": ["degraded"]}})
+    brief = await build_paging_brief(core.client, core.cases[0]["id"])
+    assert brief.failed == []
+    assert "Status" not in render_brief(brief)
 
 
 async def test_an_investigation_still_running_when_communication_failed_is_awaited():
@@ -123,6 +163,7 @@ async def test_an_investigation_still_running_when_communication_failed_is_await
     brief = await build_paging_brief(core.client, case["id"])
     assert (brief.state, brief.awaiting) == ("triage_complete", ["investigation"])
     lines = render_brief(brief).split("\n")
+    assert "Status: communication failed (awaiting: investigation)" in lines
     assert "Likely cause: Investigation in progress" in lines
     assert "Recommended: manual intervention required" in lines
 
@@ -177,7 +218,7 @@ async def test_only_the_case_correlate_opened_names_its_snapshot(shared):
     core, case, _, action = shared
     brief = await build_paging_brief(core.client, case["id"])
     named = {"rollback": set(), "scale_up": {"vrd-breach-2", core.assessments[0]["id"]}}[action]
-    assert brief.trigger_ids == {"vrd-breach-1", *named}
+    assert brief.triggers_outside_chain == named  # the fallback's case names only the breach it is anchored on
 
 
 @pytest.mark.parametrize("decide", [approval, rejection])
@@ -247,10 +288,17 @@ def test_what_opened_another_incident_is_not_named():
     rows = [{**_by_respond("mine", incident="INC-1"), "lineage": {"context": ["a", "b"]}},
             {**_by_respond("theirs", incident="INC-2"), "lineage": {"context": ["c"]}},
             {**_row("breach"), "lineage": {"context": ["d"]}}]
-    assert trigger_ids("case-INC-1", rows) == {"a", "b"}
+    assert triggers_outside_chain("case-INC-1", rows) == {"a", "b"}
+
+
+def test_what_the_chain_holds_is_not_named():
+    """Core holds it as a verdict, so it is not the snapshot."""
+    rows = [_row("breach"), {**_by_respond("mine", incident="INC-1"),
+                             "lineage": {"context": ["breach", "another breach", "snapshot"]}}]
+    assert triggers_outside_chain("case-INC-1", rows) == {"another breach", "snapshot"}
 
 
 @pytest.mark.parametrize("context", [None, 7, "csn-1", {"csn-1": 1}, [None, 7, ["csn-1"]]])
 def test_a_context_that_is_not_a_list_of_ids_names_nothing(context):
     row = {**_by_respond("mine", incident="INC-1"), "lineage": {"context": context}}
-    assert trigger_ids("case-INC-1", [row]) == frozenset()
+    assert triggers_outside_chain("case-INC-1", [row]) == frozenset()

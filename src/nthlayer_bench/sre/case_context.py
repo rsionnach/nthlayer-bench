@@ -6,7 +6,7 @@ them there (``data.context``, workers ``correlate/context.py``,
 opensrm-tko8.4). This finds a case's snapshot and shows the items, each with
 the manifest field it came from, and how many changes the snapshot holds.
 
-The case's own chain names the snapshot (``verdict_fields.trigger_ids``), so
+The case's own chain names the snapshot (``verdict_fields.triggers_outside_chain``), so
 nothing is guessed from times or services. Core has no read by id for an
 assessment, so it is looked for among the service's snapshots, newest first.
 
@@ -34,8 +34,7 @@ async def find_snapshot(
     client: CoreAPIClient, service: str, ids: Collection[str]
 ) -> dict | None:
     """The snapshot of ``service`` whose id is in ``ids``, or None when core
-    holds none (the breach fallback opened the incident, or core has deleted
-    the snapshot since). Raises BriefError when core refuses the read."""
+    holds none (it has deleted the snapshot since). Raises BriefError when core refuses the read."""
     for limit in PAGES:
         result = await client.get_assessments(service=service, kind=SNAPSHOT_KIND, limit=limit)
         if not result.ok:
