@@ -196,6 +196,26 @@ async def test_widget_says_which_agent_failed(state, awaiting, status):
     assert text["status"] == status
 
 
+async def test_a_failed_agent_is_not_muted_and_the_warning_goes_when_it_does():
+    def brief(*failed: str) -> PagingBrief:
+        return PagingBrief(case_id="case-123", service="fraud-detect", severity=2,
+                           summary="SEV-2", state="triage_complete", failed=list(failed))
+
+    panel = CaseBriefPanel(AsyncMock(), "case-123")
+    with patch("nthlayer_bench.widgets.case_brief.build_paging_brief",
+               AsyncMock(return_value=brief())):
+        async with _Harness(panel).run_test() as pilot:
+            await pilot.pause()
+            status = panel.query_one("#status")
+            muted = status.styles.color
+            panel._render_brief(brief("investigation"))
+            await pilot.pause()
+            assert status.styles.color != muted
+            panel._render_brief(brief())
+            await pilot.pause()
+            assert status.styles.color == muted
+
+
 @pytest.mark.asyncio
 async def test_widget_awaits_an_investigation_that_no_proposal_will_follow():
     text = await _run_with_brief(PagingBrief(
