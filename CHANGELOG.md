@@ -6,6 +6,26 @@ across the ecosystem under the v1.5 epic plan; we did not reconstruct phase-by-p
 git history because that history did not exist as commits at the time the work
 was being done. This narrative is the honest substitute.
 
+## [1.16.0](https://github.com/rsionnach/nthlayer-bench/compare/v1.15.0...v1.16.0) (2026-12-29)
+
+
+### Features
+
+* a covered panel does not poll core · opensrm-oicu ([d722bd1](https://github.com/rsionnach/nthlayer-bench/commit/d722bd1ff93f407af71a12fef63d747b8bf1dbca))
+
+
+### Bug Fixes
+
+* a panel covered again at once does not read · opensrm-oicu ([e5dd0e3](https://github.com/rsionnach/nthlayer-bench/commit/e5dd0e3466f7f3278e908e93fb974711769d9852))
+* look for no snapshot a case does not name · opensrm-1krqj ([4a77e2d](https://github.com/rsionnach/nthlayer-bench/commit/4a77e2daa1c1ef109889419c319601d0dbd1fb18))
+* read once more, await nothing after a failure · opensrm-hugtv ([00a3569](https://github.com/rsionnach/nthlayer-bench/commit/00a3569390dc776f4878667f5c9f58054617238e))
+* the brief names the agent that failed · opensrm-m81ag ([7938c6a](https://github.com/rsionnach/nthlayer-bench/commit/7938c6a0e717ca18824d40fcd1bcdfa0a1e2ffc0))
+
+
+### Documentation
+
+* fold in the advisory notes · opensrm-hugtv ([9ef118a](https://github.com/rsionnach/nthlayer-bench/commit/9ef118a8e10e5b63325a117276dc31364dbb7f2b))
+
 ## [1.15.0](https://github.com/rsionnach/nthlayer-bench/compare/v1.14.0...v1.15.0) (2026-12-28)
 
 
