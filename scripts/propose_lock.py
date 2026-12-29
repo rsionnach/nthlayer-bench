@@ -104,10 +104,10 @@ def _refuse_others_work(head: str) -> None:
     Only an open one: GitHub keeps the commits of a merged or closed one.
     """
     _run("git", "fetch", "--quiet", "origin", head)
-    # Without merges: GitHub's "Update branch" adds one. The committer as well:
-    # amending the job's commit keeps its author.
-    log = _run("git", "log", "--no-merges", "--format=%h %ae %ce", f"HEAD..{head}")
-    others = [line for line in log.splitlines() if line.split()[1:] != [EMAIL, EMAIL]]
+    # Without merges: GitHub's "Update branch" adds one. The committer, not the
+    # author: amending the job's commit keeps its author.
+    log = _run("git", "log", "--no-merges", "--format=%h %ce", f"HEAD..{head}")
+    others = [line for line in log.splitlines() if line.split()[1] != EMAIL]
     # And what a merge itself changed.
     others += [name for name in _run(
         "git", "diff", "--name-only", f"HEAD...{head}").splitlines() if name != LOCK]
@@ -123,7 +123,7 @@ def propose() -> str:
     if changed != [f" M {LOCK}"]:
         raise RefusedError(f"more than {LOCK} changed: {'; '.join(changed)}")
     head, number = _branch_head(), _open_pull_request()
-    if head and number:
+    if number:
         _refuse_others_work(head)
     with open(LOCK, encoding="utf-8") as lock:
         body = describe(versions(_run("git", "show", f"HEAD:{LOCK}")), versions(lock.read()))

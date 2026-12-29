@@ -136,6 +136,9 @@ def test_an_open_pull_request_is_updated_not_joined_by_another(repo):
     assert repo.propose().returncode == 0
     first = repo.branch()
     repo.pull_requests(7, forks=(99,))
+    # Main moves on while the pull request waits: that is nobody's fix to it.
+    repo.commit("more", "one@example.com", name="more.py")
+    repo.git("push", "-q", "origin", "main")
     repo.upgrade(textual="8.2.8", rich="14.3.4")
     assert repo.propose().returncode == 0
     listed, edited = repo.asked()
