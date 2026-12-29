@@ -163,9 +163,10 @@ class TestLease:
     def test_core_takes_the_name_and_the_holder(self):
         # nthlayer-core server.py: LEASE_NAME_MAX and LEASE_HOLDER_MAX, 256.
         assert len(decision_lease.HOLDER) <= 256
-        # Core does not limit a case's id. Two long ones are still two cases.
-        long = {lease_name(end + "c" * 300 + end) for end in "ab"}
-        assert len(long) == 2 and all(len(name) <= 256 for name in long)
+        # Core does not limit a case's id. Long ones are still told apart, by
+        # either end.
+        long = {lease_name(case) for case in ("a" + "c" * 300, "c" * 300 + "a", "c" * 300 + "b")}
+        assert len(long) == 3 and all(len(name) <= 256 for name in long)
         assert len(lease_name("c" * 241)) == 256 and lease_name("\ud800" * 300)
         assert 1 <= decision_lease.LEASE_SECONDS <= 3600  # LEASE_TTL_CAP
 
