@@ -30,9 +30,10 @@ from nthlayer_common.api_client import APIResult, CoreAPIClient
 
 from nthlayer_bench.sre.brief import BriefError, CoreUnreachableError
 from nthlayer_bench.sre.operator_identity import is_simulator, reviewer_label
-from nthlayer_bench.sre.remediation_approve import APPROVAL, approved_ids
 from nthlayer_bench.sre.remediation_proposal import (
+    APPROVAL,
     REMEDIATION,
+    approved_ids,
     capped_one_line,
     is_pending,
     proposed_action,

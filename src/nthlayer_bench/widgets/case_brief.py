@@ -70,6 +70,7 @@ class CaseBriefPanel(PollingPanel, VerticalScroll):
     }
     CaseBriefPanel #header { text-style: bold; }
     CaseBriefPanel #status { color: $text-muted; }
+    CaseBriefPanel #status.failed { color: $text-warning; }
     CaseBriefPanel #context { margin-top: 1; }
     CaseBriefPanel #error  { color: $error; text-style: bold; }
     """
@@ -149,6 +150,7 @@ class CaseBriefPanel(PollingPanel, VerticalScroll):
             self._set("header", f"{label}: {brief.service}")
 
         self._set("status", status_line(brief))
+        self.query_one("#status").set_class(bool(brief.failed), "failed")
         self._set("summary", f"What's happening: {brief.summary}")
 
         placeholder = _CAUSE_PLACEHOLDER.get(brief.state, "") if brief.awaiting else NO_CAUSE

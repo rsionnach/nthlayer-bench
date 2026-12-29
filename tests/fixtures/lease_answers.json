@@ -1,0 +1,34 @@
+{
+  "absent": {
+    "body": "Not Found",
+    "status": 404
+  },
+  "granted": {
+    "body": "{\"name\":\"bench-decision-case-INC-2026-0001\",\"holder\":\"bench-1\",\"acquired_at\":\"2026-12-29T11:58:08.516215+00:00\",\"renewed_at\":\"2026-12-29T11:58:08.516215+00:00\",\"expires_at\":\"2026-12-29T12:03:08.516215+00:00\",\"status\":\"granted\"}",
+    "status": 200
+  },
+  "held": {
+    "body": "{\"error\":\"lease_held\",\"detail\":{\"name\":\"bench-decision-case-INC-2026-0001\",\"holder\":\"bench-1\",\"expires_at\":\"2026-12-29T12:03:08.517048+00:00\"}}",
+    "status": 409
+  },
+  "refused": {
+    "body": "{\"error\":\"forbidden\",\"detail\":{\"required_roles\":[\"operator\",\"writer\"]}}",
+    "status": 403
+  },
+  "release_free": {
+    "body": "{\"error\":\"not_found\",\"detail\":{\"name\":\"bench-decision-case-INC-2026-0001\"}}",
+    "status": 404
+  },
+  "release_held": {
+    "body": "{\"error\":\"lease_held\",\"detail\":{\"name\":\"bench-decision-case-INC-2026-0001\",\"holder\":\"bench-1\",\"expires_at\":\"2026-12-29T12:03:08.517048+00:00\"}}",
+    "status": 409
+  },
+  "released": {
+    "body": "{\"released\":true,\"name\":\"bench-decision-case-INC-2026-0001\"}",
+    "status": 200
+  },
+  "renewed": {
+    "body": "{\"name\":\"bench-decision-case-INC-2026-0001\",\"holder\":\"bench-1\",\"acquired_at\":\"2026-12-29T11:58:08.516215+00:00\",\"renewed_at\":\"2026-12-29T11:58:08.517048+00:00\",\"expires_at\":\"2026-12-29T12:03:08.517048+00:00\",\"status\":\"renewed\"}",
+    "status": 200
+  }
+}

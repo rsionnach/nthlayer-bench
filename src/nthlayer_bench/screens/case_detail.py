@@ -51,7 +51,7 @@ from nthlayer_bench.sre.remediation_approve import (
     ApproveOutcome,
     ApproveResult,
     ApproveTarget,
-    approve,
+    approve_once,
     build_approval_verdict,
     load_approve_target,
     outcome_message as approve_outcome_message,
@@ -66,7 +66,7 @@ from nthlayer_bench.sre.remediation_reject import (
     build_reject_override,
     load_reject_target,
     outcome_message,
-    reject_and_close,
+    reject_once,
 )
 from nthlayer_bench.sre.thresholds import describe_exception
 from nthlayer_bench.widgets.case_brief import CaseBriefPanel
@@ -80,7 +80,8 @@ logger = logging.getLogger(__name__)
 # because the writes outlive the screen: a reopened case is a new
 # CaseDetailScreen, and a guard held on the screen would let it start a
 # second decision while the first is still writing. One claim covers both
-# kinds, so a reject and an approve of one case never write at once.
+# kinds, so a reject and an approve of one case never write at once. Between
+# Benches core's lease does the same (sre/decision_lease.py).
 # Single-threaded event loop, so check-and-add cannot interleave (the
 # skip-if-busy rule, CLAUDE.md rule 4).
 _DECISIONS_IN_FLIGHT: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
@@ -109,10 +110,9 @@ class CaseDetailScreen(Screen):
         from nthlayer_bench.screens.case_review import CaseReviewScreen
         self.app.push_screen(CaseReviewScreen(self._client, self._case_id))
 
-    # 36 cols on the context pane fits ID + priority badge + lease
-    # countdown comfortably at the standard 80-col terminal layout, leaving
-    # 44+ cols for the brief on the right. Adjust together if either pane
-    # grows new fields.
+    # 36 cols on the context pane fits the case ID and the notes at the
+    # standard 80-col terminal layout, leaving 44 cols for the brief on the
+    # right. Adjust together if either pane grows new fields.
     DEFAULT_CSS = """
     CaseDetailScreen {
         layout: vertical;
@@ -138,11 +138,11 @@ class CaseDetailScreen(Screen):
         super().__init__()
         self._client = client
         self._case_id = case_id
-        # A reject core did not finish (RETRYABLE): the next ``x`` replays
+        # A reject core did not finish or was not sent (RETRYABLE): the next ``x`` replays
         # this exact body, which core accepts as an identical override.
         self._pending_reject: tuple[RejectTarget, dict | None] | None = None
         self.last_reject_outcome: RejectOutcome | None = None
-        # An approval core did not confirm (remediation_approve.RETRYABLE):
+        # An approval not confirmed or not sent (remediation_approve.RETRYABLE):
         # the next ``a`` replays this exact verdict, fixed id and all.
         self._pending_approval: tuple[ApproveTarget, dict] | None = None
         self.last_approve_outcome: ApproveOutcome | None = None
@@ -153,12 +153,12 @@ class CaseDetailScreen(Screen):
 
     @property
     def has_pending_reject(self) -> bool:
-        """True while a reject core did not finish waits for a retry."""
+        """True while a reject not finished, or not sent, waits for a retry."""
         return self._pending_reject is not None
 
     @property
     def has_pending_approval(self) -> bool:
-        """True while an approval core did not confirm waits for a retry."""
+        """True while an approval not confirmed, or not sent, waits for a retry."""
         return self._pending_approval is not None
 
     @property
@@ -256,7 +256,7 @@ class CaseDetailScreen(Screen):
                 return
             pending = self._pending_reject
             if pending is not None and pending[0].remediation_id == target.remediation_id:
-                # Core never confirmed the override: replay the same body,
+                # Not confirmed, or not sent: replay the same body,
                 # which core accepts as an identical override.
                 self._start_write(*pending)
                 handed_off = True
@@ -303,7 +303,7 @@ class CaseDetailScreen(Screen):
         app = self.app
         try:
             try:
-                result = await reject_and_close(self._client, target, body)
+                result = await reject_once(self._client, target, body)
             except Exception:
                 # Core may have recorded the override; the retry reads the
                 # case again to find out [opensrm-6ec6].
@@ -350,7 +350,7 @@ class CaseDetailScreen(Screen):
                 return
             pending = self._pending_approval
             if pending is not None and pending[0].remediation_id == target.remediation_id:
-                # Core never confirmed it: replay the same verdict.
+                # Not confirmed, or not sent: replay the same verdict.
                 self._start_approve_write(*pending)
                 handed_off = True
                 return
@@ -386,7 +386,7 @@ class CaseDetailScreen(Screen):
         app = self.app
         try:
             try:
-                result = await approve(self._client, target, verdict)
+                result = await approve_once(self._client, target, verdict)
             except Exception:
                 # Core may have stored it: the retry sends the same verdict,
                 # which core keeps once [opensrm-6ec6].

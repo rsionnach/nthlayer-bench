@@ -19,6 +19,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import httpx
 import pytest
 from core_auth import WHOAMI
+from deciding_core import LEASE
 from nthlayer_common.api_client import APIResult
 from textual import events
 from textual.app import App, ComposeResult
@@ -464,20 +465,25 @@ async def test_a_failed_read_reports_and_frees_the_case(detail, caplog, key, ans
     assert screen._claim_decision()  # not still held by the failed read
 
 
-def _core_with_a_proposal() -> MagicMock:
+def _core_with_a_proposal(**writes: AsyncMock) -> MagicMock:
     """Core holding a pending respond proposal, which x and a act on."""
     proposal = _verdict(
         "v-3", "remediation", producer={"system": "nthlayer-respond"},
         judgment={"reasoning": "r", "confidence": 0.9}, outcome={"status": "pending"},
         metadata={"custom": {"proposed_action": "rollback", "target": "svc"}})
-    return _core(None, proposal)
+    core = _core(None, proposal)
+    core.acquire_named_lease = AsyncMock(return_value=LEASE["granted"])
+    core.release_named_lease = AsyncMock(return_value=LEASE["released"])
+    for name, call in writes.items():
+        setattr(core, name, call)
+    return core
 
 
 @pytest.mark.parametrize("exc", [httpx.ReadError("dropped"), ValueError("bad body")])
 async def test_a_dropped_override_can_be_retried(detail, caplog, exc):
     app, screen, pilot = detail
     target, body = await load_reject_target(_core_with_a_proposal(), "c-1"), {"id": "override-v-3"}
-    screen._client = MagicMock(apply_override=AsyncMock(side_effect=exc))
+    screen._client = _core_with_a_proposal(apply_override=AsyncMock(side_effect=exc))
     assert screen._claim_decision()
     await screen._write(target, body)
     await pilot.pause()
@@ -493,8 +499,9 @@ async def test_a_dropped_resolve_does_not_put_the_override_in_doubt(detail, capl
     app, screen, pilot = detail
     target = await load_reject_target(_core_with_a_proposal(), "c-1")
     target = replace(target, override_recorded=override_recorded)
-    screen._client = MagicMock(apply_override=AsyncMock(return_value=_ok({"id": "override-v-3"})),
-                               resolve_case=AsyncMock(side_effect=httpx.ReadError("dropped")))
+    screen._client = _core_with_a_proposal(
+        apply_override=AsyncMock(return_value=_ok({"id": "override-v-3"})),
+        resolve_case=AsyncMock(side_effect=httpx.ReadError("dropped")))
     assert screen._claim_decision()
     await screen._write(target, {"id": "override-v-3"})
     await pilot.pause()
@@ -509,7 +516,8 @@ async def test_a_dropped_approval_can_be_retried(detail, caplog):
     app, screen, pilot = detail
     target = await load_approve_target(_core_with_a_proposal(), "c-1")
     verdict = {"id": "approval-v-3"}
-    screen._client = MagicMock(submit_verdict=AsyncMock(side_effect=httpx.ReadError("dropped")))
+    screen._client = _core_with_a_proposal(
+        submit_verdict=AsyncMock(side_effect=httpx.ReadError("dropped")))
     assert screen._claim_decision()
     await screen._approve_write(target, verdict)
     await pilot.pause()

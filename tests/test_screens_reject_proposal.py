@@ -14,6 +14,7 @@ from nthlayer_common.api_client import APIResult, CoreAPIClient
 from datetime import timedelta
 
 from core_auth import WHOAMI
+from deciding_core import LEASE
 from remediation_fixtures import T0, CASE_ID, a_case, chain, override_child_for, produced
 from textual.app import App, ComposeResult
 from textual.widgets import Static
@@ -52,6 +53,8 @@ def _client(rows: list[dict], *, case: dict | None = None,
             resolve: list[APIResult] | None = None) -> AsyncMock:
     client = AsyncMock(spec=CoreAPIClient)
     client.whoami.return_value = WHOAMI["open"]
+    client.acquire_named_lease.return_value = LEASE["granted"]
+    client.release_named_lease.return_value = LEASE["released"]
     client.get_case.return_value = APIResult(ok=True, status_code=200, data=case or a_case())
     client.get_verdict.return_value = APIResult(ok=True, status_code=200, data=rows[0])
     client.get_descendants.return_value = APIResult(ok=True, status_code=200, data=rows[1:])

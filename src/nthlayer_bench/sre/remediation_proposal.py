@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import enum
 from dataclasses import dataclass
+from typing import Any
 from datetime import datetime
 
 from nthlayer_common.api_client import APIResult, CoreAPIClient
@@ -29,6 +30,9 @@ REMEDIATION = "remediation"
 SOURCE_SYSTEM = "nthlayer-bench"
 # Core case states (pending, leased, resolved); resolve accepts either open one.
 OPEN_CASE_STATES = frozenset({"pending", "leased"})
+# respond's read_decision (nthlayer-workers respond/approval.py).
+APPROVAL = "approval"
+APPROVE = "approve"
 # Core and common's OPEN_FOR_OVERRIDE: the only outcome an override may reverse.
 PENDING = "pending"
 # How much of core's refusal reason the operator is shown.
@@ -79,8 +83,11 @@ class Ineligible(enum.Enum):
     NO_PROPOSED_ACTION = "no_proposed_action"
     NOT_PENDING = "not_pending"
     NO_SERVICE = "no_service"  # reject only: core needs a service for an override
-    # Approve only (opensrm-bjay): an approval child already names it.
+    # An approval child already names it (opensrm-bjay). A reject may still
+    # follow; it is refused only when the operator was not told of it.
     ALREADY_APPROVED = "already_approved"
+    # Only found when checking again before a write (opensrm-o6c5).
+    NEW_PROPOSAL = "new_proposal"
 
 
 @dataclass(frozen=True)
@@ -91,6 +98,21 @@ class Proposal:
     verdict: dict
     proposed_action: str
     target: str | None
+
+
+def approved_ids(row: Any) -> list[str]:
+    """The verdicts ``row`` approves, as respond reads an approval (workers
+    ``approval._is_approval_of``): its parents, whoever produced it. Empty
+    when it is not an approval."""
+    if not isinstance(row, dict) or nonempty_str(row.get("id")) is None:
+        return []
+    if row.get("type") != APPROVAL:
+        return []
+    judgment = row.get("judgment")
+    if not isinstance(judgment, dict) or judgment.get("action") != APPROVE:
+        return []
+    parents = row.get("parent_ids")
+    return [p for p in parents if isinstance(p, str)] if isinstance(parents, list) else []
 
 
 def respond_proposal(case: dict, chain: list[dict]) -> Proposal | Ineligible:
