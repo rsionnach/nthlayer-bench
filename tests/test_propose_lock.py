@@ -60,13 +60,7 @@ class Repo:
         self.calls, self.bin = tmp_path / "calls", tmp_path / "bin"
         self.bin.mkdir()
         self.pull_requests()
-        # None of the caller's GIT_*: git sets GIT_DIR for a hook and for
-        # `rebase --exec`, and with it these tests pushed the real repo's main.
-        self.env = {
-            **{name: value for name, value in os.environ.items() if not name.startswith("GIT_")},
-            "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}",
-            "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull,
-        }
+        self.env = {**os.environ, "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}"}
         self.clone.mkdir()
         self.git("init", "-q", "--bare", "-b", "main", str(self.remote))
         self.git("clone", "-q", str(self.remote), ".")
@@ -114,25 +108,35 @@ class Repo:
         return self.git("ls-remote", "origin", "refs/heads/lock-refresh").partition("\t")[0]
 
 
+@pytest.fixture(autouse=True)
+def no_git_settings_of_the_callers(monkeypatch):
+    """Git sets GIT_DIR for a hook and for `rebase --exec` in a linked worktree.
+    With it, the git calls below changed and pushed the caller's own repo."""
+    for name in [name for name in os.environ if name.startswith("GIT_")]:
+        monkeypatch.delenv(name)
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    monkeypatch.setenv("GIT_CONFIG_SYSTEM", os.devnull)
+
+
 @pytest.fixture
 def repo(tmp_path) -> Repo:
     return Repo(tmp_path)
 
 
-def test_these_tests_stay_out_of_the_callers_repo(tmp_path, monkeypatch):
-    """What a git hook would hand them, pointing at a repo that must stay empty."""
+def test_these_tests_stay_out_of_the_callers_repo(tmp_path):
+    """Run one as a git hook would: with git's variables naming the caller's repo."""
     theirs = tmp_path / "theirs"
     subprocess.run(["git", "init", "-q", theirs], check=True)
-    before = sorted(theirs.rglob("*"))
-    for name, value in {"GIT_DIR": theirs / ".git", "GIT_WORK_TREE": theirs,
-                        "GIT_INDEX_FILE": theirs / ".git" / "index"}.items():
-        monkeypatch.setenv(name, str(value))
-    (tmp_path / "ours").mkdir()
-    repo = Repo(tmp_path / "ours")
-    repo.upgrade(textual="8.2.8", rich="14.3.4")
-    assert repo.propose().returncode == 0
-    assert repo.branch()
-    assert sorted(theirs.rglob("*")) == before
+    before = {path: path.read_bytes() for path in theirs.rglob("*") if path.is_file()}
+    assert theirs / ".git" / "config" in before
+    done = subprocess.run(
+        [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", f"--basetemp={tmp_path / 'ours'}",
+         f"{__file__}::test_an_upgraded_lock_becomes_one_pull_request"],
+        cwd=ROOT, capture_output=True, check=False,
+        env={**os.environ, "GIT_DIR": str(theirs / ".git"), "GIT_WORK_TREE": str(theirs),
+             "GIT_INDEX_FILE": str(theirs / ".git" / "index")})
+    assert done.returncode == 0
+    assert {path: path.read_bytes() for path in theirs.rglob("*") if path.is_file()} == before
 
 
 def test_an_upgraded_lock_becomes_one_pull_request(repo):
@@ -183,6 +187,22 @@ def test_a_merged_branch_does_not_stop_the_next_one(repo):
     repo.git("push", "-q", "origin", "main")
     repo.upgrade(textual="8.2.8", rich="14.3.4")
     assert repo.propose().returncode == 0
+
+
+def test_an_upgrade_that_was_merged_and_reverted_is_proposed_again(repo):
+    """The merged branch still holds it, but on commits that main has too."""
+    repo.upgrade(textual="8.2.8", rich="14.3.4")
+    assert repo.propose().returncode == 0
+    repo.git("fetch", "-q", "origin")
+    repo.git("push", "-q", "origin", "origin/lock-refresh:refs/pull/7/head")
+    repo.git("-c", "user.name=x", "-c", "user.email=one@example.com",
+             "merge", "-q", "--no-ff", "-m", "merge", "origin/lock-refresh")
+    repo.commit(lock(textual="8.2.4", rich="14.3.4"), "one@example.com")
+    repo.git("push", "-q", "origin", "main")
+    repo.upgrade(textual="8.2.8", rich="14.3.4")
+    assert repo.propose().returncode == 0
+    repo.git("fetch", "-q", "origin")
+    assert repo.git("rev-list", "--count", "main..origin/lock-refresh") == "1"
 
 
 def test_a_current_lock_proposes_nothing(repo):
@@ -313,13 +333,11 @@ def test_a_push_that_came_in_between_is_not_overwritten(repo, monkeypatch):
     theirs = repo.branch()
     repo.upgrade(textual="8.2.8", rich="14.3.4")
     monkeypatch.chdir(repo.clone)
-    # In this process, so with the clone's environment, not the caller's.
-    for name in [name for name in os.environ if name.startswith("GIT_")]:
-        monkeypatch.delenv(name)
     monkeypatch.setattr(proposer, "_branch_head", lambda: "")
     monkeypatch.setattr(proposer, "_open_pull_request", lambda: "")
-    with pytest.raises(subprocess.CalledProcessError):
+    with pytest.raises(subprocess.CalledProcessError) as failed:
         proposer.propose()
+    assert failed.value.cmd[:2] == ("git", "push")
     assert (repo.asked(), repo.branch()) == ([], theirs)
 
 

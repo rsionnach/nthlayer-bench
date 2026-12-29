@@ -134,8 +134,8 @@ def propose() -> str:
         body = describe(versions(_run("git", "show", f"HEAD:{LOCK}")), versions(lock.read()))
     _run("git", "-c", f"user.name={AUTHOR}", "-c", f"user.email={EMAIL}",
          "commit", "--quiet", "-m", SUBJECT, "--", LOCK)
-    # Not again when nothing is new: a push runs CI and drops the reviews.
-    if not head or _run("git", "diff", "--name-only", head, "HEAD"):
+    # Not again when an open one says the same: a push runs CI and drops reviews.
+    if not number or _run("git", "diff", "--name-only", head, "HEAD"):
         # The lease: refused if someone pushed since the look above. An empty one
         # means the branch must not exist.
         _run("git", "push", "--quiet", f"--force-with-lease=refs/heads/{BRANCH}:{head}",
