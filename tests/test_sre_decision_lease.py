@@ -153,15 +153,20 @@ class TestLease:
         client = CoreAPIClient()
         waits = sum(min(client.initial_backoff * 2**n, client.max_backoff)
                     for n in range(client.max_retries))
-        call = (client.max_retries + 1) * client.timeout + waits
+        # httpx gives connecting and reading the client's timeout each.
+        attempt = 2 * client.timeout
+        call = (client.max_retries + 1) * attempt + waits
         # The lease runs from when core granted it, at most one attempt before
         # the answer came.
-        assert client.timeout + decision_lease.CHECK_SECONDS + call < decision_lease.LEASE_SECONDS
+        assert attempt + decision_lease.CHECK_SECONDS + call < decision_lease.LEASE_SECONDS
 
     def test_core_takes_the_name_and_the_holder(self):
         # nthlayer-core server.py: LEASE_NAME_MAX and LEASE_HOLDER_MAX, 256.
         assert len(decision_lease.HOLDER) <= 256
-        assert len(lease_name("c" * 200)) <= 256
+        # Core does not limit a case's id. Two long ones are still two cases.
+        long = {lease_name(end + "c" * 300 + end) for end in "ab"}
+        assert len(long) == 2 and all(len(name) <= 256 for name in long)
+        assert len(lease_name("c" * 241)) == 256 and lease_name("\ud800" * 300)
         assert 1 <= decision_lease.LEASE_SECONDS <= 3600  # LEASE_TTL_CAP
 
     async def test_a_reject_with_only_the_resolve_left_needs_no_lease(self):
@@ -261,10 +266,12 @@ class TestCoreDoesNotGrantIt:
 
 
 class TestTheCaseCannotBeRead:
-    @pytest.mark.parametrize("answer", [DOWN, httpx.ReadError("dropped")], ids=["down", "dropped"])
+    @pytest.mark.parametrize("answer", [
+        DOWN, httpx.ReadError("dropped"), APIResult(ok=False, status_code=403, error="forbidden"),
+    ], ids=["down", "dropped", "403"])
     @pytest.mark.parametrize("decision, decide, outcome", [
-        (an_approval, approve_once, ApproveOutcome.UNREACHABLE),
-        (a_reject, reject_once, RejectOutcome.UNREACHABLE),
+        (an_approval, approve_once, ApproveOutcome.CASE_UNREAD),
+        (a_reject, reject_once, RejectOutcome.CASE_UNREAD),
     ])
     async def test_nothing_is_written_and_the_lease_is_given_up(self, answer, decision, decide, outcome):
         core = DecidingCore()
@@ -282,7 +289,7 @@ class TestTheCaseCannotBeRead:
         bench.before["get_case"] = asyncio.Event()
         async with asyncio.timeout(10):
             result = await approve_once(bench, *approval)
-        assert result.outcome is ApproveOutcome.UNREACHABLE
+        assert result.outcome is ApproveOutcome.CASE_UNREAD
         assert writes(core) == [] and core.leases == {}
 
 
@@ -324,8 +331,7 @@ class TestDecideOnce:
         async with asyncio.timeout(10):
             assert await self._decide(bench, write=answering("written")) == "written"
 
-    async def test_a_write_cut_off_keeps_the_lease(self):
-        """The Bench is closing: no one else decides until the lease runs out."""
+    async def test_a_write_cut_off_gives_the_lease_up(self):
         core = DecidingCore()
         writing = asyncio.Event()
 
@@ -338,8 +344,7 @@ class TestDecideOnce:
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
-        core.now = decision_lease.LEASE_SECONDS - 1
-        assert core.live_holder(LEASE_NAME) is not None
+        assert core.leases == {}
 
     async def test_what_was_not_sent_is_logged_on_one_line(self, caplog):
         bench = DecidingCore().bench("1")
@@ -350,10 +355,19 @@ class TestDecideOnce:
         (record,) = caplog.records
         assert record.args == ("case\\nforged", "changed", "not_pending", None)
 
+    async def test_the_lease_lasts_as_long_as_it_says(self):
+        core = DecidingCore()
+
+        async def write():
+            return dict(core.leases)
+
+        assert [until for _, until in (await self._decide(core.bench("1"), write=write)).values()] == [
+            decision_lease.LEASE_SECONDS]
+
     async def test_an_unreachable_core_during_the_check(self):
         result = await self._decide(DecidingCore().bench("1"), write=answering("w"),
                                     changed=answering(CoreUnreachableError({})))
-        assert result == NotSent(Unsent.UNANSWERED)
+        assert result == NotSent(Unsent.UNREAD)
 
 
 @pytest.mark.parametrize("message, result, outcome", [

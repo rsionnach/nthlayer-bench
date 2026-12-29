@@ -944,9 +944,10 @@ write only if it still takes this decision, release the lease. Decision:
   release does not stop its own retry.
 - Outcomes added to both enums: `CASE_BUSY` (another Bench is writing;
   kept for a retry, which checks again) and `CASE_CHANGED` (with `why`, an
-  `Ineligible`; the stored decision is dropped). Core not granting the lease
-  or not showing the case is `UNREACHABLE`; core refusing it is `REFUSED`
-  with its reason. Nothing is written in any of them.
+  `Ineligible`; the stored decision is dropped), and `CASE_UNREAD` (the case
+  could not be read again; kept for a retry, whose own read says why). Core
+  not answering about the lease is `UNREACHABLE`; core refusing it is
+  `REFUSED` with its reason. Nothing is written in any of them.
 - A reject may follow an approval (reject wins in respond), but only by an
   operator who was shown it: `RejectTarget.approved`, which the dialog says.
 - A reject with only its resolve left takes no lease: it is decided.

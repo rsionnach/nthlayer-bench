@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import asyncio
 import enum
+import hashlib
 import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -40,14 +41,16 @@ T = TypeVar("T")
 # core records who took the lease from the token. Random, so it names no one.
 HOLDER = f"nthlayer-bench-{uuid4().hex}"
 
-# The lease has to outlast the check and one write, each with common's retries
-# (at most about two minutes a call): a decision that lands after it ran out
-# is one another Bench did not see. It ends by itself when a Bench stops
-# halfway, and that long the case cannot be decided elsewhere.
-LEASE_SECONDS = 300
-CHECK_SECONDS = 60
+# The lease has to outlast the check and one write with all of common's retries
+# (about four minutes at worst): a decision that lands after it ran out is one
+# another Bench did not see. It ends by itself when a Bench stops halfway, and
+# that long the case cannot be decided elsewhere.
+LEASE_SECONDS = 360
+CHECK_SECONDS = 30
 # Releasing is a courtesy to the next operator: it never holds up the result.
 RELEASE_SECONDS = 5
+# Core's LEASE_NAME_MAX. It does not limit a case's id.
+_NAME_MAX = 256
 
 
 class Unsent(enum.Enum):
@@ -55,7 +58,8 @@ class Unsent(enum.Enum):
 
     BUSY = "busy"              # another Bench is writing its decision on this case
     CHANGED = "changed"        # the case no longer takes this decision
-    UNANSWERED = "unanswered"  # core did not grant the lease, or show the case
+    UNREAD = "unread"          # the case could not be read again
+    UNANSWERED = "unanswered"  # core did not answer about the lease
     REFUSED = "refused"        # core refused the lease
 
 
@@ -71,7 +75,11 @@ class NotSent:
 
 
 def lease_name(case_id: str) -> str:
-    return f"bench-decision-{case_id}"
+    name = f"bench-decision-{case_id}"
+    if len(name) <= _NAME_MAX:
+        return name
+    digest = hashlib.sha256(case_id.encode(errors="surrogatepass")).hexdigest()
+    return f"bench-decision-{digest}"
 
 
 def _not_granted(answer: APIResult) -> NotSent | None:
@@ -95,7 +103,7 @@ async def _check(changed: Callable[[], Awaitable[Ineligible | None]]) -> NotSent
         async with asyncio.timeout(CHECK_SECONDS):
             why = await changed()
     except (BriefError, httpx.RequestError, TimeoutError):
-        return NotSent(Unsent.UNANSWERED)
+        return NotSent(Unsent.UNREAD)
     return None if why is None else NotSent(Unsent.CHANGED, why=why)
 
 
@@ -130,18 +138,14 @@ async def decide_once(
     except httpx.RequestError:
         unsent = NotSent(Unsent.UNANSWERED)
     if unsent is None:
-        # Not released when cancelled: the Bench is closing, and its client
-        # with it.
+        # Released also after a write core did not confirm: an outage must not
+        # keep the others from deciding too.
         try:
             unsent = await _check(changed)
             if unsent is None:
-                result = await write()
-        except Exception:
+                return await write()
+        finally:
             await _release(client, case_id)
-            raise
-        await _release(client, case_id)
-        if unsent is None:
-            return result
     elif unsent.reason is Unsent.UNANSWERED:
         # Core may have granted it and only the answer was lost.
         await _release(client, case_id)

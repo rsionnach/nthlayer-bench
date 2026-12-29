@@ -113,6 +113,7 @@ class RejectOutcome(enum.Enum):
     CASE_NOT_RESOLVED = "case_not_resolved"    # override recorded, resolve failed: retry
     CASE_NOT_FOUND = "case_not_found"          # override recorded, core has no such case
     CASE_BUSY = "case_busy"                    # another Bench is deciding: not sent
+    CASE_UNREAD = "case_unread"                # core did not show the case again: not sent
     CASE_CHANGED = "case_changed"              # not what the operator was shown: not sent
 
 
@@ -335,6 +336,8 @@ async def load_reject_target(
 def _not_rejected(unsent: NotSent) -> RejectResult:
     if unsent.reason is Unsent.BUSY:
         return RejectResult(RejectOutcome.CASE_BUSY)
+    if unsent.reason is Unsent.UNREAD:
+        return RejectResult(RejectOutcome.CASE_UNREAD)
     if unsent.reason is Unsent.REFUSED:
         return RejectResult(RejectOutcome.REFUSED, unsent.core_reason)
     if unsent.reason is Unsent.UNANSWERED:
@@ -403,6 +406,9 @@ OUTCOME_MESSAGES: dict[RejectOutcome, tuple[str, str]] = {
     RejectOutcome.CASE_BUSY: (
         "warning", "Someone else is deciding on this case right now, so yours was not sent."
                    " Press x to try again."),
+    RejectOutcome.CASE_UNREAD: (
+        "error", "Could not check the case before deciding, so nothing was sent."
+                 " Press x to try again."),
     RejectOutcome.CASE_CHANGED: (
         "warning", "The case changed while you were deciding, so nothing was sent."),
 }
@@ -410,7 +416,8 @@ OUTCOME_MESSAGES: dict[RejectOutcome, tuple[str, str]] = {
 # Outcomes a retry may finish: the same override body is replayed (core
 # answers an identical replay 200), then the case is resolved.
 RETRYABLE = frozenset({
-    RejectOutcome.UNREACHABLE, RejectOutcome.CASE_NOT_RESOLVED, RejectOutcome.CASE_BUSY})
+    RejectOutcome.UNREACHABLE, RejectOutcome.CASE_NOT_RESOLVED,
+    RejectOutcome.CASE_BUSY, RejectOutcome.CASE_UNREAD})
 
 
 def outcome_message(result: RejectResult) -> tuple[str, str]:

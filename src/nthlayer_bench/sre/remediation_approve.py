@@ -197,6 +197,7 @@ class ApproveOutcome(enum.Enum):
     REFUSED = "refused"                    # another 4xx: core refused the verdict
     UNREACHABLE = "unreachable"            # not confirmed: transport or 5xx
     CASE_BUSY = "case_busy"                # another Bench is deciding: not sent
+    CASE_UNREAD = "case_unread"            # core did not show the case again: not sent
     CASE_CHANGED = "case_changed"          # no longer approvable: not sent
 
 
@@ -269,6 +270,8 @@ async def load_approve_target(
 def _not_approved(unsent: NotSent) -> ApproveResult:
     if unsent.reason is Unsent.BUSY:
         return ApproveResult(ApproveOutcome.CASE_BUSY)
+    if unsent.reason is Unsent.UNREAD:
+        return ApproveResult(ApproveOutcome.CASE_UNREAD)
     if unsent.reason is Unsent.REFUSED:
         return ApproveResult(ApproveOutcome.REFUSED, unsent.core_reason)
     if unsent.reason is Unsent.UNANSWERED:
@@ -326,12 +329,16 @@ OUTCOME_MESSAGES: dict[ApproveOutcome, tuple[str, str]] = {
     ApproveOutcome.CASE_BUSY: (
         "warning", "Someone else is deciding on this case right now, so yours was not sent."
                    " Press a to try again."),
+    ApproveOutcome.CASE_UNREAD: (
+        "error", "Could not check the case before deciding, so nothing was sent."
+                 " Press a to try again."),
     ApproveOutcome.CASE_CHANGED: (
         "warning", "The case changed while you were deciding, so nothing was sent."),
 }
 
 # Outcomes a retry may finish: the same verdict is replayed.
-RETRYABLE = frozenset({ApproveOutcome.UNREACHABLE, ApproveOutcome.CASE_BUSY})
+RETRYABLE = frozenset({
+    ApproveOutcome.UNREACHABLE, ApproveOutcome.CASE_BUSY, ApproveOutcome.CASE_UNREAD})
 
 
 def outcome_message(result: ApproveResult) -> tuple[str, str]:
