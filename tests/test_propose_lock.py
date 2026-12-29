@@ -231,6 +231,7 @@ def test_a_fix_someone_pushed_is_not_overwritten(repo):
     repo.commit("fixed", "one@example.com", name="fix.py")
     assert_kept(repo)
     # Without a pull request, nothing else would hold it.
+    repo.git("push", "-q", "origin", ":refs/pull/7/head")
     repo.pull_requests()
     repo.upgrade(textual="8.2.8", rich="14.3.4")
     assert repo.propose().returncode == 1
@@ -268,7 +269,8 @@ def test_a_fix_made_in_a_merge_is_not_overwritten(repo, name):
 
 def assert_kept(repo: Repo) -> None:
     """Push HEAD to the open pull request; the next run must leave it as it is."""
-    repo.git("push", "-qf", "origin", "HEAD:lock-refresh")
+    # GitHub keeps refs/pull/7/head at an open pull request's newest commit.
+    repo.git("push", "-qf", "origin", "HEAD:lock-refresh", "HEAD:refs/pull/7/head")
     repo.pull_requests(7)
     theirs = repo.branch()
     repo.git("checkout", "-q", "main")

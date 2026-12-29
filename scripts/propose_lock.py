@@ -99,11 +99,6 @@ def _open_pull_request() -> str:
     return next((str(row["number"]) for row in listed if not row["isCrossRepository"]), "")
 
 
-def _contents(commit: str) -> str:
-    """A commit's files and the commit it was made on."""
-    return _run("git", "rev-parse", f"{commit}^{{tree}}", f"{commit}^")
-
-
 def _refuse_others_work(head: str) -> None:
     """Refuse to replace a branch that holds what someone else added."""
     # The committer, not the author: amending the job's commit keeps its author.
@@ -140,7 +135,7 @@ def propose() -> str:
     _run("git", "-c", f"user.name={AUTHOR}", "-c", f"user.email={EMAIL}",
          "commit", "--quiet", "-m", SUBJECT, "--", LOCK)
     # Not again when nothing is new: a push runs CI and drops the reviews.
-    if not head or _contents(head) != _contents("HEAD"):
+    if not head or _run("git", "diff", "--name-only", head, "HEAD"):
         # The lease: refused if someone pushed since the look above. An empty one
         # means the branch must not exist.
         _run("git", "push", "--quiet", f"--force-with-lease=refs/heads/{BRANCH}:{head}",
