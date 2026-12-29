@@ -421,58 +421,67 @@ def test_it_reads_the_lock_uv_writes():
         "a": "?"}
 
 
-def _workflow() -> dict:
-    return yaml.safe_load((WORKFLOWS / "lock-refresh.yml").read_text(encoding="utf-8"))
+def _workflow(name: str = "lock-refresh.yml") -> dict:
+    return yaml.safe_load((WORKFLOWS / name).read_text(encoding="utf-8"))
 
 
-def _position(steps: list[dict], key: str, text: str) -> int:
-    (at,) = [i for i, step in enumerate(steps) if text in step.get(key, "")]
-    return at
+def _steps() -> list[dict]:
+    """bench, floor, common, uv, upgrade, token, propose."""
+    (job,) = _workflow()["jobs"].values()
+    return job["steps"]
+
+
+def test_the_refresh_is_set_up_as_ci_is():
+    """CI passes with these steps, so what the refresh locks is what CI installs."""
+    bench, floor, common, uv, *_ = _steps()
+    ci_bench, ci_floor, ci_common, ci_uv, *_ = _workflow("ci.yml")["jobs"]["test"]["steps"]
+    # The whole of main, not the pull request CI is on: the script compares them.
+    assert bench == ci_bench | {"with": ci_bench["with"] | {
+        "ref": "main", "fetch-depth": 0, "persist-credentials": False}}
+    assert common == ci_common | {"with": ci_common["with"] | {"persist-credentials": False}}
+    assert (floor, uv) == (ci_floor, ci_uv)
+
+
+def test_the_upgrade_runs_in_the_bench_and_no_package_does():
+    """In the sibling it would find nothing to propose, each week, and succeed."""
+    bench, _, _, _, upgrade, _, propose = _steps()
+    assert upgrade["run"] == "uv lock --upgrade --no-build"
+    assert upgrade["working-directory"] == propose["working-directory"] == bench["with"]["path"]
 
 
 def test_the_token_exists_only_after_the_upgrade():
-    (job,) = _workflow()["jobs"].values()
-    steps = job["steps"]
-    upgrade = _position(steps, "run", "uv lock")
-    token = _position(steps, "uses", "actions/create-github-app-token")
-    propose = _position(steps, "run", "scripts/propose_lock.py")
-    assert upgrade < token < propose == len(steps) - 1
-    # --no-build: no package's own code runs while the lock is resolved.
-    assert steps[upgrade]["run"] == "uv lock --upgrade --no-build"
-    checkouts = [s["with"] for s in steps if "actions/checkout" in s.get("uses", "")]
-    assert [c["persist-credentials"] for c in checkouts] == [False, False]
-    assert _workflow()["permissions"] == {"contents": "read"}
-    # With GITHUB_TOKEN the pull request would open without CI.
-    assert steps[propose]["env"] == {"GH_TOKEN": "${{ steps.app-token.outputs.token }}"}
+    # In this order: nothing is downloaded once there is a token.
+    *_, upgrade, token, propose = _steps()
+    assert upgrade["run"].startswith("uv lock")
+    assert propose["env"] == {"GH_TOKEN": "${{ steps.app-token.outputs.token }}"}
     # The checkout left git no credentials; this hands it GH_TOKEN for the push.
-    assert steps[propose]["run"].splitlines() == [
-        "gh auth setup-git", "python3 scripts/propose_lock.py"]
-    asked = {k: v for k, v in steps[token]["with"].items() if k.startswith("permission-")}
-    assert asked == {"permission-contents": "write", "permission-pull-requests": "write"}
+    assert propose["run"].splitlines() == ["gh auth setup-git", "python3 scripts/propose_lock.py"]
+    # The release App's, as release-please.yml has it: with GITHUB_TOKEN the pull
+    # request would open without CI. Here with no more than it needs.
+    (release,) = _workflow("release-please.yml")["jobs"].values()
+    released = release["steps"][0]
+    assert released["id"] == "app-token"
+    assert token == released | {"with": released["with"] | {
+        "permission-contents": "write", "permission-pull-requests": "write"}}
+    assert _workflow()["permissions"] == {"contents": "read"}
 
 
-def test_the_upgrade_starts_from_the_whole_of_main_and_common_at_the_floor():
-    (job,) = _workflow()["jobs"].values()
-    ci = yaml.safe_load((WORKFLOWS / "ci.yml").read_text(encoding="utf-8"))
-    (floor,) = [s for s in job["steps"] if s.get("id") == "floor"]
-    assert floor in ci["jobs"]["test"]["steps"]
-    bench, common = [s["with"] for s in job["steps"] if "actions/checkout" in s.get("uses", "")]
-    assert (bench["ref"], bench["fetch-depth"]) == ("main", 0)
-    assert common["ref"] == "${{ steps.floor.outputs.ref }}"
-
-
-def test_nothing_hides_a_failed_refresh():
+def test_it_runs_each_week_and_nothing_hides_a_failure():
     workflow = _workflow()
-    # PyYAML reads the key `on` as True.
-    assert set(workflow[True]) == {"schedule", "workflow_dispatch"}
+    # PyYAML reads the key `on` as True. Mondays, 05:23 UTC.
+    assert workflow[True] == {"schedule": [{"cron": "23 5 * * 1"}], "workflow_dispatch": None}
+    # Two at once would replace each other's branch; a hung one must end.
+    assert workflow["concurrency"] == {"group": "lock-refresh"}
     (job,) = workflow["jobs"].values()
+    assert 5 <= job["timeout-minutes"] <= 30
     for part in (job, *job["steps"]):
         assert "continue-on-error" not in part and "if" not in part
 
 
 def test_dependabot_is_not_asked_for_what_it_cannot_read():
     config = yaml.safe_load((ROOT / ".github" / "dependabot.yml").read_text(encoding="utf-8"))
-    assert [entry["package-ecosystem"] for entry in config["updates"]] == ["github-actions"]
+    (entry,) = config["updates"]
+    assert (entry["package-ecosystem"], entry["directory"]) == ("github-actions", "/")
 
 
 def test_the_lint_rules_are_named():
