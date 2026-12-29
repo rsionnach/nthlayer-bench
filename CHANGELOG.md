@@ -6,6 +6,21 @@ across the ecosystem under the v1.5 epic plan; we did not reconstruct phase-by-p
 git history because that history did not exist as commits at the time the work
 was being done. This narrative is the honest substitute.
 
+## [1.16.1](https://github.com/rsionnach/nthlayer-bench/compare/v1.16.0...v1.16.1) (2026-12-29)
+
+
+### Bug Fixes
+
+* a failed agent's status line stands out, opensrm-hyd4k ([e67e695](https://github.com/rsionnach/nthlayer-bench/commit/e67e69552c5f1d39291dd870a91bdf386025feca))
+* a lease that outlasts any write, for any case id, opensrm-o6c5 ([e7f4b68](https://github.com/rsionnach/nthlayer-bench/commit/e7f4b68977027559c32ed7cb901a8e4567ca68a4))
+* one decision on a case at a time, opensrm-o6c5 ([52a767d](https://github.com/rsionnach/nthlayer-bench/commit/52a767dd5944eb13082cead0b80f509ee0600778))
+* release a lease whose answer was lost, opensrm-o6c5 ([962dfec](https://github.com/rsionnach/nthlayer-bench/commit/962dfec8e17654042b4e5a315fbb398d51bc56c3))
+
+
+### Documentation
+
+* advisory fold-ins for the decision lease, opensrm-96myy ([6062807](https://github.com/rsionnach/nthlayer-bench/commit/6062807794aa7edd7161121b31b64270b1da451b))
+
 ## [1.16.0](https://github.com/rsionnach/nthlayer-bench/compare/v1.15.0...v1.16.0) (2026-12-29)
 
 
