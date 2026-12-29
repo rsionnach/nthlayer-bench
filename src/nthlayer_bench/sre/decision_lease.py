@@ -130,8 +130,8 @@ async def decide_once(
     except httpx.RequestError:
         unsent = NotSent(Unsent.UNANSWERED)
     if unsent is None:
-        # Not released when cancelled, only when the Bench is closing: its
-        # client is closing too, and the write may still land.
+        # Not released when cancelled: the Bench is closing, and its client
+        # with it.
         try:
             unsent = await _check(changed)
             if unsent is None:
@@ -142,6 +142,9 @@ async def decide_once(
         await _release(client, case_id)
         if unsent is None:
             return result
+    elif unsent.reason is Unsent.UNANSWERED:
+        # Core may have granted it and only the answer was lost.
+        await _release(client, case_id)
     logger.warning("decision_not_sent case_id=%s reason=%s why=%s core_reason=%s",
                    one_line(case_id), unsent.reason.value,
                    unsent.why.value if unsent.why else None, unsent.core_reason)

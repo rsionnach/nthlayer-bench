@@ -954,8 +954,10 @@ write only if it still takes this decision, release the lease. Decision:
   Bench that stops halfway blocks decisions on that case until then.
 - A core before 5.3.0 answers 404: the decision goes on without the lease,
   the check still made.
-- Known limit: a write that core takes only after the lease ran out is not
-  covered, nor is a decision written by something other than the Bench.
+- Known limits: a write core did not confirm and takes only after the lease
+  ran out, or was released, is not covered (it is released so that an outage
+  does not also keep the others from deciding); nor is a decision written by
+  something other than the Bench.
 
 ### `situation_board` — P4 operator dashboard (opensrm-81rn.2)
 

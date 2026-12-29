@@ -221,9 +221,26 @@ class TestCoreDoesNotGrantIt:
         core.calls.clear()
         approved, rejected = await approve_once(bench, *approval), await reject_once(bench, *rejection)
         assert (approved.outcome, rejected.outcome) == (approve, reject)
-        assert core.calls == []  # not even a release: it holds nothing
+        # Released only where core may have granted it all the same.
+        unanswered = approve is ApproveOutcome.UNREACHABLE
+        assert core.calls == [("1", "release_named_lease")] * (2 if unanswered else 0)
         refused = answer is LEASE["refused"]
         assert (approved.core_reason is not None) is (rejected.core_reason is not None) is refused
+
+    @pytest.mark.parametrize("lost", [DOWN, httpx.ReadError("dropped")], ids=["timed-out", "dropped"])
+    async def test_one_core_granted_without_an_answer_blocks_no_one(self, lost):
+        core = DecidingCore()
+        one, two = core.bench("1"), core.bench("2")
+        approval, reject = await an_approval(one), await a_reject(two)
+        take = one.acquire_named_lease
+
+        async def answer_lost(*args):
+            await take(*args)
+            return await answering(lost)()
+
+        one.acquire_named_lease = answer_lost
+        assert (await approve_once(one, *approval)).outcome is ApproveOutcome.UNREACHABLE
+        assert (await reject_once(two, *reject)).outcome is RejectOutcome.CLOSED
 
     @pytest.mark.parametrize("decision, decide", [(an_approval, approve_once), (a_reject, reject_once)])
     async def test_a_core_without_leases_still_takes_a_decision(self, decision, decide):
@@ -308,7 +325,7 @@ class TestDecideOnce:
             assert await self._decide(bench, write=answering("written")) == "written"
 
     async def test_a_write_cut_off_keeps_the_lease(self):
-        """The write may still land, so no one else decides until it runs out."""
+        """The Bench is closing: no one else decides until the lease runs out."""
         core = DecidingCore()
         writing = asyncio.Event()
 
