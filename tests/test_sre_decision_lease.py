@@ -345,14 +345,16 @@ class TestDecideOnce:
 
     async def test_that_is_logged_on_one_line(self, caplog):
         bench = DecidingCore().bench("1")
-        bench.release_named_lease = answering(DOWN)
+        # What common's client makes of a proxy's page: its text, as it came.
+        bench.release_named_lease = answering(
+            APIResult(ok=False, status_code=502, error="<html>\nBad gateway"))
 
         async def unchanged():
             return None
 
         await decide_once(bench, "case\nforged", changed=unchanged, write=answering("w"))
         (record,) = caplog.records
-        assert record.args == ("case\\nforged", "connection_failed")
+        assert record.args == ("case\\nforged", "<html>\\nBad gateway")
 
     async def test_a_lease_already_gone_is_no_problem(self, caplog):
         bench = DecidingCore().bench("1")
