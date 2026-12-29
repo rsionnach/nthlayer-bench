@@ -193,7 +193,8 @@ def test_a_fix_amended_into_the_jobs_commit_is_not_overwritten(repo):
     assert_kept(repo)
 
 
-def test_a_fix_made_in_a_merge_is_not_overwritten(repo):
+@pytest.mark.parametrize("name", ["fix.py", "uv.lock"])
+def test_a_fix_made_in_a_merge_is_not_overwritten(repo, name):
     repo.upgrade(textual="8.2.6", rich="14.3.4")
     assert repo.propose().returncode == 0
     repo.commit("more", "one@example.com", name="more.py")
@@ -202,7 +203,7 @@ def test_a_fix_made_in_a_merge_is_not_overwritten(repo):
     repo.git("checkout", "-q", "--detach", "origin/lock-refresh")
     repo.git("-c", "user.name=x", "-c", "user.email=x@example.com",
              "merge", "-q", "--no-ff", "--no-commit", "main")
-    repo.commit("fixed", "one@example.com", name="fix.py")
+    repo.commit(lock(textual="8.2.5", rich="14.3.4"), "one@example.com", name=name)
     assert_kept(repo)
 
 
@@ -226,9 +227,13 @@ def test_a_forks_pull_request_of_that_name_is_not_ours(repo):
 
 
 def test_updating_the_branch_from_main_is_not_someones_work(repo):
-    repo.upgrade(textual="8.2.6", rich="14.3.4")
+    """Even where main changed the lock too, as each release does (its own version)."""
+    between = {f"p{n}": "1.0" for n in range(4)}
+    repo.commit(lock(a="1.0", **between, z="1.0"), "one@example.com")
+    repo.git("push", "-q", "origin", "main")
+    repo.upgrade(a="1.0", **between, z="1.1")
     assert repo.propose().returncode == 0
-    repo.commit("more", "one@example.com", name="more.py")
+    repo.commit(lock(a="1.0.1", **between, z="1.0"), "one@example.com")
     repo.git("push", "-q", "origin", "main")
     repo.git("fetch", "-q", "origin")
     repo.git("checkout", "-q", "--detach", "origin/lock-refresh")

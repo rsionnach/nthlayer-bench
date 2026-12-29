@@ -104,13 +104,13 @@ def _refuse_others_work(head: str) -> None:
     Only an open one: GitHub keeps the commits of a merged or closed one.
     """
     _run("git", "fetch", "--quiet", "origin", head)
-    # Without merges: GitHub's "Update branch" adds one. The committer, not the
-    # author: amending the job's commit keeps its author.
+    # The committer, not the author: amending the job's commit keeps its author.
     log = _run("git", "log", "--no-merges", "--format=%h %ce", f"HEAD..{head}")
     others = [line for line in log.splitlines() if line.split()[1] != EMAIL]
-    # And what a merge itself changed.
-    others += [name for name in _run(
-        "git", "diff", "--name-only", f"HEAD...{head}").splitlines() if name != LOCK]
+    # A merge is only GitHub's "Update branch", unless it holds something that
+    # merging alone does not give.
+    others += _run("git", "log", "--merges", "--remerge-diff", "--name-only", "--format=",
+                   f"HEAD..{head}").split()
     if others:
         raise RefusedError(f"{BRANCH} holds work that is not this job's: {'; '.join(others)}")
 
