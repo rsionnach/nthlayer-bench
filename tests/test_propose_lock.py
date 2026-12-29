@@ -58,6 +58,8 @@ class Repo:
     def __init__(self, tmp_path: Path) -> None:
         self.remote, self.clone = tmp_path / "remote.git", tmp_path / "clone"
         self.calls, self.bin = tmp_path / "calls", tmp_path / "bin"
+        self.runs, self.new = tmp_path / "runs", {}
+        self.runs.mkdir()
         self.bin.mkdir()
         self.pull_requests()
         self.env = {**os.environ, "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}"}
@@ -72,7 +74,7 @@ class Repo:
                       create_fails: bool = False) -> None:
         """The open ones for the branch's name, as `gh pr list --json` prints them."""
         listed = json.dumps([{"isCrossRepository": number in forks, "number": number}
-                             for number in (*forks, *numbers)])
+                             for number in sorted((*forks, *numbers))])
         gh = self.bin / "gh"
         gh.write_text(GH.format(python=sys.executable, calls=str(self.calls), listed=listed,
                                 create_fails=create_fails))
@@ -88,15 +90,22 @@ class Repo:
         self.git("-c", "user.name=x", "-c", f"user.email={email}", "commit", "-qm", "x")
 
     def upgrade(self, **packages: str) -> None:
-        (self.clone / "uv.lock").write_text(lock(**packages))
+        """What `uv lock --upgrade` leaves changed in the next run's checkout."""
+        self.new = {"uv.lock": lock(**packages)}
+
+    def checkout(self) -> Path:
+        """A fresh one of main, as each weekly run has, with nothing of the branch."""
+        run = self.runs / str(len(list(self.runs.iterdir())))
+        self.git("clone", "-q", "--single-branch", "-b", "main", str(self.remote), str(run))
+        for name, text in self.new.items():
+            (run / name).write_text(text)
+        self.new = {}
+        return run
 
     def propose(self) -> subprocess.CompletedProcess:
         self.calls.unlink(missing_ok=True)
-        done = subprocess.run([sys.executable, SCRIPT], cwd=self.clone, env=self.env,
+        return subprocess.run([sys.executable, SCRIPT], cwd=self.checkout(), env=self.env,
                               capture_output=True, text=True, check=False)
-        # Each weekly run starts from a fresh checkout of main.
-        self.git("checkout", "-qf", "-B", "main", "origin/main")
-        return done
 
     def asked(self) -> list[list[str]]:
         if not self.calls.exists():
@@ -151,25 +160,30 @@ def test_an_upgraded_lock_becomes_one_pull_request(repo):
     # A chore: a feat or a fix would release a wheel that is no different.
     assert repo.git("log", "-1", "--format=%s", "origin/lock-refresh").startswith("chore(deps): ")
     assert repo.git("ls-remote", "origin", "refs/heads/main") == main
-    _, create = repo.asked()
-    assert create[:6] == ["pr", "create", "--head", "lock-refresh", "--base", "main"]
-    assert create[-1] == proposer.describe({"textual": "8.2.4", "rich": "14.3.4"},
-                                           {"textual": "8.2.8", "rich": "15.0.0"})
+    # The identity GitHub shows as its Actions bot, and the one the job knows
+    # its own commits by.
+    assert repo.git("log", "-1", "--format=%an %ae %ce", "origin/lock-refresh").split() == [
+        "github-actions[bot]", *2 * ["41898282+github-actions[bot]@users.noreply.github.com"]]
+    listed, create = repo.asked()
+    assert listed == ["pr", "list", "--head", "lock-refresh", "--base", "main",
+                      "--state", "open", "--json", "number,isCrossRepository"]
+    assert create == [
+        "pr", "create", "--head", "lock-refresh", "--base", "main", "--title", proposer.TITLE,
+        "--body", proposer.describe({"textual": "8.2.4", "rich": "14.3.4"},
+                                    {"textual": "8.2.8", "rich": "15.0.0"})]
 
 
 def test_an_open_pull_request_is_updated_not_joined_by_another(repo):
     repo.upgrade(textual="8.2.6", rich="14.3.4")
     assert repo.propose().returncode == 0
     first = repo.branch()
-    repo.pull_requests(7, forks=(99,))
+    repo.pull_requests(7, forks=(3, 99))
     # Main moves on while the pull request waits: that is nobody's fix to it.
     repo.commit("more", "one@example.com", name="more.py")
     repo.git("push", "-q", "origin", "main")
     repo.upgrade(textual="8.2.8", rich="14.3.4")
     assert repo.propose().returncode == 0
-    listed, edited = repo.asked()
-    assert listed[:8] == ["pr", "list", "--head", "lock-refresh", "--base", "main",
-                          "--state", "open"]
+    _, edited = repo.asked()
     assert edited == ["pr", "edit", "7", "--body", proposer.describe(
         {"textual": "8.2.4", "rich": "14.3.4"}, {"textual": "8.2.8", "rich": "14.3.4"})]
     repo.git("fetch", "-q", "origin")
@@ -295,7 +309,9 @@ def assert_kept(repo: Repo) -> None:
     theirs = repo.branch()
     repo.git("checkout", "-q", "main")
     repo.upgrade(textual="8.2.8", rich="14.3.4")
-    assert repo.propose().returncode == 1
+    done = repo.propose()
+    assert done.returncode == 1
+    assert "lock-refresh" in done.stderr
     assert repo.branch() == theirs
     assert [call[:2] for call in repo.asked()] == [["pr", "list"]]
 
@@ -332,7 +348,7 @@ def test_a_push_that_came_in_between_is_not_overwritten(repo, monkeypatch):
     repo.git("push", "-q", "origin", "HEAD:refs/heads/lock-refresh")
     theirs = repo.branch()
     repo.upgrade(textual="8.2.8", rich="14.3.4")
-    monkeypatch.chdir(repo.clone)
+    monkeypatch.chdir(repo.checkout())
     monkeypatch.setattr(proposer, "_branch_head", lambda: "")
     monkeypatch.setattr(proposer, "_open_pull_request", lambda: "")
     with pytest.raises(subprocess.CalledProcessError) as failed:
@@ -343,8 +359,10 @@ def test_a_push_that_came_in_between_is_not_overwritten(repo, monkeypatch):
 
 def test_another_changed_file_is_refused(repo):
     repo.upgrade(textual="8.2.8", rich="14.3.4")
-    (repo.clone / "stray.py").write_text("x")
-    assert repo.propose().returncode == 1
+    repo.new["stray.py"] = "x"
+    done = repo.propose()
+    assert done.returncode == 1
+    assert "stray.py" in done.stderr
     assert ([call[:2] for call in repo.asked()], repo.branch()) == ([["pr", "list"]], "")
 
 
@@ -355,14 +373,16 @@ def test_a_gh_that_fails_is_a_failed_run(repo):
 
 
 def test_the_body_puts_what_may_break_first():
-    old = {"a": "1.2.3", "b": "0.4.1", "c": "0.4.1", "d": "2.0", "gone": "1.0", "same": "1.0"}
-    new = {"a": "1.9.0", "b": "0.5.0", "c": "0.4.2", "d": "3.0", "new": "0.1", "same": "1.0"}
+    old = {"a": "1.2.3", "b": "0.4.1", "c": "0.4.1", "d": "2.0", "gone": "1.0", "same": "1.0",
+           "lost": "3.1"}
+    new = {"a": "1.9.0", "b": "0.5.0", "c": "0.4.2", "d": "3.0", "new": "0.1", "same": "1.0",
+           "extra": "1.0"}
     lines = [line for line in proposer.describe(old, new).splitlines()
              if line.startswith(("- ", "**"))]
     assert lines == [
         "**May break (a new major, or a new 0.x)**", "- b 0.4.1 -> 0.5.0", "- d 2.0 -> 3.0",
         "**Other updates**", "- a 1.2.3 -> 1.9.0", "- c 0.4.1 -> 0.4.2",
-        "**Added**", "- new 0.1", "**Removed**", "- gone 1.0",
+        "**Added**", "- extra 1.0", "- new 0.1", "**Removed**", "- gone 1.0", "- lost 3.1",
     ]
 
 
@@ -372,6 +392,7 @@ def test_one_of_several_versions_moving_a_major_may_break():
         return [line[:9] for line in said.splitlines() if line.startswith("**")]
 
     assert kinds("1.0, 2.0", "1.0, 3.0") == kinds("2.5", "2.5, 3.0") == ["**May bre"]
+    assert kinds("1.0, 3.0", "2.0, 3.0") == ["**May bre"]
     assert kinds("1.0, 2.0", "1.1, 2.0") == ["**Other u"]
 
 
