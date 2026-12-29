@@ -52,21 +52,22 @@ def versions(lock: str) -> dict[str, str]:
     return {name: ", ".join(sorted(held)) for name, held in found.items()}
 
 
-def _lines(held: str) -> set[tuple[str, ...]]:
+def _release_lines(held: str) -> set[tuple[str, ...]]:
     """What a compatible release keeps of each version: X of X.Y.Z, 0.X of 0.X.Y."""
-    parts = [version.split(".") for version in held.split(", ")]
-    return {tuple(part[:2] if part[0] == "0" else part[:1]) for part in parts}
+    numbers = [version.split(".") for version in held.split(", ")]
+    return {tuple(number[:2] if number[0] == "0" else number[:1]) for number in numbers}
 
 
 def describe(old: dict[str, str], new: dict[str, str]) -> str:
     """The pull request's text: what changed, the likeliest to break first."""
-    both = [name for name in sorted(old.keys() & new.keys()) if old[name] != new[name]]
-    breaking = [name for name in both if _lines(old[name]) != _lines(new[name])]
-    parts = {
+    changed = [name for name in sorted(old.keys() & new.keys()) if old[name] != new[name]]
+    breaking = [name for name in changed
+                if _release_lines(old[name]) != _release_lines(new[name])]
+    sections = {
         "May break (a new major, or a new 0.x)": [
             f"{name} {old[name]} -> {new[name]}" for name in breaking],
         "Other updates": [
-            f"{name} {old[name]} -> {new[name]}" for name in both if name not in breaking],
+            f"{name} {old[name]} -> {new[name]}" for name in changed if name not in breaking],
         "Added": [f"{name} {new[name]}" for name in sorted(new.keys() - old.keys())],
         "Removed": [f"{name} {old[name]}" for name in sorted(old.keys() - new.keys())],
     }
@@ -77,10 +78,10 @@ def describe(old: dict[str, str], new: dict[str, str]) -> str:
         "If it does not, push the fix to this branch. The weekly job then leaves the"
         " branch alone for as long as this pull request is open.",
     ]
-    for heading, lines in parts.items():
+    for heading, lines in sections.items():
         if lines:
             text.append(f"**{heading}**\n" + "\n".join(f"- {line}" for line in lines))
-    if not any(parts.values()):
+    if not any(sections.values()):
         text.append("No version changed, only how the lock is written.")
     return "\n\n".join(text) + "\n"
 
@@ -99,8 +100,15 @@ def _open_pull_request() -> str:
     return next((str(row["number"]) for row in listed if not row["isCrossRepository"]), "")
 
 
-def _refuse_others_work(head: str) -> None:
-    """Refuse to replace a branch that holds what someone else added."""
+def _refuse_others_work(head: str, pull_request: str) -> None:
+    """Refuse to replace a branch that holds what someone else added.
+
+    With no pull request open, its commit may be the one a merged or closed pull
+    request ended at. GitHub keeps that, so replacing the branch loses nothing.
+    """
+    if not pull_request and head in _run("git", "ls-remote", "origin", "refs/pull/*/head"):
+        return
+    _run("git", "fetch", "--quiet", "origin", head)
     # The committer, not the author: amending the job's commit keeps its author.
     log = _run("git", "log", "--no-merges", "--format=%h %ce", f"HEAD..{head}")
     others = [line for line in log.splitlines() if line.split()[1] != EMAIL]
@@ -109,40 +117,39 @@ def _refuse_others_work(head: str) -> None:
     others += _run("git", "log", "--merges", "--remerge-diff", "--name-only", "--format=",
                    f"HEAD..{head}").split()
     if others:
-        raise RefusedError(f"{BRANCH} holds work that is not this job's (a rebase counts as"
-                           f" such): {'; '.join(others)}")
+        raise RefusedError(
+            f"{BRANCH} holds work that is not this job's (a rebase counts as such):"
+            f" {'; '.join(others)}. Merge or close its pull request, or delete the branch"
+            " if it has none")
 
 
 def propose() -> str:
     """Push the branch and open or update its pull request; say what was done."""
     changed = _run("git", "status", "--porcelain").splitlines()
-    number = _open_pull_request()
+    pull_request = _open_pull_request()
     if not changed:
-        if number:
-            raise RefusedError(f"main already holds the newest versions: close {number}")
+        if pull_request:
+            raise RefusedError(
+                f"main already holds the newest versions: close pull request {pull_request}")
         return f"{LOCK} already holds the newest versions"
     if changed != [f" M {LOCK}"]:
         raise RefusedError(f"more than {LOCK} changed: {'; '.join(changed)}")
     head = _branch_head()
     if head:
-        _run("git", "fetch", "--quiet", "origin", head)
-        # GitHub keeps what a merged or closed pull request held when it ended.
-        kept = _run("git", "ls-remote", "origin", "refs/pull/*/head")
-        if number or head not in kept:
-            _refuse_others_work(head)
+        _refuse_others_work(head, pull_request)
     with open(LOCK, encoding="utf-8") as lock:
         body = describe(versions(_run("git", "show", f"HEAD:{LOCK}")), versions(lock.read()))
     _run("git", "-c", f"user.name={AUTHOR}", "-c", f"user.email={EMAIL}",
          "commit", "--quiet", "-m", SUBJECT, "--", LOCK)
     # Not again when an open one says the same: a push runs CI and drops reviews.
-    if not number or _run("git", "diff", "--name-only", head, "HEAD"):
+    if not pull_request or _run("git", "diff", "--name-only", head, "HEAD"):
         # The lease: refused if someone pushed since the look above. An empty one
         # means the branch must not exist.
         _run("git", "push", "--quiet", f"--force-with-lease=refs/heads/{BRANCH}:{head}",
              "origin", f"HEAD:refs/heads/{BRANCH}")
-    if number:
-        _run("gh", "pr", "edit", number, "--body", body)
-        return f"updated pull request {number}"
+    if pull_request:
+        _run("gh", "pr", "edit", pull_request, "--body", body)
+        return f"updated pull request {pull_request}"
     return "opened " + _run("gh", "pr", "create", "--head", BRANCH, "--base", "main",
                             "--title", TITLE, "--body", body).strip()
 
@@ -150,8 +157,14 @@ def propose() -> str:
 def main() -> int:
     try:
         print(propose())
-    except (RefusedError, subprocess.CalledProcessError) as exc:
+    except RefusedError as exc:
         print(f"propose_lock: {exc}", file=sys.stderr)
+        return 1
+    except subprocess.CalledProcessError as exc:
+        # Not the whole command: gh's holds the pull request's text. Its own
+        # message is in the log above.
+        print(f"propose_lock: {' '.join(exc.cmd[:3])} ended with {exc.returncode}",
+              file=sys.stderr)
         return 1
     return 0
 

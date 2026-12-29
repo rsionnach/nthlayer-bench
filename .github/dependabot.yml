@@ -1,5 +1,6 @@
-# Dependabot: updates for the GitHub Actions the workflows use. What it may
-# merge by itself is in .github/workflows/dependabot-automerge.yml.
+# Dependabot: updates for the GitHub Actions the workflows use. A patch update
+# may merge by itself (.github/workflows/dependabot-automerge.yml; its rules for
+# Python packages are the other repos', and nothing here meets them).
 #
 # Python dependencies are NOT here: Dependabot cannot read nthlayer-common, a
 # path source outside this repo, and failed on every run. The weekly

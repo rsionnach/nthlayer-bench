@@ -250,9 +250,10 @@ def test_the_same_proposal_is_not_pushed_again(repo):
 def test_a_run_that_only_pushed_is_finished_by_the_next(repo):
     repo.pull_requests(create_fails=True)
     repo.upgrade(textual="8.2.8", rich="14.3.4")
-    assert repo.propose().returncode == 1
-    pushed = repo.branch()
-    assert pushed
+    done = repo.propose()
+    assert done.returncode == 1
+    assert "gh pr create" in done.stderr
+    assert repo.branch()
     repo.pull_requests()
     repo.upgrade(textual="8.2.8", rich="14.3.4")
     assert repo.propose().returncode == 0
@@ -266,15 +267,22 @@ def test_a_fix_someone_pushed_is_not_overwritten(repo):
     repo.git("checkout", "-q", "--detach", "origin/lock-refresh")
     repo.commit("fixed", "one@example.com", name="fix.py")
     assert_kept(repo)
-    # Without a pull request, nothing else would hold it.
+    # Nor without a pull request, when nothing else would hold it.
     repo.git("push", "-q", "origin", ":refs/pull/7/head")
     repo.pull_requests()
     repo.upgrade(textual="8.2.8", rich="14.3.4")
     assert repo.propose().returncode == 1
-    # Once merged (squashed, even) or closed, GitHub has it and the job goes on.
-    repo.git("push", "-q", "origin", "origin/lock-refresh:refs/pull/7/head")
+
+
+def test_a_branch_whose_pull_request_ended_is_replaced(repo):
+    """Merged (squashed, even) or closed: GitHub keeps what it held, fixes and all."""
+    repo.git("checkout", "-q", "--detach")
+    repo.commit("fixed", "one@example.com", name="fix.py")
+    repo.git("push", "-q", "origin", "HEAD:refs/heads/lock-refresh", "HEAD:refs/pull/7/head")
+    theirs = repo.branch()
     repo.upgrade(textual="8.2.8", rich="14.3.4")
     assert repo.propose().returncode == 0
+    assert repo.branch() != theirs
 
 
 def test_a_fix_amended_into_the_jobs_commit_is_not_overwritten(repo):
