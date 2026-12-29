@@ -30,7 +30,7 @@ from nthlayer_bench.sre.brief import (
 )
 from nthlayer_bench.sre.operator_identity import is_simulator, reviewer_label
 from nthlayer_bench.sre.reasoning_capture import is_operator_note
-from nthlayer_bench.sre.remediation_approve import APPROVAL
+from nthlayer_bench.sre.remediation_proposal import APPROVAL
 from nthlayer_bench.sre.thresholds import one_line, safe_dict
 from nthlayer_bench.sre.verdict_fields import (
     confidence_of,

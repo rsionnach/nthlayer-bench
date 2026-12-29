@@ -43,7 +43,7 @@ Subsequent v1.5 work (Phase 4 of the [v1.5 epic plan](https://github.com/rsionna
 
 - **Situation board** — portfolio health counts, recent quality breaches (with each threshold breach's breaching bounds and segments), the newest evaluation of every judgment threshold (not-evaluable ones listed with their reason, never hidden), and the active queue by priority.
 - **Track record** (`t` from the case bench) — what became of respond's proposals over the last 24 hours, 7 days or all time (`r` changes the range): approved, rejected and waiting, in total and by action, and the proposals respond was confident in that were rejected (Enter opens the case). Says how many decisions a simulator made.
-- **Case bench** — case list with lease ownership, priority, and team filtering (with toggle to show all teams).
+- **Case bench** — open cases by priority, oldest first.
 - **Case detail** — verdict chain walk and reasoning capture, with the runbook, documentation and SLO queries the service's manifest names; `x` to reject respond's remediation proposal and close the case (nothing is executed, the proposal is overridden and the case resolved), `a` to approve it. An approval is recorded in core for respond to read; respond runs the action only when its operator switch `RESPOND_APPROVED_ACTIONS` is on (default off), and otherwise the proposal keeps waiting and can still be rejected. The case stays open until respond resolves it.
 - **Notification escalation** — a toast for each new high or critical quality breach, carrying its summary and, for a threshold breach, its breaching bounds.
 
@@ -56,7 +56,7 @@ Bench is a pure HTTP consumer of core. No direct SQLite access — that boundary
 | Direction | Endpoint(s) |
 |---|---|
 | Read state | `GET /whoami`, `GET /cases`, `GET /verdicts/{id}`, `GET /verdicts/{id}/ancestors`, `GET /assessments`, `GET /heartbeats` |
-| Operator write | `POST /verdicts` (operator-note verdicts from reasoning capture), `POST /verdicts/{id}/override` then `PUT /cases/{id}/resolve` (rejecting a remediation proposal), `POST /verdicts` (an `approval` child approving one) |
+| Operator write | `POST /leases/{name}` and `DELETE /leases/{name}` (one decision on a case at a time), `POST /verdicts` (operator-note verdicts from reasoning capture), `POST /verdicts/{id}/override` then `PUT /cases/{id}/resolve` (rejecting a remediation proposal), `POST /verdicts` (an `approval` child approving one) |
 
 Write operations queued during disconnection are replayed on reconnect; conflicts return 409 and surface in the UI.
 

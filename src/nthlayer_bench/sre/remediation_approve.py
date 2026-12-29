@@ -45,11 +45,15 @@ from nthlayer_common.api_client import APIResult, CoreAPIClient
 from nthlayer_common.verdicts import create as verdict_create
 from nthlayer_common.verdicts.serialise import to_dict
 
+from nthlayer_bench.sre.decision_lease import NotSent, Unsent, decide_once
 from nthlayer_bench.sre.reasoning_capture import DEFAULT_AUTHOR
 from nthlayer_bench.sre.remediation_proposal import (
+    APPROVAL,
+    APPROVE,
     PENDING,
     SOURCE_SYSTEM,
     Ineligible,
+    approved_ids,
     capped_one_line,
     core_reason,
     is_pending,
@@ -59,9 +63,6 @@ from nthlayer_bench.sre.remediation_proposal import (
 from nthlayer_bench.sre.thresholds import one_line
 from nthlayer_bench.sre.verdict_fields import nonempty_str
 
-# respond's read_decision (nthlayer-workers respond/approval.py).
-APPROVAL = "approval"
-APPROVE = "approve"
 # common's VALID_SUBJECT_TYPES has no "approval"; core's own outcome
 # children use "custom".
 SUBJECT_TYPE = "custom"
@@ -92,21 +93,6 @@ class ApproveTarget:
     # None when neither the proposal nor the case names one; an approval
     # needs none (core requires it only of an override).
     service: str | None
-
-
-def approved_ids(row: Any) -> list[str]:
-    """The verdicts ``row`` approves, as respond reads an approval (workers
-    ``approval._is_approval_of``): its parents, whoever produced it. Empty
-    when it is not an approval."""
-    if not isinstance(row, dict) or nonempty_str(row.get("id")) is None:
-        return []
-    if row.get("type") != APPROVAL:
-        return []
-    judgment = row.get("judgment")
-    if not isinstance(judgment, dict) or judgment.get("action") != APPROVE:
-        return []
-    parents = row.get("parent_ids")
-    return [p for p in parents if isinstance(p, str)] if isinstance(parents, list) else []
 
 
 def _respond_reads_pending(verdict: dict) -> bool:
@@ -210,6 +196,8 @@ class ApproveOutcome(enum.Enum):
     ALREADY_APPROVED = "already_approved"  # 409: core holds this approval's id
     REFUSED = "refused"                    # another 4xx: core refused the verdict
     UNREACHABLE = "unreachable"            # not confirmed: transport or 5xx
+    CASE_BUSY = "case_busy"                # another Bench is deciding: not sent
+    CASE_CHANGED = "case_changed"          # no longer approvable: not sent
 
 
 @dataclass(frozen=True)
@@ -218,6 +206,8 @@ class ApproveResult:
 
     outcome: ApproveOutcome
     core_reason: str | None = None
+    # CASE_CHANGED only: what the case says now.
+    why: Ineligible | None = None
 
 
 def _approve_result(answer: APIResult) -> ApproveResult:
@@ -238,7 +228,8 @@ async def approve(
     target: ApproveTarget,
     verdict: dict[str, Any],
 ) -> ApproveResult:
-    """Write ``verdict`` (from :func:`build_approval_verdict`) to core.
+    """Write ``verdict`` (from :func:`build_approval_verdict`) to core. The
+    Bench decides through :func:`approve_once`.
 
     Every outcome is logged: INFO when core stored it, WARNING otherwise.
     """
@@ -275,6 +266,36 @@ async def load_approve_target(
     return approve_target(case_id, case, chain)
 
 
+def _not_approved(unsent: NotSent) -> ApproveResult:
+    if unsent.reason is Unsent.BUSY:
+        return ApproveResult(ApproveOutcome.CASE_BUSY)
+    if unsent.reason is Unsent.REFUSED:
+        return ApproveResult(ApproveOutcome.REFUSED, unsent.core_reason)
+    if unsent.reason is Unsent.UNANSWERED:
+        return ApproveResult(ApproveOutcome.UNREACHABLE)
+    if unsent.why is Ineligible.ALREADY_APPROVED:
+        return ApproveResult(ApproveOutcome.ALREADY_APPROVED)
+    return ApproveResult(ApproveOutcome.CASE_CHANGED, why=unsent.why)
+
+
+async def approve_once(
+    client: CoreAPIClient,
+    target: ApproveTarget,
+    verdict: dict[str, Any],
+) -> ApproveResult:
+    """:func:`approve`, unless another operator is deciding on the case or
+    has decided since ``target`` was read [opensrm-o6c5]."""
+    async def changed() -> Ineligible | None:
+        now = await load_approve_target(client, target.case_id)
+        if isinstance(now, Ineligible):
+            return now
+        return None if now.remediation_id == target.remediation_id else Ineligible.NEW_PROPOSAL
+
+    result = await decide_once(client, target.case_id, changed=changed,
+                               write=lambda: approve(client, target, verdict))
+    return _not_approved(result) if isinstance(result, NotSent) else result
+
+
 _EFFECT = (
     "Nothing runs from the Bench. Respond runs it only if its approved-actions"
     " switch is on; otherwise the proposal keeps waiting and can still be rejected."
@@ -290,6 +311,7 @@ INELIGIBLE_MESSAGES: dict[Ineligible, str] = {
     Ineligible.NOT_PENDING: "The remediation proposal is no longer open (rejected, or resolved).",
     Ineligible.NO_SERVICE: "Neither the proposal nor the case names a service.",
     Ineligible.ALREADY_APPROVED: f"The proposal is already approved. {_EFFECT}",
+    Ineligible.NEW_PROPOSAL: "Respond has made another proposal since.",
 }
 
 OUTCOME_MESSAGES: dict[ApproveOutcome, tuple[str, str]] = {
@@ -301,15 +323,23 @@ OUTCOME_MESSAGES: dict[ApproveOutcome, tuple[str, str]] = {
                  " and can be rejected."),
     ApproveOutcome.UNREACHABLE: (
         "error", "Core did not confirm the approval. Press a to retry the same approval."),
+    ApproveOutcome.CASE_BUSY: (
+        "warning", "Someone else is deciding on this case right now, so yours was not sent."
+                   " Press a to try again."),
+    ApproveOutcome.CASE_CHANGED: (
+        "warning", "The case changed while you were deciding, so nothing was sent."),
 }
 
 # Outcomes a retry may finish: the same verdict is replayed.
-RETRYABLE = frozenset({ApproveOutcome.UNREACHABLE})
+RETRYABLE = frozenset({ApproveOutcome.UNREACHABLE, ApproveOutcome.CASE_BUSY})
 
 
 def outcome_message(result: ApproveResult) -> tuple[str, str]:
-    """The (severity, text) to show for ``result``, with core's reason."""
+    """The (severity, text) to show for ``result``, with what the case says
+    now, or core's reason."""
     severity, message = OUTCOME_MESSAGES[result.outcome]
+    if result.why:
+        message = f"{message} {INELIGIBLE_MESSAGES[result.why]}"
     if result.core_reason:
         message = f"{message} Core said: {result.core_reason}"
     return severity, message

@@ -15,6 +15,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from nthlayer_common.api_client import APIResult, CoreAPIClient
 from core_auth import WHOAMI
+from deciding_core import LEASE
 from remediation_fixtures import CASE_ID, a_case, chain, produced
 from respond_read import Decision, read_decision
 from textual.app import App, ComposeResult
@@ -56,6 +57,8 @@ def _rows() -> list[dict]:
 def _client(rows: list[dict], *, submit: list[APIResult] | None = None) -> AsyncMock:
     client = AsyncMock(spec=CoreAPIClient)
     client.whoami.return_value = WHOAMI["open"]
+    client.acquire_named_lease.return_value = LEASE["granted"]
+    client.release_named_lease.return_value = LEASE["released"]
     client.get_case.return_value = APIResult(ok=True, status_code=200, data=a_case())
     client.get_verdict.return_value = APIResult(ok=True, status_code=200, data=rows[0])
     client.get_descendants.return_value = APIResult(ok=True, status_code=200, data=rows[1:])

@@ -375,8 +375,8 @@ class TestMessages:
         differs = {k for k in Ineligible if INELIGIBLE_MESSAGES[k] != REJECT_INELIGIBLE_MESSAGES[k]}
         assert {Ineligible.NO_PROPOSED_ACTION, Ineligible.NOT_PENDING} <= differs
 
-    def test_only_unreachable_retries(self):
-        assert RETRYABLE == {ApproveOutcome.UNREACHABLE}
+    def test_only_what_core_did_not_take_is_retried(self):
+        assert RETRYABLE == {ApproveOutcome.UNREACHABLE, ApproveOutcome.CASE_BUSY}
 
     def test_core_reason_appended(self):
         severity, text = outcome_message(ApproveResult(ApproveOutcome.REFUSED, "why"))

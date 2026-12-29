@@ -38,10 +38,12 @@ from typing import Any
 
 from nthlayer_common.api_client import APIResult, CoreAPIClient
 
+from nthlayer_bench.sre.decision_lease import NotSent, Unsent, decide_once
 from nthlayer_bench.sre.reasoning_capture import DEFAULT_AUTHOR
 from nthlayer_bench.sre.remediation_proposal import (
     SOURCE_SYSTEM,
     Ineligible,
+    approved_ids,
     core_reason,
     detail_text,
     is_pending,
@@ -88,6 +90,9 @@ class RejectTarget:
     # The Bench's own reject override is already recorded and only the case
     # resolve is left: a reject that failed halfway (opensrm-5rjv, 2026-12-13).
     override_recorded: bool = False
+    # Someone has approved the proposal. It may still be rejected, by an
+    # operator who knows of the approval [opensrm-o6c5].
+    approved: bool = False
 
     @property
     def resolution_id(self) -> str:
@@ -107,6 +112,8 @@ class RejectOutcome(enum.Enum):
     UNREACHABLE = "unreachable"                # override not confirmed: transport or 5xx
     CASE_NOT_RESOLVED = "case_not_resolved"    # override recorded, resolve failed: retry
     CASE_NOT_FOUND = "case_not_found"          # override recorded, core has no such case
+    CASE_BUSY = "case_busy"                    # another Bench is deciding: not sent
+    CASE_CHANGED = "case_changed"              # not what the operator was shown: not sent
 
 
 def _rejected_by_bench(verdict: dict) -> bool:
@@ -162,6 +169,7 @@ def reject_target(
         target=proposal.target,
         confidence=confidence_of(newest),
         override_recorded=override_recorded,
+        approved=any(remediation_id in approved_ids(row) for row in chain),
     )
 
 
@@ -234,6 +242,8 @@ class RejectResult:
     core_reason: str | None = None
     # The type of the exception that cut the resolve off, for the log.
     exc: str | None = None
+    # CASE_CHANGED only: what the case says now.
+    why: Ineligible | None = None
 
 
 async def _reject_and_close(
@@ -276,6 +286,7 @@ async def reject_and_close(
     override: dict[str, Any] | None,
 ) -> RejectResult:
     """Override ``target``'s remediation verdict, then resolve its case.
+    The Bench decides through :func:`reject_once`.
 
     With ``target.override_recorded`` the override is already in core and
     only the resolve is sent; ``override`` is ignored and may be None.
@@ -321,6 +332,45 @@ async def load_reject_target(
     return reject_target(case_id, case, chain)
 
 
+def _not_rejected(unsent: NotSent) -> RejectResult:
+    if unsent.reason is Unsent.BUSY:
+        return RejectResult(RejectOutcome.CASE_BUSY)
+    if unsent.reason is Unsent.REFUSED:
+        return RejectResult(RejectOutcome.REFUSED, unsent.core_reason)
+    if unsent.reason is Unsent.UNANSWERED:
+        return RejectResult(RejectOutcome.UNREACHABLE)
+    return RejectResult(RejectOutcome.CASE_CHANGED, why=unsent.why)
+
+
+async def reject_once(
+    client: CoreAPIClient,
+    target: RejectTarget,
+    override: dict[str, Any] | None,
+) -> RejectResult:
+    """:func:`reject_and_close`, unless another operator is deciding on the
+    case or has decided since ``target`` was read [opensrm-o6c5].
+
+    A reject whose override is recorded has only the resolve left: the
+    decision is made, so there is nothing to hold the case for.
+    """
+    if target.override_recorded:
+        return await reject_and_close(client, target, override)
+
+    async def changed() -> Ineligible | None:
+        now = await load_reject_target(client, target.case_id)
+        if isinstance(now, Ineligible):
+            return now
+        if now.remediation_id != target.remediation_id:
+            return Ineligible.NEW_PROPOSAL
+        # An override recorded since may be this reject's own, its answer
+        # lost: core tells them apart by the body.
+        return Ineligible.ALREADY_APPROVED if now.approved and not target.approved else None
+
+    result = await decide_once(client, target.case_id, changed=changed,
+                               write=lambda: reject_and_close(client, target, override))
+    return _not_rejected(result) if isinstance(result, NotSent) else result
+
+
 # What the operator is told, per result. Severity is Textual's notify
 # severity, kept as plain strings so this module stays Textual-free.
 INELIGIBLE_MESSAGES: dict[Ineligible, str] = {
@@ -330,11 +380,12 @@ INELIGIBLE_MESSAGES: dict[Ineligible, str] = {
     Ineligible.NO_PROPOSED_ACTION: "The remediation proposes no action to reject.",
     Ineligible.NOT_PENDING: "The remediation proposal is no longer open (resolved, or overridden by someone other than the Bench).",
     Ineligible.NO_SERVICE: "Neither the proposal nor the case names a service; core needs one.",
-    Ineligible.ALREADY_APPROVED: "The proposal is already approved.",
+    Ineligible.ALREADY_APPROVED: "Someone approved the proposal. Press x again to reject it all the same.",
+    Ineligible.NEW_PROPOSAL: "Respond has made another proposal since.",
 }
 
 OUTCOME_MESSAGES: dict[RejectOutcome, tuple[str, str]] = {
-    RejectOutcome.CLOSED: ("information", "Proposal rejected and case closed. Nothing was executed."),
+    RejectOutcome.CLOSED: ("information", "Proposal rejected and case closed."),
     RejectOutcome.ALREADY_CLOSED: (
         "warning", "Proposal rejected; the case had already been resolved by someone else."),
     RejectOutcome.OVERRIDE_CONFLICT: (
@@ -349,17 +400,25 @@ OUTCOME_MESSAGES: dict[RejectOutcome, tuple[str, str]] = {
         "error", "Proposal rejected, but the case was not resolved. Press x to retry."),
     RejectOutcome.CASE_NOT_FOUND: (
         "error", "Proposal rejected, but core no longer has the case to resolve."),
+    RejectOutcome.CASE_BUSY: (
+        "warning", "Someone else is deciding on this case right now, so yours was not sent."
+                   " Press x to try again."),
+    RejectOutcome.CASE_CHANGED: (
+        "warning", "The case changed while you were deciding, so nothing was sent."),
 }
 
 # Outcomes a retry may finish: the same override body is replayed (core
 # answers an identical replay 200), then the case is resolved.
-RETRYABLE = frozenset({RejectOutcome.UNREACHABLE, RejectOutcome.CASE_NOT_RESOLVED})
+RETRYABLE = frozenset({
+    RejectOutcome.UNREACHABLE, RejectOutcome.CASE_NOT_RESOLVED, RejectOutcome.CASE_BUSY})
 
 
 def outcome_message(result: RejectResult) -> tuple[str, str]:
     """The (severity, text) to show for ``result``: the outcome's message,
-    with core's reason added when core gave one."""
+    with what the case says now, or core's reason when core gave one."""
     severity, message = OUTCOME_MESSAGES[result.outcome]
+    if result.why:
+        message = f"{message} {INELIGIBLE_MESSAGES[result.why]}"
     if result.core_reason:
         message = f"{message} Core said: {result.core_reason}"
     return severity, message

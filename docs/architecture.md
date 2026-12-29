@@ -227,6 +227,9 @@ src/nthlayer_bench/
 - `case_context.py` — `find_snapshot(client, service, ids) -> dict | None`,
   `render_context(snapshot, service) -> str` ("" when there is nothing to
   show). Design under "Per-feature design".
+- `decision_lease.py` — `decide_once(client, case_id, *, changed, write)`:
+  the lease and the second look every approve and reject goes through (see
+  `decision_lease` below).
 - `remediation_approve.py` — `load_approve_target(client, case_id) ->
   ApproveTarget | Ineligible`; pure `approve_target(case_id, case,
   chain)`; `build_approval_verdict(target, reason, *, now, reviewer)`
@@ -446,6 +449,9 @@ src/nthlayer_bench/
 - `fixtures/case_producer_outputs.json` — cases as measure, correlate and
   respond write them; `fixtures/generate_case_fixtures.py` runs their code to
   make it, and `case_fixtures.py` serves it as core would.
+- `fixtures/lease_answers.json` — core's own answers about a named lease;
+  `fixtures/generate_lease_answers.py` asks it, and `deciding_core.py` serves
+  them, with the case, to two Benches.
 - `fixtures/core_auth_answers.json` — core's own answers about who calls;
   `fixtures/generate_core_auth_answers.py` asks it, and `core_auth.py`
   reads them through nthlayer-common's client.
@@ -916,6 +922,40 @@ approve. Design: the zcup design note, rulings 2026-12-14.
   decision per case in flight (`_DECISIONS_IN_FLIGHT`, shared with the
   reject, so a reject and an approve of one case never write at once).
   Every outcome is logged, INFO for `APPROVED`, WARNING otherwise.
+
+### `decision_lease` — one decision on a case at a time (opensrm-o6c5)
+
+An approve and a reject from two Benches could both land, each made without
+knowing of the other. The screen now writes through `approve_once` and
+`reject_once`, both on `decide_once`: take a lease, read the case again,
+write only if it still takes this decision, release the lease. Decision:
+`nthlayer/docs/superpowers/decisions/bench-decision-lease.md`.
+
+- The lease is core's named lease `bench-decision-<case id>`
+  (`POST /leases/{name}`, core 5.3.0), not the case lease
+  (`PUT /cases/{id}/lease`), which would take the case out of the queue
+  (`state=pending`), uses the caller's clock, cannot be renewed by its
+  holder and may be released by anyone.
+- It is held for the check and the write, never while a dialog is open, so
+  a dialog left open holds no one up. The second operator learns of the
+  first's decision on confirming.
+- `HOLDER` is random per process and names no one; core records the token's
+  principal beside it. The same Bench renews, so a lease it failed to
+  release does not stop its own retry.
+- Outcomes added to both enums: `CASE_BUSY` (another Bench is writing;
+  kept for a retry, which checks again) and `CASE_CHANGED` (with `why`, an
+  `Ineligible`; the stored decision is dropped). Core not granting the lease
+  or not showing the case is `UNREACHABLE`; core refusing it is `REFUSED`
+  with its reason. Nothing is written in any of them.
+- A reject may follow an approval (reject wins in respond), but only by an
+  operator who was shown it: `RejectTarget.approved`, which the dialog says.
+- A reject with only its resolve left takes no lease: it is decided.
+- `LEASE_SECONDS` outlasts the check and one write with common's retries. A
+  Bench that stops halfway blocks decisions on that case until then.
+- A core before 5.3.0 answers 404: the decision goes on without the lease,
+  the check still made.
+- Known limit: a write that core takes only after the lease ran out is not
+  covered, nor is a decision written by something other than the Bench.
 
 ### `situation_board` — P4 operator dashboard (opensrm-81rn.2)
 

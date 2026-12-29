@@ -44,7 +44,10 @@ class RejectProposalScreen(ModalScreen[str | None]):
             # Model-authored text: markup=False (CLAUDE.md rule 3).
             yield Static(describe_proposal(self._target), id="reject-proposal", markup=False)
             yield Static(
-                "Nothing is executed. The proposal is overridden and the case is closed.",
+                "The proposal is overridden and the case is closed."
+                + (" It is already approved: rejecting it stops the action only if"
+                   " respond has not started it." if self._target.approved
+                   else " Nothing is executed."),
                 id="reject-effect",
                 markup=False,
             )

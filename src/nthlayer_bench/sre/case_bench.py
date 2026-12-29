@@ -39,7 +39,7 @@ class CaseSummary:
     case_id: str
     priority: str        # P0/P1/P2/P3 or "Other" for unrecognised values
     service: str
-    state: str           # pending / acquired / resolved
+    state: str           # pending / leased / resolved
     created_at: str      # ISO 8601
     age_minutes: int | None
     briefing: str        # short summary stored on the case at creation

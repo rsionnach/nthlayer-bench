@@ -571,7 +571,8 @@ class TestMessages:
         assert {sev for sev, _ in OUTCOME_MESSAGES.values()} <= {"information", "warning", "error"}
 
     def test_only_unfinished_writes_are_retried(self):
-        assert RETRYABLE == {RejectOutcome.UNREACHABLE, RejectOutcome.CASE_NOT_RESOLVED}
+        assert RETRYABLE == {RejectOutcome.UNREACHABLE, RejectOutcome.CASE_NOT_RESOLVED,
+                             RejectOutcome.CASE_BUSY}
 
     def test_model_text_cannot_add_a_line(self):
         target = RejectTarget(case_id=CASE_ID, remediation_id="r", decision_id="r",
