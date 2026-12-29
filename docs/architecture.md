@@ -207,14 +207,16 @@ src/nthlayer_bench/
 - `remediation_reject.py` — `load_reject_target(client, case_id) ->
   RejectTarget | Ineligible`; pure `reject_target(case_id, case, chain)`;
   `build_reject_override(target, reason, *, now, reviewer)` (OverrideEvent
-  body); `reject_and_close(client, target, body) -> RejectResult`
-  (`outcome`, `core_reason`, `exc`); `outcome_message(result)`;
+  body); `reject_once(client, target, body) -> RejectResult`, what the screen
+  calls, over `reject_and_close`, the writes (`outcome`, `core_reason`, `exc`,
+  `why`); `outcome_message(result)`;
   `INELIGIBLE_MESSAGES`, `OUTCOME_MESSAGES`, `RETRYABLE`,
   `describe_proposal`. Design under "Per-feature design".
 - `remediation_proposal.py` — what the reject and the approve share:
   `respond_proposal(case, chain) -> Proposal | Ineligible`,
   `load_case_chain(client, case_id)` (the case and its own chain),
-  `Ineligible`, `is_pending`,
+  `Ineligible`, `is_pending`, `approved_ids(row)` (the verdicts an approval
+  names),
   `proposed_action(verdict)` (None unless it is a proposal of respond's),
   and `core_reason` (core's refusal as one capped, escaped line).
 - `verdict_fields.py` — reading a verdict as core returns it, whatever it
@@ -233,10 +235,10 @@ src/nthlayer_bench/
 - `remediation_approve.py` — `load_approve_target(client, case_id) ->
   ApproveTarget | Ineligible`; pure `approve_target(case_id, case,
   chain)`; `build_approval_verdict(target, reason, *, now, reviewer)`
-  (the `POST /verdicts` dict); `approve(client, target, verdict) ->
-  ApproveResult`; `outcome_message`, `INELIGIBLE_MESSAGES` (approve's
+  (the `POST /verdicts` dict); `approve_once(client, target, verdict) ->
+  ApproveResult`, what the screen calls, over `approve`, the write; `outcome_message`, `INELIGIBLE_MESSAGES` (approve's
   own wording), `OUTCOME_MESSAGES`, `RETRYABLE`, `describe_approval`,
-  `approval_id`, `approved_ids(row)` (the verdicts an approval names).
+  `approval_id`.
 - `track_record.py` — `fetch_track_record(client, range_=Range.DAY, *,
   now=None) -> TrackRecord(range, proposals, counted_since)`, one
   `ProposalRecord` per proposal; pure counts over them: `tally`,
@@ -821,8 +823,9 @@ opensrm-5rjv, 2026-12-12.
   are compared, so an operator note does not hide the action. Each
   refusal is an `Ineligible` member with its own message.
 - The override body is built once per confirm and kept for retry:
-  core answers an identical replay 200. `UNREACHABLE` and
-  `CASE_NOT_RESOLVED` keep it on the screen; the next `x` re-reads the
+  core answers an identical replay 200. `UNREACHABLE`,
+  `CASE_NOT_RESOLVED`, `CASE_BUSY` and `CASE_UNREAD` (`decision_lease`
+  below) keep it on the screen; the next `x` re-reads the
   case first, replays the body with no second dialog if the same
   proposal is still pending, and drops it if the case closed or someone
   else overrode it. Every other outcome clears it; a resolve 404 is
@@ -901,8 +904,9 @@ approve. Design: the zcup design note, rulings 2026-12-14.
   child. The verdict is built once per confirm and kept for retry; a
   replay core already holds, or a second operator's approval, meets 409
   `duplicate` and reads `ALREADY_APPROVED`, so a proposal never gets two.
-  Only `UNREACHABLE` (transport or 5xx) is retried; another 4xx is
-  `REFUSED` with core's reason.
+  `UNREACHABLE` (transport or 5xx) is retried, as are `CASE_BUSY` and
+  `CASE_UNREAD` (`decision_lease` below); another 4xx is `REFUSED` with
+  core's reason.
 - Eligibility (`approve_target`): the reject's proposal
   (`respond_proposal`: open case, respond's newest verdict a remediation
   proposing an action) whose outcome in effect is pending, so neither

@@ -20,7 +20,7 @@ from remediation_fixtures import CASE_ID, produced
 
 from nthlayer_bench.sre import decision_lease
 from nthlayer_bench.sre.brief import CoreUnreachableError
-from nthlayer_bench.sre.decision_lease import NotSent, Unsent, decide_once, lease_name
+from nthlayer_bench.sre.decision_lease import NotSent, NotSentReason, decide_once, lease_name
 from nthlayer_bench.sre.remediation_approve import (
     ApproveOutcome,
     ApproveResult,
@@ -392,7 +392,7 @@ class TestDecideOnce:
         with caplog.at_level(logging.WARNING, logger=decision_lease.__name__):
             result = await decide_once(bench, "case\nforged", write=answering("w"),
                                        changed=answering(Ineligible.NOT_PENDING))
-        assert result == NotSent(Unsent.CHANGED, why=Ineligible.NOT_PENDING)
+        assert result == NotSent(NotSentReason.CHANGED, why=Ineligible.NOT_PENDING)
         (record,) = caplog.records
         assert record.args == ("case\\nforged", "changed", "not_pending", None)
 
@@ -408,7 +408,7 @@ class TestDecideOnce:
     async def test_an_unreachable_core_during_the_check(self):
         result = await self._decide(DecidingCore().bench("1"), write=answering("w"),
                                     changed=answering(CoreUnreachableError({})))
-        assert result == NotSent(Unsent.UNREAD)
+        assert result == NotSent(NotSentReason.UNREAD)
 
 
 @pytest.mark.parametrize("message, result, outcome", [

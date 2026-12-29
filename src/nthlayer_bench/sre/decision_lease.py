@@ -43,8 +43,9 @@ HOLDER = f"nthlayer-bench-{uuid4().hex}"
 
 # The lease has to outlast the check and one write with all of common's retries
 # (about four minutes at worst): a decision that lands after it ran out is one
-# another Bench did not see. It ends by itself when a Bench stops halfway, and
-# that long the case cannot be decided elsewhere.
+# another Bench did not see. A reject's second call, the resolve, may outlast
+# it: the override before it is what decides. The lease ends by itself when a
+# Bench stops halfway, and that long the case cannot be decided elsewhere.
 LEASE_SECONDS = 360
 CHECK_SECONDS = 30
 # Releasing is a courtesy to the next operator: it never holds up the result.
@@ -53,7 +54,7 @@ RELEASE_SECONDS = 5
 _NAME_MAX = 256
 
 
-class Unsent(enum.Enum):
+class NotSentReason(enum.Enum):
     """Why a decision was not written. Nothing was sent to core."""
 
     BUSY = "busy"              # another Bench is writing its decision on this case
@@ -67,7 +68,7 @@ class Unsent(enum.Enum):
 class NotSent:
     """A decision that was not written, and why."""
 
-    reason: Unsent
+    reason: NotSentReason
     # CHANGED only: what the case says now.
     why: Ineligible | None = None
     # REFUSED only: core's words.
@@ -92,10 +93,10 @@ def _not_granted(answer: APIResult) -> NotSent | None:
         logger.warning("decision_lease_unavailable")
         return None
     if code == 409:
-        return NotSent(Unsent.BUSY)
+        return NotSent(NotSentReason.BUSY)
     if 400 <= code < 500:
-        return NotSent(Unsent.REFUSED, core_reason=core_reason(answer))
-    return NotSent(Unsent.UNANSWERED)
+        return NotSent(NotSentReason.REFUSED, core_reason=core_reason(answer))
+    return NotSent(NotSentReason.UNANSWERED)
 
 
 async def _check(changed: Callable[[], Awaitable[Ineligible | None]]) -> NotSent | None:
@@ -103,8 +104,8 @@ async def _check(changed: Callable[[], Awaitable[Ineligible | None]]) -> NotSent
         async with asyncio.timeout(CHECK_SECONDS):
             why = await changed()
     except (BriefError, httpx.RequestError, TimeoutError):
-        return NotSent(Unsent.UNREAD)
-    return None if why is None else NotSent(Unsent.CHANGED, why=why)
+        return NotSent(NotSentReason.UNREAD)
+    return None if why is None else NotSent(NotSentReason.CHANGED, why=why)
 
 
 async def _release(client: CoreAPIClient, case_id: str) -> None:
@@ -136,7 +137,7 @@ async def decide_once(
         unsent = _not_granted(
             await client.acquire_named_lease(lease_name(case_id), HOLDER, LEASE_SECONDS))
     except httpx.RequestError:
-        unsent = NotSent(Unsent.UNANSWERED)
+        unsent = NotSent(NotSentReason.UNANSWERED)
     if unsent is None:
         # Released also after a write core did not confirm: an outage must not
         # keep the others from deciding too.
@@ -146,7 +147,7 @@ async def decide_once(
                 return await write()
         finally:
             await _release(client, case_id)
-    elif unsent.reason is Unsent.UNANSWERED:
+    elif unsent.reason is NotSentReason.UNANSWERED:
         # Core may have granted it and only the answer was lost.
         await _release(client, case_id)
     logger.warning("decision_not_sent case_id=%s reason=%s why=%s core_reason=%s",

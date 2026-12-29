@@ -17,7 +17,8 @@ A reject is an override of the remediation verdict, as respond's
 2. ``PUT /cases/{case id}/resolve`` with that child's id as
    ``resolution_id``.
 
-Nothing is executed and the Bench writes no verdict of its own. Rulings:
+The Bench executes nothing and writes no verdict of its own. An action
+already approved is stopped only if respond has not started it. Rulings:
 opensrm-5rjv, 2026-12-12.
 
 Which cases qualify (:func:`reject_target`): the case is open, and the
@@ -38,7 +39,7 @@ from typing import Any
 
 from nthlayer_common.api_client import APIResult, CoreAPIClient
 
-from nthlayer_bench.sre.decision_lease import NotSent, Unsent, decide_once
+from nthlayer_bench.sre.decision_lease import NotSent, NotSentReason, decide_once
 from nthlayer_bench.sre.reasoning_capture import DEFAULT_AUTHOR
 from nthlayer_bench.sre.remediation_proposal import (
     SOURCE_SYSTEM,
@@ -108,8 +109,8 @@ class RejectOutcome(enum.Enum):
     OVERRIDE_CONFLICT = "override_conflict"    # 409: a different override already reversed it
     PROPOSAL_NOT_PENDING = "proposal_not_pending"  # 422 not open: see _is_not_open
     VERDICT_NOT_FOUND = "verdict_not_found"    # 404: verdict gone
-    REFUSED = "refused"                        # another 4xx, or any other 422 (body refused)
-    UNREACHABLE = "unreachable"                # override not confirmed: transport or 5xx
+    REFUSED = "refused"                        # another 4xx, or any other 422: core refused the body, or the lease
+    UNREACHABLE = "unreachable"                # override not confirmed: transport or 5xx, also for the lease
     CASE_NOT_RESOLVED = "case_not_resolved"    # override recorded, resolve failed: retry
     CASE_NOT_FOUND = "case_not_found"          # override recorded, core has no such case
     CASE_BUSY = "case_busy"                    # another Bench is deciding: not sent
@@ -333,16 +334,18 @@ async def load_reject_target(
     return reject_target(case_id, case, chain)
 
 
+# How a decision that was not sent ends.
+_NOT_SENT: dict[NotSentReason, RejectOutcome] = {
+    NotSentReason.BUSY: RejectOutcome.CASE_BUSY,
+    NotSentReason.CHANGED: RejectOutcome.CASE_CHANGED,
+    NotSentReason.UNREAD: RejectOutcome.CASE_UNREAD,
+    NotSentReason.UNANSWERED: RejectOutcome.UNREACHABLE,
+    NotSentReason.REFUSED: RejectOutcome.REFUSED,
+}
+
+
 def _not_rejected(unsent: NotSent) -> RejectResult:
-    if unsent.reason is Unsent.BUSY:
-        return RejectResult(RejectOutcome.CASE_BUSY)
-    if unsent.reason is Unsent.UNREAD:
-        return RejectResult(RejectOutcome.CASE_UNREAD)
-    if unsent.reason is Unsent.REFUSED:
-        return RejectResult(RejectOutcome.REFUSED, unsent.core_reason)
-    if unsent.reason is Unsent.UNANSWERED:
-        return RejectResult(RejectOutcome.UNREACHABLE)
-    return RejectResult(RejectOutcome.CASE_CHANGED, why=unsent.why)
+    return RejectResult(_NOT_SENT[unsent.reason], unsent.core_reason, why=unsent.why)
 
 
 async def reject_once(

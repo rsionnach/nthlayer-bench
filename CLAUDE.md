@@ -122,7 +122,8 @@ operator work.
     (`tests/fixtures/generate_case_fixtures.py`), not hand-written ones.
 
 13. **A decision on a case goes through `approve_once` or `reject_once`**
-    (`sre/decision_lease.py`), never `approve` or `reject_and_close`
+    (`sre/remediation_approve.py`, `sre/remediation_reject.py`; both on
+    `sre/decision_lease.py`), never `approve` or `reject_and_close`
     directly: they keep two operators from deciding without knowing of each
     other. The lease is held for the check and the write, never while a
     dialog is open.

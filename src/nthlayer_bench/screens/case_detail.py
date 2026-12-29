@@ -138,11 +138,11 @@ class CaseDetailScreen(Screen):
         super().__init__()
         self._client = client
         self._case_id = case_id
-        # A reject core did not finish (RETRYABLE): the next ``x`` replays
+        # A reject core did not finish or was not sent (RETRYABLE): the next ``x`` replays
         # this exact body, which core accepts as an identical override.
         self._pending_reject: tuple[RejectTarget, dict | None] | None = None
         self.last_reject_outcome: RejectOutcome | None = None
-        # An approval core did not confirm (remediation_approve.RETRYABLE):
+        # An approval not confirmed or not sent (remediation_approve.RETRYABLE):
         # the next ``a`` replays this exact verdict, fixed id and all.
         self._pending_approval: tuple[ApproveTarget, dict] | None = None
         self.last_approve_outcome: ApproveOutcome | None = None
@@ -153,12 +153,12 @@ class CaseDetailScreen(Screen):
 
     @property
     def has_pending_reject(self) -> bool:
-        """True while a reject core did not finish waits for a retry."""
+        """True while a reject not finished, or not sent, waits for a retry."""
         return self._pending_reject is not None
 
     @property
     def has_pending_approval(self) -> bool:
-        """True while an approval core did not confirm waits for a retry."""
+        """True while an approval not confirmed, or not sent, waits for a retry."""
         return self._pending_approval is not None
 
     @property
@@ -256,7 +256,7 @@ class CaseDetailScreen(Screen):
                 return
             pending = self._pending_reject
             if pending is not None and pending[0].remediation_id == target.remediation_id:
-                # Core never confirmed the override: replay the same body,
+                # Not confirmed, or not sent: replay the same body,
                 # which core accepts as an identical override.
                 self._start_write(*pending)
                 handed_off = True
@@ -350,7 +350,7 @@ class CaseDetailScreen(Screen):
                 return
             pending = self._pending_approval
             if pending is not None and pending[0].remediation_id == target.remediation_id:
-                # Core never confirmed it: replay the same verdict.
+                # Not confirmed, or not sent: replay the same verdict.
                 self._start_approve_write(*pending)
                 handed_off = True
                 return

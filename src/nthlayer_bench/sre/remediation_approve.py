@@ -45,7 +45,7 @@ from nthlayer_common.api_client import APIResult, CoreAPIClient
 from nthlayer_common.verdicts import create as verdict_create
 from nthlayer_common.verdicts.serialise import to_dict
 
-from nthlayer_bench.sre.decision_lease import NotSent, Unsent, decide_once
+from nthlayer_bench.sre.decision_lease import NotSent, NotSentReason, decide_once
 from nthlayer_bench.sre.reasoning_capture import DEFAULT_AUTHOR
 from nthlayer_bench.sre.remediation_proposal import (
     APPROVAL,
@@ -193,9 +193,9 @@ class ApproveOutcome(enum.Enum):
     """How an approve attempt ended."""
 
     APPROVED = "approved"                  # core stored the approval
-    ALREADY_APPROVED = "already_approved"  # 409: core holds this approval's id
-    REFUSED = "refused"                    # another 4xx: core refused the verdict
-    UNREACHABLE = "unreachable"            # not confirmed: transport or 5xx
+    ALREADY_APPROVED = "already_approved"  # 409: core holds this approval's id, or the case shows one
+    REFUSED = "refused"                    # another 4xx: core refused the verdict, or the lease
+    UNREACHABLE = "unreachable"            # not confirmed: transport or 5xx, also for the lease
     CASE_BUSY = "case_busy"                # another Bench is deciding: not sent
     CASE_UNREAD = "case_unread"            # core did not show the case again: not sent
     CASE_CHANGED = "case_changed"          # no longer approvable: not sent
@@ -267,18 +267,20 @@ async def load_approve_target(
     return approve_target(case_id, case, chain)
 
 
+# How a decision that was not sent ends.
+_NOT_SENT: dict[NotSentReason, ApproveOutcome] = {
+    NotSentReason.BUSY: ApproveOutcome.CASE_BUSY,
+    NotSentReason.CHANGED: ApproveOutcome.CASE_CHANGED,
+    NotSentReason.UNREAD: ApproveOutcome.CASE_UNREAD,
+    NotSentReason.UNANSWERED: ApproveOutcome.UNREACHABLE,
+    NotSentReason.REFUSED: ApproveOutcome.REFUSED,
+}
+
+
 def _not_approved(unsent: NotSent) -> ApproveResult:
-    if unsent.reason is Unsent.BUSY:
-        return ApproveResult(ApproveOutcome.CASE_BUSY)
-    if unsent.reason is Unsent.UNREAD:
-        return ApproveResult(ApproveOutcome.CASE_UNREAD)
-    if unsent.reason is Unsent.REFUSED:
-        return ApproveResult(ApproveOutcome.REFUSED, unsent.core_reason)
-    if unsent.reason is Unsent.UNANSWERED:
-        return ApproveResult(ApproveOutcome.UNREACHABLE)
     if unsent.why is Ineligible.ALREADY_APPROVED:
         return ApproveResult(ApproveOutcome.ALREADY_APPROVED)
-    return ApproveResult(ApproveOutcome.CASE_CHANGED, why=unsent.why)
+    return ApproveResult(_NOT_SENT[unsent.reason], unsent.core_reason, why=unsent.why)
 
 
 async def approve_once(
