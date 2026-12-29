@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import subprocess
+import sys
 from dataclasses import replace
 
 import httpx
@@ -110,6 +112,16 @@ class TestTwoOperators:
         assert (result.outcome, result.why) == (outcome, Ineligible.NEW_PROPOSAL)
         assert writes(core) == []
 
+    async def test_an_approval_of_an_older_proposal_is_not_one_of_this(self):
+        core = DecidingCore()
+        one, two = core.bench("1"), core.bench("2")
+        await approve_once(one, *await an_approval(one))
+        core.rows.append(dict(produced("remediation_proposed", 5), id="vrd-newer"))
+        target, body = await a_reject(two)
+        assert (target.remediation_id, target.approved) == ("vrd-newer", False)
+        await approve_once(one, *await an_approval(one))
+        assert (await reject_once(two, target, body)).why is Ineligible.ALREADY_APPROVED
+
     async def test_a_case_is_held_apart_from_the_others(self):
         core = DecidingCore()
         core.leases[lease_name("another-case")] = ("someone", 1000.0)
@@ -165,10 +177,19 @@ class TestLease:
         assert len(decision_lease.HOLDER) <= 256
         # Core does not limit a case's id. Long ones are still told apart, by
         # either end.
-        long = {lease_name(case) for case in ("a" + "c" * 300, "c" * 300 + "a", "c" * 300 + "b")}
-        assert len(long) == 3 and all(len(name) <= 256 for name in long)
-        assert len(lease_name("c" * 241)) == 256 and lease_name("\ud800" * 300)
+        long = {lease_name(case) for case in (
+            "a" + "c" * 300, "b" + "c" * 300, "c" * 300 + "a", "c" * 300 + "b")}
+        assert len(long) == 4 and all(len(name) <= 256 for name in long)
+        assert len(lease_name("c" * 241)) == 256 and len(lease_name("c" * 242)) <= 256
+        assert lease_name("\ud800" * 300)
         assert 1 <= decision_lease.LEASE_SECONDS <= 3600  # LEASE_TTL_CAP
+
+    def test_every_bench_holds_it_under_a_name_of_its_own(self):
+        """Core renews a lease for its holder, so two that share a name share it."""
+        show = "from nthlayer_bench.sre.decision_lease import HOLDER; print(HOLDER)"
+        holders = {subprocess.run([sys.executable, "-c", show], capture_output=True, text=True,
+                                  check=True, timeout=60).stdout for _ in range(2)}
+        assert len(holders) == 2
 
     async def test_a_reject_with_only_the_resolve_left_needs_no_lease(self):
         core = DecidingCore()
@@ -249,13 +270,16 @@ class TestCoreDoesNotGrantIt:
         assert (await reject_once(two, *reject)).outcome is RejectOutcome.CLOSED
 
     @pytest.mark.parametrize("decision, decide", [(an_approval, approve_once), (a_reject, reject_once)])
-    async def test_a_core_without_leases_still_takes_a_decision(self, decision, decide):
+    async def test_a_core_without_leases_still_takes_a_decision(self, decision, decide, caplog):
         core = DecidingCore()
         bench = core.bench("1")
         bench.acquire_named_lease = answering(LEASE["absent"])
         bench.release_named_lease = answering(LEASE["absent"])
-        result = await decide(bench, *await decision(bench))
+        shown = await decision(bench)
+        with caplog.at_level(logging.WARNING, logger=decision_lease.__name__):
+            result = await decide(bench, *shown)
         assert result.outcome in (ApproveOutcome.APPROVED, RejectOutcome.CLOSED)
+        assert len(caplog.records) == 1  # that it decided without one
 
     async def test_and_still_looks_at_the_case_again(self):
         core = DecidingCore()
@@ -319,11 +343,25 @@ class TestDecideOnce:
         assert await self._decide(bench, write=answering("written")) == "written"
         assert len(caplog.records) == 1
 
+    async def test_that_is_logged_on_one_line(self, caplog):
+        bench = DecidingCore().bench("1")
+        bench.release_named_lease = answering(DOWN)
+
+        async def unchanged():
+            return None
+
+        await decide_once(bench, "case\nforged", changed=unchanged, write=answering("w"))
+        (record,) = caplog.records
+        assert record.args == ("case\\nforged", "connection_failed")
+
     async def test_a_lease_already_gone_is_no_problem(self, caplog):
         bench = DecidingCore().bench("1")
         bench.release_named_lease = answering(LEASE["release_free"])
         assert await self._decide(bench, write=answering("written")) == "written"
         assert caplog.records == []
+
+    def test_the_operator_waits_only_moments_for_a_release(self):
+        assert decision_lease.RELEASE_SECONDS <= 10
 
     async def test_a_release_that_hangs_does_not_hold_up_the_result(self, monkeypatch):
         monkeypatch.setattr(decision_lease, "RELEASE_SECONDS", 0.01)
@@ -380,3 +418,13 @@ def test_the_operator_is_told_what_changed(message, result, outcome):
     told = {message(result(outcome, why=why)) for why in Ineligible}
     assert len(told) == len(Ineligible)  # each says something of its own
     assert all(said[0] == severity and said[1].startswith(plain) for said in told)
+
+
+@pytest.mark.parametrize("message, result, outcome", [
+    (approve_message, ApproveResult, ApproveOutcome),
+    (reject_message, RejectResult, RejectOutcome),
+], ids=["approve", "reject"])
+def test_what_was_not_sent_is_never_shown_as_done(message, result, outcome):
+    shown = {o.value: message(result(o))[0]
+             for o in (outcome.CASE_BUSY, outcome.CASE_CHANGED, outcome.CASE_UNREAD)}
+    assert shown == {"case_busy": "warning", "case_changed": "warning", "case_unread": "error"}

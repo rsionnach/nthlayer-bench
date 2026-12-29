@@ -201,19 +201,25 @@ async def test_a_failed_agent_is_not_muted_and_the_warning_goes_when_it_does():
         return PagingBrief(case_id="case-123", service="fraud-detect", severity=2,
                            summary="SEV-2", state="triage_complete", failed=list(failed))
 
+    class Harness(_Harness):
+        CSS = "#muted { color: $text-muted; } #warning { color: $text-warning; }"
+
+        def compose(self) -> ComposeResult:
+            yield Static(id="muted")
+            yield Static(id="warning")
+            yield self._panel
+
     panel = CaseBriefPanel(AsyncMock(), "case-123")
     with patch("nthlayer_bench.widgets.case_brief.build_paging_brief",
                AsyncMock(return_value=brief())):
-        async with _Harness(panel).run_test() as pilot:
-            await pilot.pause()
-            status = panel.query_one("#status")
-            muted = status.styles.color
-            panel._render_brief(brief("investigation"))
-            await pilot.pause()
-            assert status.styles.color != muted
-            panel._render_brief(brief())
-            await pilot.pause()
-            assert status.styles.color == muted
+        async with Harness(panel).run_test() as pilot:
+            muted, warning = (pilot.app.query_one(f"#{name}").styles.color
+                              for name in ("muted", "warning"))
+            assert muted != warning
+            for failed, color in (((), muted), (("investigation",), warning), ((), muted)):
+                panel._render_brief(brief(*failed))
+                await pilot.pause()
+                assert panel.query_one("#status").styles.color == color
 
 
 @pytest.mark.asyncio

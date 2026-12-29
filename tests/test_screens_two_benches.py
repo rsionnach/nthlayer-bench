@@ -17,7 +17,11 @@ from textual.widgets import Static
 
 from nthlayer_bench.screens.approve_proposal import ApproveProposalScreen
 from nthlayer_bench.screens.case_detail import CaseDetailScreen
-from nthlayer_bench.screens.reject_proposal import RejectProposalScreen
+from nthlayer_bench.screens.reject_proposal import (
+    EFFECT,
+    EFFECT_ON_APPROVED,
+    RejectProposalScreen,
+)
 from nthlayer_bench.sre.brief import CoreUnreachableError
 from nthlayer_bench.sre.operator_identity import operator_identity
 from nthlayer_bench.sre.remediation_approve import ApproveOutcome, approve_once
@@ -51,7 +55,7 @@ async def test_a_reject_shown_no_approval_is_offered_again_with_it(bench):
     await press("x")
     dialog = screen.app.screen
     assert isinstance(dialog, RejectProposalScreen) and not dialog._target.approved
-    unapproved = str(dialog.query_one("#reject-effect", Static).content)
+    assert str(dialog.query_one("#reject-effect", Static).content) == EFFECT
     await approve_once(theirs, *await an_approval(theirs))
     await press("enter")
     assert screen.last_reject_outcome is RejectOutcome.CASE_CHANGED
@@ -61,7 +65,7 @@ async def test_a_reject_shown_no_approval_is_offered_again_with_it(bench):
     await press("x")
     dialog = screen.app.screen
     assert isinstance(dialog, RejectProposalScreen) and dialog._target.approved
-    assert str(dialog.query_one("#reject-effect", Static).content) != unapproved
+    assert str(dialog.query_one("#reject-effect", Static).content) == EFFECT_ON_APPROVED
     await press("enter")
     assert screen.last_reject_outcome is RejectOutcome.CLOSED
     assert core.written() == ["approval", "override"]

@@ -16,6 +16,12 @@ from textual.widgets import Input, Static
 from nthlayer_bench.sre.remediation_reject import RejectTarget, describe_proposal
 
 
+EFFECT = "The proposal is overridden and the case is closed. Nothing is executed."
+EFFECT_ON_APPROVED = (
+    "This proposal is already approved. It is overridden and the case is closed, but"
+    " the action is stopped only if respond has not started it.")
+
+
 class RejectProposalScreen(ModalScreen[str | None]):
     """Modal: reject this proposal and close the case?"""
 
@@ -44,10 +50,7 @@ class RejectProposalScreen(ModalScreen[str | None]):
             # Model-authored text: markup=False (CLAUDE.md rule 3).
             yield Static(describe_proposal(self._target), id="reject-proposal", markup=False)
             yield Static(
-                "The proposal is overridden and the case is closed."
-                + (" It is already approved: rejecting it stops the action only if"
-                   " respond has not started it." if self._target.approved
-                   else " Nothing is executed."),
+                EFFECT_ON_APPROVED if self._target.approved else EFFECT,
                 id="reject-effect",
                 markup=False,
             )
