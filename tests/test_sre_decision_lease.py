@@ -339,11 +339,12 @@ class TestDecideOnce:
         assert result == NotSent(Unsent.UNANSWERED)
 
 
-@pytest.mark.parametrize("why", list(Ineligible))
-def test_the_operator_is_told_what_changed(why):
-    for message, result, outcome in (
-        (approve_message, ApproveResult, ApproveOutcome.CASE_CHANGED),
-        (reject_message, RejectResult, RejectOutcome.CASE_CHANGED),
-    ):
-        plain, said = message(result(outcome)), message(result(outcome, why=why))
-        assert said[0] == plain[0] and len(said[1]) > len(plain[1])
+@pytest.mark.parametrize("message, result, outcome", [
+    (approve_message, ApproveResult, ApproveOutcome.CASE_CHANGED),
+    (reject_message, RejectResult, RejectOutcome.CASE_CHANGED),
+], ids=["approve", "reject"])
+def test_the_operator_is_told_what_changed(message, result, outcome):
+    severity, plain = message(result(outcome))
+    told = {message(result(outcome, why=why)) for why in Ineligible}
+    assert len(told) == len(Ineligible)  # each says something of its own
+    assert all(said[0] == severity and said[1].startswith(plain) for said in told)
