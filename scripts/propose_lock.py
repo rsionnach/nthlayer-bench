@@ -1,0 +1,138 @@
+"""Propose the upgraded uv.lock as a pull request [opensrm-qr1w].
+
+``.github/workflows/lock-refresh.yml`` runs this each week, after
+``uv lock --upgrade``. Dependabot cannot do it: it reads only this repo's
+files, and nthlayer-common is a path source outside them. Decision:
+nthlayer/docs/superpowers/decisions/consumer-lock-refresh.md.
+
+Usage: ``python3 scripts/propose_lock.py``, in a full clone (``fetch-depth: 0``)
+of a clean ``main`` where only uv.lock was changed, with ``git`` and ``gh`` able
+to push and open pull requests. It keeps ONE branch, ``lock-refresh``, and one
+pull request, and replaces what it proposed before. It never merges.
+
+Exit 0: proposed, or uv.lock already holds the newest versions. Exit 1, with the
+reason on stderr, and nothing pushed: another file changed as well, or the
+branch holds a commit that is not this script's (someone is fixing what the
+upgrade broke: merge the pull request, or close it and delete the branch). A
+``git`` or ``gh`` that fails also ends it with 1.
+
+Standard library only: CI runs it on the runner's own python3.
+"""
+from __future__ import annotations
+
+import subprocess
+import sys
+import tomllib
+
+BRANCH = "lock-refresh"
+LOCK = "uv.lock"
+SUBJECT = "chore(deps): refresh uv.lock"  # chore: no release, the wheel has no lock
+TITLE = "Refresh the locked dependencies"
+AUTHOR = "github-actions[bot]"
+EMAIL = "41898282+github-actions[bot]@users.noreply.github.com"
+
+
+class RefusedError(RuntimeError):
+    """The lock cannot be proposed as things stand."""
+
+
+def _run(*command: str) -> str:
+    """The command's output. Its own stderr goes to the job's log."""
+    return subprocess.run(command, check=True, stdout=subprocess.PIPE, text=True).stdout
+
+
+def versions(lock: str) -> dict[str, str]:
+    """Each package's version, or versions where the lock holds several."""
+    found: dict[str, set[str]] = {}
+    for package in tomllib.loads(lock).get("package", []):
+        # A path source has no version when its project computes one.
+        found.setdefault(package["name"], set()).add(package.get("version", "?"))
+    return {name: ", ".join(sorted(held)) for name, held in found.items()}
+
+
+def _line(version: str) -> list[str]:
+    """What a compatible release keeps: X of X.Y.Z, and 0.X of 0.X.Y."""
+    parts = version.split(".")
+    return parts[:2] if parts[0] == "0" else parts[:1]
+
+
+def describe(old: dict[str, str], new: dict[str, str]) -> str:
+    """The pull request's text: what changed, the likeliest to break first."""
+    both = [name for name in sorted(old.keys() & new.keys()) if old[name] != new[name]]
+    breaking = [name for name in both if _line(old[name]) != _line(new[name])]
+    parts = {
+        "May break (a new major, or a new 0.x)": [
+            f"{name} {old[name]} -> {new[name]}" for name in breaking],
+        "Other updates": [
+            f"{name} {old[name]} -> {new[name]}" for name in both if name not in breaking],
+        "Added": [f"{name} {new[name]}" for name in sorted(new.keys() - old.keys())],
+        "Removed": [f"{name} {old[name]}" for name in sorted(old.keys() - new.keys())],
+    }
+    text = [
+        "The newest versions the declared ranges allow, from `uv lock --upgrade`. Only"
+        f" `{LOCK}` changes, so users are not affected: they already get these versions."
+        " CI on this pull request shows whether the suite passes on them.",
+        "If it does not, push the fix to this branch. The weekly job then leaves the"
+        " branch alone until it is merged, or closed and deleted.",
+    ]
+    for heading, lines in parts.items():
+        if lines:
+            text.append(f"**{heading}**\n" + "\n".join(f"- {line}" for line in lines))
+    if not any(parts.values()):
+        text.append("No version changed, only how the lock is written.")
+    return "\n\n".join(text) + "\n"
+
+
+def _branch_head() -> str:
+    """The commit the branch is at on the remote, "" when there is no branch."""
+    listed = _run("git", "ls-remote", "origin", f"refs/heads/{BRANCH}")
+    return listed.split()[0] if listed else ""
+
+
+def _refuse_others_work(head: str) -> None:
+    _run("git", "fetch", "--quiet", "origin", head)
+    # Without merges: GitHub's "Update branch" adds one and changes nothing.
+    log = _run("git", "log", "--no-merges", "--format=%h %ae", f"HEAD..{head}")
+    others = [line for line in log.splitlines() if line.split()[1] != EMAIL]
+    if others:
+        raise RefusedError(f"{BRANCH} holds work that is not this job's: {'; '.join(others)}")
+
+
+def propose() -> str:
+    """Push the branch and open or update its pull request; say what was done."""
+    changed = _run("git", "status", "--porcelain").splitlines()
+    if not changed:
+        return f"{LOCK} already holds the newest versions"
+    if changed != [f" M {LOCK}"]:
+        raise RefusedError(f"more than {LOCK} changed: {'; '.join(changed)}")
+    head = _branch_head()
+    if head:
+        _refuse_others_work(head)
+    with open(LOCK, encoding="utf-8") as lock:
+        body = describe(versions(_run("git", "show", f"HEAD:{LOCK}")), versions(lock.read()))
+    _run("git", "-c", f"user.name={AUTHOR}", "-c", f"user.email={EMAIL}",
+         "commit", "--quiet", "-m", SUBJECT, "--", LOCK)
+    # The lease: refused if someone pushed since the look above. An empty one
+    # means the branch must not exist.
+    _run("git", "push", "--quiet", f"--force-with-lease=refs/heads/{BRANCH}:{head}",
+         "origin", f"HEAD:refs/heads/{BRANCH}")
+    number = _run("gh", "pr", "list", "--head", BRANCH, "--base", "main", "--state", "open",
+                  "--json", "number", "--jq", ".[].number").strip()
+    if number:
+        _run("gh", "pr", "edit", number, "--body", body)
+        return f"updated pull request {number}"
+    return "opened " + _run("gh", "pr", "create", "--head", BRANCH, "--base", "main",
+                            "--title", TITLE, "--body", body).strip()
+
+
+def main() -> int:
+    try:
+        print(propose())
+    except (RefusedError, subprocess.CalledProcessError) as exc:
+        print(f"propose_lock: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

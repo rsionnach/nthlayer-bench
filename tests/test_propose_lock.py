@@ -1,0 +1,290 @@
+"""The weekly lock refresh: scripts/propose_lock.py and its workflow [opensrm-qr1w].
+
+The script runs as CI runs it, in a clone of a real (local) remote. Only ``gh``
+is a stand-in: it records its arguments and answers ``pr list``. The locks are
+cut down from uv's own; ``test_it_reads_the_lock_uv_writes`` holds the script to
+the real one.
+"""
+from __future__ import annotations
+
+import importlib.util
+import json
+import os
+import subprocess
+import sys
+import tomllib
+from pathlib import Path
+
+import pytest
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = ROOT / "scripts" / "propose_lock.py"
+WORKFLOWS = ROOT / ".github" / "workflows"
+
+GH = """#!{python}
+import json, sys
+with open({calls!r}, "a") as calls:
+    calls.write(json.dumps(sys.argv[1:]) + "\\n")
+if sys.argv[1:3] == ["pr", "list"]:
+    print({number!r})
+if sys.argv[1:3] == ["pr", "create"]:
+    print("https://github.com/o/r/pull/7")
+"""
+
+
+def _load():
+    spec = importlib.util.spec_from_file_location("propose_lock", SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+proposer = _load()
+
+
+def lock(**packages: str) -> str:
+    return "version = 1\n" + "".join(
+        f'\n[[package]]\nname = "{name}"\nversion = "{version}"\n'
+        'source = { registry = "https://pypi.org/simple" }\n'
+        for name, version in packages.items())
+
+
+class Repo:
+    """A clone of a remote whose main holds a lock, and a stand-in for gh."""
+
+    def __init__(self, tmp_path: Path) -> None:
+        self.remote, self.clone = tmp_path / "remote.git", tmp_path / "clone"
+        self.calls, self.bin = tmp_path / "calls", tmp_path / "bin"
+        self.bin.mkdir()
+        self.pull_request("")
+        self.env = {
+            **os.environ, "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}",
+            # Neither the developer's git settings nor an identity of theirs.
+            "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull,
+        }
+        subprocess.run(["git", "init", "-q", "--bare", "-b", "main", self.remote], check=True)
+        subprocess.run(["git", "clone", "-q", self.remote, self.clone], check=True,
+                       capture_output=True)
+        self.git("checkout", "-q", "-B", "main")
+        self.commit(lock(textual="8.2.4", rich="14.3.4"), "one@example.com")
+        self.git("push", "-q", "origin", "main")
+
+    def pull_request(self, number: str) -> None:
+        gh = self.bin / "gh"
+        gh.write_text(GH.format(python=sys.executable, calls=str(self.calls), number=number))
+        gh.chmod(0o755)
+
+    def git(self, *args: str) -> str:
+        return subprocess.run(["git", *args], cwd=self.clone, env=self.env, check=True,
+                              capture_output=True, text=True).stdout.strip()
+
+    def commit(self, text: str, email: str, name: str = "uv.lock") -> None:
+        (self.clone / name).write_text(text)
+        self.git("add", name)
+        self.git("-c", "user.name=x", "-c", f"user.email={email}", "commit", "-qm", "x")
+
+    def upgrade(self, **packages: str) -> None:
+        (self.clone / "uv.lock").write_text(lock(**packages))
+
+    def propose(self) -> subprocess.CompletedProcess:
+        self.calls.unlink(missing_ok=True)
+        done = subprocess.run([sys.executable, SCRIPT], cwd=self.clone, env=self.env,
+                              capture_output=True, text=True, check=False)
+        # Each weekly run starts from a fresh checkout of main.
+        self.git("checkout", "-qf", "-B", "main", "origin/main")
+        return done
+
+    def asked(self) -> list[list[str]]:
+        if not self.calls.exists():
+            return []
+        return [json.loads(line) for line in self.calls.read_text().splitlines()]
+
+    def branch(self) -> str:
+        """The proposed branch's commit on the remote, "" when there is none."""
+        return self.git("ls-remote", "origin", "refs/heads/lock-refresh").partition("\t")[0]
+
+
+@pytest.fixture
+def repo(tmp_path) -> Repo:
+    return Repo(tmp_path)
+
+
+def test_an_upgraded_lock_becomes_one_pull_request(repo):
+    repo.upgrade(textual="8.2.8", rich="15.0.0")
+    main = repo.git("ls-remote", "origin", "refs/heads/main")
+    assert repo.propose().returncode == 0
+    repo.git("fetch", "-q", "origin")
+    assert repo.git("diff", "--name-only", "main", "origin/lock-refresh") == "uv.lock"
+    assert repo.git("show", "origin/lock-refresh:uv.lock") == lock(
+        textual="8.2.8", rich="15.0.0").strip()
+    assert repo.git("rev-parse", "origin/lock-refresh^") == repo.git("rev-parse", "main")
+    # A chore: a feat or a fix would release a wheel that is no different.
+    assert repo.git("log", "-1", "--format=%s", "origin/lock-refresh").startswith("chore(deps): ")
+    assert repo.git("ls-remote", "origin", "refs/heads/main") == main
+    _, create = repo.asked()
+    assert create[:6] == ["pr", "create", "--head", "lock-refresh", "--base", "main"]
+
+
+def test_an_open_pull_request_is_updated_not_joined_by_another(repo):
+    repo.upgrade(textual="8.2.6", rich="14.3.4")
+    assert repo.propose().returncode == 0
+    first = repo.branch()
+    repo.pull_request("7")
+    repo.upgrade(textual="8.2.8", rich="14.3.4")
+    assert repo.propose().returncode == 0
+    listed, edited = repo.asked()
+    assert listed[:8] == ["pr", "list", "--head", "lock-refresh", "--base", "main",
+                          "--state", "open"]
+    assert edited[:4] == ["pr", "edit", "7", "--body"]
+    repo.git("fetch", "-q", "origin")
+    # Rebuilt on main, not stacked on what was proposed before.
+    assert repo.branch() != first
+    assert repo.git("rev-list", "--count", "main..origin/lock-refresh") == "1"
+
+
+def test_a_merged_branch_does_not_stop_the_next_one(repo):
+    repo.upgrade(textual="8.2.6", rich="14.3.4")
+    assert repo.propose().returncode == 0
+    repo.git("fetch", "-q", "origin")
+    repo.git("-c", "user.name=x", "-c", "user.email=one@example.com",
+             "merge", "-q", "--no-ff", "-m", "merge", "origin/lock-refresh")
+    repo.git("push", "-q", "origin", "main")
+    repo.upgrade(textual="8.2.8", rich="14.3.4")
+    assert repo.propose().returncode == 0
+
+
+def test_a_current_lock_proposes_nothing(repo):
+    assert repo.propose().returncode == 0
+    assert (repo.asked(), repo.branch()) == ([], "")
+
+
+def test_a_fix_someone_pushed_is_not_overwritten(repo):
+    repo.upgrade(textual="8.2.6", rich="14.3.4")
+    assert repo.propose().returncode == 0
+    repo.git("fetch", "-q", "origin")
+    repo.git("checkout", "-q", "--detach", "origin/lock-refresh")
+    repo.commit("fixed", "one@example.com", name="fix.py")
+    repo.git("push", "-q", "origin", "HEAD:lock-refresh")
+    theirs = repo.branch()
+    repo.git("checkout", "-q", "main")
+    repo.upgrade(textual="8.2.8", rich="14.3.4")
+    assert repo.propose().returncode == 1
+    assert (repo.asked(), repo.branch()) == ([], theirs)
+
+
+def test_updating_the_branch_from_main_is_not_someones_work(repo):
+    repo.upgrade(textual="8.2.6", rich="14.3.4")
+    assert repo.propose().returncode == 0
+    repo.commit("more", "one@example.com", name="more.py")
+    repo.git("push", "-q", "origin", "main")
+    repo.git("fetch", "-q", "origin")
+    repo.git("checkout", "-q", "--detach", "origin/lock-refresh")
+    repo.git("-c", "user.name=x", "-c", "user.email=one@example.com",
+             "merge", "-q", "--no-ff", "-m", "update", "main")
+    repo.git("push", "-q", "origin", "HEAD:lock-refresh")
+    repo.git("checkout", "-q", "main")
+    repo.upgrade(textual="8.2.8", rich="14.3.4")
+    assert repo.propose().returncode == 0
+
+
+def test_a_push_that_came_in_between_is_not_overwritten(repo, monkeypatch):
+    """The look at the branch says there is none; by the push there is one."""
+    repo.git("push", "-q", "origin", "HEAD:refs/heads/lock-refresh")
+    theirs = repo.branch()
+    repo.upgrade(textual="8.2.8", rich="14.3.4")
+    monkeypatch.chdir(repo.clone)
+    monkeypatch.setattr(proposer, "_branch_head", lambda: "")
+    with pytest.raises(subprocess.CalledProcessError):
+        proposer.propose()
+    assert (repo.asked(), repo.branch()) == ([], theirs)
+
+
+def test_another_changed_file_is_refused(repo):
+    repo.upgrade(textual="8.2.8", rich="14.3.4")
+    (repo.clone / "stray.py").write_text("x")
+    assert repo.propose().returncode == 1
+    assert (repo.asked(), repo.branch()) == ([], "")
+
+
+def test_a_gh_that_fails_is_a_failed_run(repo):
+    (repo.bin / "gh").write_text("#!/bin/sh\nexit 4\n")
+    repo.upgrade(textual="8.2.8", rich="14.3.4")
+    assert repo.propose().returncode == 1
+
+
+def test_the_body_puts_what_may_break_first():
+    old = {"a": "1.2.3", "b": "0.4.1", "c": "0.4.1", "d": "2.0", "gone": "1.0", "same": "1.0"}
+    new = {"a": "1.9.0", "b": "0.5.0", "c": "0.4.2", "d": "3.0", "new": "0.1", "same": "1.0"}
+    lines = [line for line in proposer.describe(old, new).splitlines()
+             if line.startswith(("- ", "**"))]
+    assert lines == [
+        "**May break (a new major, or a new 0.x)**", "- b 0.4.1 -> 0.5.0", "- d 2.0 -> 3.0",
+        "**Other updates**", "- a 1.2.3 -> 1.9.0", "- c 0.4.1 -> 0.4.2",
+        "**Added**", "- new 0.1", "**Removed**", "- gone 1.0",
+    ]
+
+
+def test_it_reads_the_lock_uv_writes():
+    text = (ROOT / "uv.lock").read_text(encoding="utf-8")
+    held = proposer.versions(text)
+    assert held.keys() == {package["name"] for package in tomllib.loads(text)["package"]}
+    assert {"nthlayer-common", "textual", "httpx"} <= held.keys()
+    # A lock may hold one package twice, for two platforms or Pythons.
+    assert proposer.versions(lock(a="1.0") + lock(a="2.0").replace("version = 1\n", "")) == {
+        "a": "1.0, 2.0"}
+
+
+def _workflow() -> dict:
+    return yaml.safe_load((WORKFLOWS / "lock-refresh.yml").read_text(encoding="utf-8"))
+
+
+def _position(steps: list[dict], key: str, text: str) -> int:
+    (at,) = [i for i, step in enumerate(steps) if text in step.get(key, "")]
+    return at
+
+
+def test_the_token_exists_only_after_the_upgrade():
+    (job,) = _workflow()["jobs"].values()
+    steps = job["steps"]
+    upgrade = _position(steps, "run", "uv lock")
+    token = _position(steps, "uses", "actions/create-github-app-token")
+    propose = _position(steps, "run", "scripts/propose_lock.py")
+    assert upgrade < token < propose == len(steps) - 1
+    # --no-build: no package's own code runs while the lock is resolved.
+    assert steps[upgrade]["run"] == "uv lock --upgrade --no-build"
+    checkouts = [s["with"] for s in steps if "actions/checkout" in s.get("uses", "")]
+    assert [c["persist-credentials"] for c in checkouts] == [False, False]
+    assert _workflow()["permissions"] == {"contents": "read"}
+    # With GITHUB_TOKEN the pull request would open without CI.
+    assert steps[propose]["env"] == {"GH_TOKEN": "${{ steps.app-token.outputs.token }}"}
+
+
+def test_the_upgrade_starts_from_the_whole_of_main_and_common_at_the_floor():
+    (job,) = _workflow()["jobs"].values()
+    ci = yaml.safe_load((WORKFLOWS / "ci.yml").read_text(encoding="utf-8"))
+    (floor,) = [s for s in job["steps"] if s.get("id") == "floor"]
+    assert floor in ci["jobs"]["test"]["steps"]
+    bench, common = [s["with"] for s in job["steps"] if "actions/checkout" in s.get("uses", "")]
+    assert (bench["ref"], bench["fetch-depth"]) == ("main", 0)
+    assert common["ref"] == "${{ steps.floor.outputs.ref }}"
+
+
+def test_nothing_hides_a_failed_refresh():
+    workflow = _workflow()
+    # PyYAML reads the key `on` as True.
+    assert set(workflow[True]) == {"schedule", "workflow_dispatch"}
+    (job,) = workflow["jobs"].values()
+    for part in (job, *job["steps"]):
+        assert "continue-on-error" not in part and "if" not in part
+
+
+def test_dependabot_is_not_asked_for_what_it_cannot_read():
+    config = yaml.safe_load((ROOT / ".github" / "dependabot.yml").read_text(encoding="utf-8"))
+    assert [entry["package-ecosystem"] for entry in config["updates"]] == ["github-actions"]
+
+
+def test_the_lint_rules_are_named():
+    """Ruff's default set changes between versions; a refresh must not change ours."""
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    assert project["tool"]["ruff"]["lint"]["select"] == ["E4", "E7", "E9", "F"]
