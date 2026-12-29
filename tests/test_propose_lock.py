@@ -27,7 +27,7 @@ import json, sys
 with open({calls!r}, "a") as calls:
     calls.write(json.dumps(sys.argv[1:]) + "\\n")
 if sys.argv[1:3] == ["pr", "list"]:
-    print({number!r})
+    print({listed!r})
 if sys.argv[1:3] == ["pr", "create"]:
     print("https://github.com/o/r/pull/7")
 """
@@ -57,7 +57,7 @@ class Repo:
         self.remote, self.clone = tmp_path / "remote.git", tmp_path / "clone"
         self.calls, self.bin = tmp_path / "calls", tmp_path / "bin"
         self.bin.mkdir()
-        self.pull_request("")
+        self.pull_requests()
         self.env = {
             **os.environ, "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}",
             # Neither the developer's git settings nor an identity of theirs.
@@ -70,9 +70,12 @@ class Repo:
         self.commit(lock(textual="8.2.4", rich="14.3.4"), "one@example.com")
         self.git("push", "-q", "origin", "main")
 
-    def pull_request(self, number: str) -> None:
+    def pull_requests(self, *numbers: int, forks: tuple[int, ...] = ()) -> None:
+        """The open ones for the branch's name, as `gh pr list --json` prints them."""
+        listed = json.dumps([{"isCrossRepository": number in forks, "number": number}
+                             for number in (*forks, *numbers)])
         gh = self.bin / "gh"
-        gh.write_text(GH.format(python=sys.executable, calls=str(self.calls), number=number))
+        gh.write_text(GH.format(python=sys.executable, calls=str(self.calls), listed=listed))
         gh.chmod(0o755)
 
     def git(self, *args: str) -> str:
@@ -132,7 +135,7 @@ def test_an_open_pull_request_is_updated_not_joined_by_another(repo):
     repo.upgrade(textual="8.2.6", rich="14.3.4")
     assert repo.propose().returncode == 0
     first = repo.branch()
-    repo.pull_request("7")
+    repo.pull_requests(7, forks=(99,))
     repo.upgrade(textual="8.2.8", rich="14.3.4")
     assert repo.propose().returncode == 0
     listed, edited = repo.asked()
@@ -168,12 +171,55 @@ def test_a_fix_someone_pushed_is_not_overwritten(repo):
     repo.git("fetch", "-q", "origin")
     repo.git("checkout", "-q", "--detach", "origin/lock-refresh")
     repo.commit("fixed", "one@example.com", name="fix.py")
-    repo.git("push", "-q", "origin", "HEAD:lock-refresh")
+    assert_kept(repo)
+    # Once merged (squashed, even) or closed, GitHub has it and the job goes on.
+    repo.pull_requests()
+    repo.upgrade(textual="8.2.8", rich="14.3.4")
+    assert repo.propose().returncode == 0
+
+
+def test_a_fix_amended_into_the_jobs_commit_is_not_overwritten(repo):
+    """An amend keeps the author, so only the committer tells."""
+    repo.upgrade(textual="8.2.6", rich="14.3.4")
+    assert repo.propose().returncode == 0
+    repo.git("fetch", "-q", "origin")
+    repo.git("checkout", "-q", "--detach", "origin/lock-refresh")
+    (repo.clone / "uv.lock").write_text(lock(textual="8.2.5", rich="14.3.4"))
+    repo.git("-c", "user.name=x", "-c", "user.email=one@example.com",
+             "commit", "-q", "-a", "--amend", "--no-edit")
+    assert_kept(repo)
+
+
+def test_a_fix_made_in_a_merge_is_not_overwritten(repo):
+    repo.upgrade(textual="8.2.6", rich="14.3.4")
+    assert repo.propose().returncode == 0
+    repo.commit("more", "one@example.com", name="more.py")
+    repo.git("push", "-q", "origin", "main")
+    repo.git("fetch", "-q", "origin")
+    repo.git("checkout", "-q", "--detach", "origin/lock-refresh")
+    repo.git("-c", "user.name=x", "-c", "user.email=x@example.com",
+             "merge", "-q", "--no-ff", "--no-commit", "main")
+    repo.commit("fixed", "one@example.com", name="fix.py")
+    assert_kept(repo)
+
+
+def assert_kept(repo: Repo) -> None:
+    """Push HEAD to the open pull request; the next run must leave it as it is."""
+    repo.git("push", "-qf", "origin", "HEAD:lock-refresh")
+    repo.pull_requests(7)
     theirs = repo.branch()
     repo.git("checkout", "-q", "main")
     repo.upgrade(textual="8.2.8", rich="14.3.4")
     assert repo.propose().returncode == 1
-    assert (repo.asked(), repo.branch()) == ([], theirs)
+    assert repo.branch() == theirs
+    assert [call[:2] for call in repo.asked()] == [["pr", "list"]]
+
+
+def test_a_forks_pull_request_of_that_name_is_not_ours(repo):
+    repo.pull_requests(forks=(99,))
+    repo.upgrade(textual="8.2.8", rich="14.3.4")
+    assert repo.propose().returncode == 0
+    assert [call[:2] for call in repo.asked()] == [["pr", "list"], ["pr", "create"]]
 
 
 def test_updating_the_branch_from_main_is_not_someones_work(repo):
@@ -186,6 +232,7 @@ def test_updating_the_branch_from_main_is_not_someones_work(repo):
     repo.git("-c", "user.name=x", "-c", "user.email=one@example.com",
              "merge", "-q", "--no-ff", "-m", "update", "main")
     repo.git("push", "-q", "origin", "HEAD:lock-refresh")
+    repo.pull_requests(7)
     repo.git("checkout", "-q", "main")
     repo.upgrade(textual="8.2.8", rich="14.3.4")
     assert repo.propose().returncode == 0
@@ -198,6 +245,7 @@ def test_a_push_that_came_in_between_is_not_overwritten(repo, monkeypatch):
     repo.upgrade(textual="8.2.8", rich="14.3.4")
     monkeypatch.chdir(repo.clone)
     monkeypatch.setattr(proposer, "_branch_head", lambda: "")
+    monkeypatch.setattr(proposer, "_open_pull_request", lambda: "")
     with pytest.raises(subprocess.CalledProcessError):
         proposer.propose()
     assert (repo.asked(), repo.branch()) == ([], theirs)
@@ -226,6 +274,15 @@ def test_the_body_puts_what_may_break_first():
         "**Other updates**", "- a 1.2.3 -> 1.9.0", "- c 0.4.1 -> 0.4.2",
         "**Added**", "- new 0.1", "**Removed**", "- gone 1.0",
     ]
+
+
+def test_one_of_several_versions_moving_a_major_may_break():
+    def kinds(before, after):
+        said = proposer.describe({"a": before}, {"a": after})
+        return [line[:9] for line in said.splitlines() if line.startswith("**")]
+
+    assert kinds("1.0, 2.0", "1.0, 3.0") == kinds("2.5", "2.5, 3.0") == ["**May bre"]
+    assert kinds("1.0, 2.0", "1.1, 2.0") == ["**Other u"]
 
 
 def test_the_body_names_only_the_kinds_of_change_there_are():

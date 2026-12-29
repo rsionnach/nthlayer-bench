@@ -69,9 +69,9 @@ Ecosystem testing conventions: [../nthlayer/docs/testing.md](../nthlayer/docs/te
   one pull request, "Refresh the locked dependencies", on the branch
   `lock-refresh` (`scripts/propose_lock.py`). Nothing merges it by itself:
   majors come along. If CI is red on it, push the fix to that branch; the
-  job then fails rather than overwrite it, until the pull request is
-  merged, or closed and its branch deleted. It never moves the
-  nthlayer-common floor (CLAUDE.md rule 11).
+  job then fails rather than overwrite it, for as long as the pull
+  request is open. It never moves the nthlayer-common floor (CLAUDE.md
+  rule 11).
 - **GitHub Actions:** Dependabot (`.github/dependabot.yml`), Mondays.
   `.github/workflows/dependabot-automerge.yml` enables auto-merge for a
   patch update; anything more needs a review.

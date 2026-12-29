@@ -11,15 +11,16 @@ to push and open pull requests. It keeps ONE branch, ``lock-refresh``, and one
 pull request, and replaces what it proposed before. It never merges.
 
 Exit 0: proposed, or uv.lock already holds the newest versions. Exit 1, with the
-reason on stderr, and nothing pushed: another file changed as well, or the
-branch holds a commit that is not this script's (someone is fixing what the
-upgrade broke: merge the pull request, or close it and delete the branch). A
-``git`` or ``gh`` that fails also ends it with 1.
+reason on stderr, and nothing pushed: another file changed as well, or the open
+pull request holds work that is not this script's (someone is fixing what the
+upgrade broke: merge or close it). A ``git`` or ``gh`` that fails also ends it
+with 1.
 
 Standard library only: CI runs it on the runner's own python3.
 """
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
 import tomllib
@@ -50,16 +51,16 @@ def versions(lock: str) -> dict[str, str]:
     return {name: ", ".join(sorted(held)) for name, held in found.items()}
 
 
-def _line(version: str) -> list[str]:
-    """What a compatible release keeps: X of X.Y.Z, and 0.X of 0.X.Y."""
-    parts = version.split(".")
-    return parts[:2] if parts[0] == "0" else parts[:1]
+def _lines(held: str) -> set[tuple[str, ...]]:
+    """What a compatible release keeps of each version: X of X.Y.Z, 0.X of 0.X.Y."""
+    parts = [version.split(".") for version in held.split(", ")]
+    return {tuple(part[:2] if part[0] == "0" else part[:1]) for part in parts}
 
 
 def describe(old: dict[str, str], new: dict[str, str]) -> str:
     """The pull request's text: what changed, the likeliest to break first."""
     both = [name for name in sorted(old.keys() & new.keys()) if old[name] != new[name]]
-    breaking = [name for name in both if _line(old[name]) != _line(new[name])]
+    breaking = [name for name in both if _lines(old[name]) != _lines(new[name])]
     parts = {
         "May break (a new major, or a new 0.x)": [
             f"{name} {old[name]} -> {new[name]}" for name in breaking],
@@ -73,7 +74,7 @@ def describe(old: dict[str, str], new: dict[str, str]) -> str:
         f" `{LOCK}` changes, so users are not affected: they already get these versions."
         " CI on this pull request shows whether the suite passes on them.",
         "If it does not, push the fix to this branch. The weekly job then leaves the"
-        " branch alone until it is merged, or closed and deleted.",
+        " branch alone for as long as this pull request is open.",
     ]
     for heading, lines in parts.items():
         if lines:
@@ -89,11 +90,27 @@ def _branch_head() -> str:
     return listed.split()[0] if listed else ""
 
 
+def _open_pull_request() -> str:
+    """The number of this repo's own open pull request, "" when there is none."""
+    listed = json.loads(_run("gh", "pr", "list", "--head", BRANCH, "--base", "main",
+                             "--state", "open", "--json", "number,isCrossRepository"))
+    # gh matches the branch's name only, and a fork may have one of that name.
+    return next((str(row["number"]) for row in listed if not row["isCrossRepository"]), "")
+
+
 def _refuse_others_work(head: str) -> None:
+    """Refuse to replace what someone added to the open pull request.
+
+    Only an open one: GitHub keeps the commits of a merged or closed one.
+    """
     _run("git", "fetch", "--quiet", "origin", head)
-    # Without merges: GitHub's "Update branch" adds one and changes nothing.
-    log = _run("git", "log", "--no-merges", "--format=%h %ae", f"HEAD..{head}")
-    others = [line for line in log.splitlines() if line.split()[1] != EMAIL]
+    # Without merges: GitHub's "Update branch" adds one. The committer as well:
+    # amending the job's commit keeps its author.
+    log = _run("git", "log", "--no-merges", "--format=%h %ae %ce", f"HEAD..{head}")
+    others = [line for line in log.splitlines() if line.split()[1:] != [EMAIL, EMAIL]]
+    # And what a merge itself changed.
+    others += [name for name in _run(
+        "git", "diff", "--name-only", f"HEAD...{head}").splitlines() if name != LOCK]
     if others:
         raise RefusedError(f"{BRANCH} holds work that is not this job's: {'; '.join(others)}")
 
@@ -105,8 +122,8 @@ def propose() -> str:
         return f"{LOCK} already holds the newest versions"
     if changed != [f" M {LOCK}"]:
         raise RefusedError(f"more than {LOCK} changed: {'; '.join(changed)}")
-    head = _branch_head()
-    if head:
+    head, number = _branch_head(), _open_pull_request()
+    if head and number:
         _refuse_others_work(head)
     with open(LOCK, encoding="utf-8") as lock:
         body = describe(versions(_run("git", "show", f"HEAD:{LOCK}")), versions(lock.read()))
@@ -116,8 +133,6 @@ def propose() -> str:
     # means the branch must not exist.
     _run("git", "push", "--quiet", f"--force-with-lease=refs/heads/{BRANCH}:{head}",
          "origin", f"HEAD:refs/heads/{BRANCH}")
-    number = _run("gh", "pr", "list", "--head", BRANCH, "--base", "main", "--state", "open",
-                  "--json", "number", "--jq", ".[].number").strip()
     if number:
         _run("gh", "pr", "edit", number, "--body", body)
         return f"updated pull request {number}"
