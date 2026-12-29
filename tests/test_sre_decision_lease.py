@@ -263,7 +263,9 @@ class TestTheCaseCannotBeRead:
         bench = core.bench("1")
         approval = await an_approval(bench)
         bench.before["get_case"] = asyncio.Event()
-        assert (await approve_once(bench, *approval)).outcome is ApproveOutcome.UNREACHABLE
+        async with asyncio.timeout(10):
+            result = await approve_once(bench, *approval)
+        assert result.outcome is ApproveOutcome.UNREACHABLE
         assert writes(core) == [] and core.leases == {}
 
 
@@ -302,7 +304,8 @@ class TestDecideOnce:
         monkeypatch.setattr(decision_lease, "RELEASE_SECONDS", 0.01)
         bench = DecidingCore().bench("1")
         bench.before["release_named_lease"] = asyncio.Event()
-        assert await self._decide(bench, write=answering("written")) == "written"
+        async with asyncio.timeout(10):
+            assert await self._decide(bench, write=answering("written")) == "written"
 
     async def test_a_write_cut_off_keeps_the_lease(self):
         """The write may still land, so no one else decides until it runs out."""
@@ -318,6 +321,7 @@ class TestDecideOnce:
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
+        core.now = decision_lease.LEASE_SECONDS - 1
         assert core.live_holder(LEASE_NAME) is not None
 
     async def test_what_was_not_sent_is_logged_on_one_line(self, caplog):
