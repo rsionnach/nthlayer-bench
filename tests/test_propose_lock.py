@@ -29,6 +29,8 @@ with open({calls!r}, "a") as calls:
 if sys.argv[1:3] == ["pr", "list"]:
     print({listed!r})
 if sys.argv[1:3] == ["pr", "create"]:
+    if {create_fails!r}:
+        sys.exit("HTTP 502")
     print("https://github.com/o/r/pull/7")
 """
 
@@ -58,24 +60,28 @@ class Repo:
         self.calls, self.bin = tmp_path / "calls", tmp_path / "bin"
         self.bin.mkdir()
         self.pull_requests()
+        # None of the caller's GIT_*: git sets GIT_DIR for a hook and for
+        # `rebase --exec`, and with it these tests pushed the real repo's main.
         self.env = {
-            **os.environ, "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}",
-            # Neither the developer's git settings nor an identity of theirs.
+            **{name: value for name, value in os.environ.items() if not name.startswith("GIT_")},
+            "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}",
             "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull,
         }
-        subprocess.run(["git", "init", "-q", "--bare", "-b", "main", self.remote], check=True)
-        subprocess.run(["git", "clone", "-q", self.remote, self.clone], check=True,
-                       capture_output=True)
+        self.clone.mkdir()
+        self.git("init", "-q", "--bare", "-b", "main", str(self.remote))
+        self.git("clone", "-q", str(self.remote), ".")
         self.git("checkout", "-q", "-B", "main")
         self.commit(lock(textual="8.2.4", rich="14.3.4"), "one@example.com")
         self.git("push", "-q", "origin", "main")
 
-    def pull_requests(self, *numbers: int, forks: tuple[int, ...] = ()) -> None:
+    def pull_requests(self, *numbers: int, forks: tuple[int, ...] = (),
+                      create_fails: bool = False) -> None:
         """The open ones for the branch's name, as `gh pr list --json` prints them."""
         listed = json.dumps([{"isCrossRepository": number in forks, "number": number}
                              for number in (*forks, *numbers)])
         gh = self.bin / "gh"
-        gh.write_text(GH.format(python=sys.executable, calls=str(self.calls), listed=listed))
+        gh.write_text(GH.format(python=sys.executable, calls=str(self.calls), listed=listed,
+                                create_fails=create_fails))
         gh.chmod(0o755)
 
     def git(self, *args: str) -> str:
@@ -111,6 +117,22 @@ class Repo:
 @pytest.fixture
 def repo(tmp_path) -> Repo:
     return Repo(tmp_path)
+
+
+def test_these_tests_stay_out_of_the_callers_repo(tmp_path, monkeypatch):
+    """What a git hook would hand them, pointing at a repo that must stay empty."""
+    theirs = tmp_path / "theirs"
+    subprocess.run(["git", "init", "-q", theirs], check=True)
+    before = sorted(theirs.rglob("*"))
+    for name, value in {"GIT_DIR": theirs / ".git", "GIT_WORK_TREE": theirs,
+                        "GIT_INDEX_FILE": theirs / ".git" / "index"}.items():
+        monkeypatch.setenv(name, str(value))
+    (tmp_path / "ours").mkdir()
+    repo = Repo(tmp_path / "ours")
+    repo.upgrade(textual="8.2.8", rich="14.3.4")
+    assert repo.propose().returncode == 0
+    assert repo.branch()
+    assert sorted(theirs.rglob("*")) == before
 
 
 def test_an_upgraded_lock_becomes_one_pull_request(repo):
@@ -165,7 +187,40 @@ def test_a_merged_branch_does_not_stop_the_next_one(repo):
 
 def test_a_current_lock_proposes_nothing(repo):
     assert repo.propose().returncode == 0
-    assert (repo.asked(), repo.branch()) == ([], "")
+    assert ([call[:2] for call in repo.asked()], repo.branch()) == ([["pr", "list"]], "")
+
+
+def test_an_open_pull_request_with_nothing_left_to_propose_is_reported(repo):
+    """Main was refreshed by hand, or the release it proposes was withdrawn."""
+    repo.pull_requests(7)
+    assert repo.propose().returncode == 1
+    assert [call[:2] for call in repo.asked()] == [["pr", "list"]]
+
+
+def test_the_same_proposal_is_not_pushed_again(repo):
+    repo.upgrade(textual="8.2.8", rich="14.3.4")
+    assert repo.propose().returncode == 0
+    first = repo.branch()
+    # As a run a week later: the same content would make another commit.
+    repo.env |= {"GIT_AUTHOR_DATE": "2030-01-01T00:00:00Z",
+                 "GIT_COMMITTER_DATE": "2030-01-01T00:00:00Z"}
+    repo.pull_requests(7)
+    repo.upgrade(textual="8.2.8", rich="14.3.4")
+    assert repo.propose().returncode == 0
+    assert repo.branch() == first
+    assert [call[:2] for call in repo.asked()] == [["pr", "list"], ["pr", "edit"]]
+
+
+def test_a_run_that_only_pushed_is_finished_by_the_next(repo):
+    repo.pull_requests(create_fails=True)
+    repo.upgrade(textual="8.2.8", rich="14.3.4")
+    assert repo.propose().returncode == 1
+    pushed = repo.branch()
+    assert pushed
+    repo.pull_requests()
+    repo.upgrade(textual="8.2.8", rich="14.3.4")
+    assert repo.propose().returncode == 0
+    assert [call[:2] for call in repo.asked()] == [["pr", "list"], ["pr", "create"]]
 
 
 def test_a_fix_someone_pushed_is_not_overwritten(repo):
@@ -175,8 +230,12 @@ def test_a_fix_someone_pushed_is_not_overwritten(repo):
     repo.git("checkout", "-q", "--detach", "origin/lock-refresh")
     repo.commit("fixed", "one@example.com", name="fix.py")
     assert_kept(repo)
-    # Once merged (squashed, even) or closed, GitHub has it and the job goes on.
+    # Without a pull request, nothing else would hold it.
     repo.pull_requests()
+    repo.upgrade(textual="8.2.8", rich="14.3.4")
+    assert repo.propose().returncode == 1
+    # Once merged (squashed, even) or closed, GitHub has it and the job goes on.
+    repo.git("push", "-q", "origin", "origin/lock-refresh:refs/pull/7/head")
     repo.upgrade(textual="8.2.8", rich="14.3.4")
     assert repo.propose().returncode == 0
 
@@ -252,6 +311,9 @@ def test_a_push_that_came_in_between_is_not_overwritten(repo, monkeypatch):
     theirs = repo.branch()
     repo.upgrade(textual="8.2.8", rich="14.3.4")
     monkeypatch.chdir(repo.clone)
+    # In this process, so with the clone's environment, not the caller's.
+    for name in [name for name in os.environ if name.startswith("GIT_")]:
+        monkeypatch.delenv(name)
     monkeypatch.setattr(proposer, "_branch_head", lambda: "")
     monkeypatch.setattr(proposer, "_open_pull_request", lambda: "")
     with pytest.raises(subprocess.CalledProcessError):
@@ -263,7 +325,7 @@ def test_another_changed_file_is_refused(repo):
     repo.upgrade(textual="8.2.8", rich="14.3.4")
     (repo.clone / "stray.py").write_text("x")
     assert repo.propose().returncode == 1
-    assert (repo.asked(), repo.branch()) == ([], "")
+    assert ([call[:2] for call in repo.asked()], repo.branch()) == ([["pr", "list"]], "")
 
 
 def test_a_gh_that_fails_is_a_failed_run(repo):

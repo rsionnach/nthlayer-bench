@@ -11,10 +11,11 @@ to push and open pull requests. It keeps ONE branch, ``lock-refresh``, and one
 pull request, and replaces what it proposed before. It never merges.
 
 Exit 0: proposed, or uv.lock already holds the newest versions. Exit 1, with the
-reason on stderr, and nothing pushed: another file changed as well, or the open
-pull request holds work that is not this script's (someone is fixing what the
-upgrade broke: merge or close it). A ``git`` or ``gh`` that fails also ends it
-with 1.
+reason on stderr, and nothing pushed: another file changed as well; the branch
+holds work that is not this script's (someone is fixing what the upgrade broke:
+merge or close the pull request); or the open pull request has nothing left to
+propose. A ``git`` or ``gh`` that fails also ends it with 1; the next run picks
+up where it stopped.
 
 Standard library only: CI runs it on the runner's own python3.
 """
@@ -98,12 +99,13 @@ def _open_pull_request() -> str:
     return next((str(row["number"]) for row in listed if not row["isCrossRepository"]), "")
 
 
-def _refuse_others_work(head: str) -> None:
-    """Refuse to replace what someone added to the open pull request.
+def _contents(commit: str) -> str:
+    """A commit's files and the commit it was made on."""
+    return _run("git", "rev-parse", f"{commit}^{{tree}}", f"{commit}^")
 
-    Only an open one: GitHub keeps the commits of a merged or closed one.
-    """
-    _run("git", "fetch", "--quiet", "origin", head)
+
+def _refuse_others_work(head: str) -> None:
+    """Refuse to replace a branch that holds what someone else added."""
     # The committer, not the author: amending the job's commit keeps its author.
     log = _run("git", "log", "--no-merges", "--format=%h %ce", f"HEAD..{head}")
     others = [line for line in log.splitlines() if line.split()[1] != EMAIL]
@@ -112,27 +114,37 @@ def _refuse_others_work(head: str) -> None:
     others += _run("git", "log", "--merges", "--remerge-diff", "--name-only", "--format=",
                    f"HEAD..{head}").split()
     if others:
-        raise RefusedError(f"{BRANCH} holds work that is not this job's: {'; '.join(others)}")
+        raise RefusedError(f"{BRANCH} holds work that is not this job's (a rebase counts as"
+                           f" such): {'; '.join(others)}")
 
 
 def propose() -> str:
     """Push the branch and open or update its pull request; say what was done."""
     changed = _run("git", "status", "--porcelain").splitlines()
+    number = _open_pull_request()
     if not changed:
+        if number:
+            raise RefusedError(f"main already holds the newest versions: close {number}")
         return f"{LOCK} already holds the newest versions"
     if changed != [f" M {LOCK}"]:
         raise RefusedError(f"more than {LOCK} changed: {'; '.join(changed)}")
-    head, number = _branch_head(), _open_pull_request()
-    if number:
-        _refuse_others_work(head)
+    head = _branch_head()
+    if head:
+        _run("git", "fetch", "--quiet", "origin", head)
+        # GitHub keeps what a merged or closed pull request held when it ended.
+        kept = _run("git", "ls-remote", "origin", "refs/pull/*/head")
+        if number or head not in kept:
+            _refuse_others_work(head)
     with open(LOCK, encoding="utf-8") as lock:
         body = describe(versions(_run("git", "show", f"HEAD:{LOCK}")), versions(lock.read()))
     _run("git", "-c", f"user.name={AUTHOR}", "-c", f"user.email={EMAIL}",
          "commit", "--quiet", "-m", SUBJECT, "--", LOCK)
-    # The lease: refused if someone pushed since the look above. An empty one
-    # means the branch must not exist.
-    _run("git", "push", "--quiet", f"--force-with-lease=refs/heads/{BRANCH}:{head}",
-         "origin", f"HEAD:refs/heads/{BRANCH}")
+    # Not again when nothing is new: a push runs CI and drops the reviews.
+    if not head or _contents(head) != _contents("HEAD"):
+        # The lease: refused if someone pushed since the look above. An empty one
+        # means the branch must not exist.
+        _run("git", "push", "--quiet", f"--force-with-lease=refs/heads/{BRANCH}:{head}",
+             "origin", f"HEAD:refs/heads/{BRANCH}")
     if number:
         _run("gh", "pr", "edit", number, "--body", body)
         return f"updated pull request {number}"
