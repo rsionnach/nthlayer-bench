@@ -124,6 +124,8 @@ def test_an_upgraded_lock_becomes_one_pull_request(repo):
     assert repo.git("ls-remote", "origin", "refs/heads/main") == main
     _, create = repo.asked()
     assert create[:6] == ["pr", "create", "--head", "lock-refresh", "--base", "main"]
+    assert create[-1] == proposer.describe({"textual": "8.2.4", "rich": "14.3.4"},
+                                           {"textual": "8.2.8", "rich": "15.0.0"})
 
 
 def test_an_open_pull_request_is_updated_not_joined_by_another(repo):
@@ -136,7 +138,8 @@ def test_an_open_pull_request_is_updated_not_joined_by_another(repo):
     listed, edited = repo.asked()
     assert listed[:8] == ["pr", "list", "--head", "lock-refresh", "--base", "main",
                           "--state", "open"]
-    assert edited[:4] == ["pr", "edit", "7", "--body"]
+    assert edited == ["pr", "edit", "7", "--body", proposer.describe(
+        {"textual": "8.2.4", "rich": "14.3.4"}, {"textual": "8.2.8", "rich": "14.3.4"})]
     repo.git("fetch", "-q", "origin")
     # Rebuilt on main, not stacked on what was proposed before.
     assert repo.branch() != first
@@ -225,6 +228,15 @@ def test_the_body_puts_what_may_break_first():
     ]
 
 
+def test_the_body_names_only_the_kinds_of_change_there_are():
+    said = proposer.describe({"a": "1.0"}, {"a": "1.1"})
+    assert [line for line in said.splitlines() if line.startswith("**")] == ["**Other updates**"]
+    # uv may only write the lock differently: say so, rather than list nothing.
+    rewritten = proposer.describe({"a": "1.0"}, {"a": "1.0"})
+    assert "**" not in rewritten
+    assert len(rewritten.split("\n\n")) == len(said.split("\n\n"))
+
+
 def test_it_reads_the_lock_uv_writes():
     text = (ROOT / "uv.lock").read_text(encoding="utf-8")
     held = proposer.versions(text)
@@ -233,6 +245,9 @@ def test_it_reads_the_lock_uv_writes():
     # A lock may hold one package twice, for two platforms or Pythons.
     assert proposer.versions(lock(a="1.0") + lock(a="2.0").replace("version = 1\n", "")) == {
         "a": "1.0, 2.0"}
+    # uv leaves the version out for a path source whose project computes it.
+    assert proposer.versions('[[package]]\nname = "a"\nsource = { editable = "../a" }\n') == {
+        "a": "?"}
 
 
 def _workflow() -> dict:
@@ -258,6 +273,11 @@ def test_the_token_exists_only_after_the_upgrade():
     assert _workflow()["permissions"] == {"contents": "read"}
     # With GITHUB_TOKEN the pull request would open without CI.
     assert steps[propose]["env"] == {"GH_TOKEN": "${{ steps.app-token.outputs.token }}"}
+    # The checkout left git no credentials; this hands it GH_TOKEN for the push.
+    assert steps[propose]["run"].splitlines() == [
+        "gh auth setup-git", "python3 scripts/propose_lock.py"]
+    asked = {k: v for k, v in steps[token]["with"].items() if k.startswith("permission-")}
+    assert asked == {"permission-contents": "write", "permission-pull-requests": "write"}
 
 
 def test_the_upgrade_starts_from_the_whole_of_main_and_common_at_the_floor():
