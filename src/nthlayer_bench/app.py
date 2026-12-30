@@ -330,7 +330,9 @@ class BenchApp(App):
         # the operator is on (bench, situation board, case detail,
         # review) — Textual's notify renders at app level, not per-screen.
         self.set_interval(ESCALATION_POLL_SECONDS, self._poll_escalations)
-        self.call_later(self._poll_escalations)
+        # In a worker: awaited in the app's own message loop, a core that is down
+        # would hold up its keys and toasts.
+        self.run_worker(self._poll_escalations(), group="escalations")
 
         self.set_interval(OPERATOR_CHECK_SECONDS, self._check_operator)
 

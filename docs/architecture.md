@@ -59,7 +59,9 @@ src/nthlayer_bench/
                 # - _write_queue (WriteQueue, FIFO, on disk too with a
                 #   note_store, which the CLI passes);
                 #   write_queue property (public accessor for screens).
-                # - _poll_escalations() dispatches toasts via
+                # - _poll_escalations(), first in a worker so that a
+                #   core that is down holds up no key or toast,
+                #   dispatches toasts via
                 #   _notify_escalation.
                 # - _restore_notes() queues what the operator's earlier runs
                 #   left on disk, on mount and when core names someone

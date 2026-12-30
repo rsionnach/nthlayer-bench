@@ -10,9 +10,11 @@ from datetime import datetime, timedelta, timezone
 import httpx
 import pytest
 from nthlayer_common.api_client import CoreAPIClient
+from textual.widgets._toast import Toast
 
 from nthlayer_bench.app import BenchApp
 from nthlayer_bench.screens.case_detail import CaseDetailScreen
+from nthlayer_bench.sre.escalation import EscalationMonitor
 from nthlayer_bench.sre.note_store import NoteStore, StoredNote
 from nthlayer_bench.sre.operator_check import OperatorCheck
 from nthlayer_bench.sre.operator_identity import operator_identity
@@ -214,6 +216,25 @@ async def test_the_operator_is_told_what_will_not_be_sent(store):
         assert "1 more" in dropped[1]
         assert "7 days" in dropped[1]
         assert str(store.directory(ALICE.recorded)) in unread[1]
+
+
+async def test_the_operator_is_told_while_core_hangs(store, monkeypatch):
+    """The app's own first read of core must not hold up what it has to say: a
+    message is shown for 5 seconds from when it was sent, and then dropped."""
+    given_up = asyncio.Event()
+
+    async def hang(_monitor, _client):
+        await asyncio.sleep(3)
+        given_up.set()
+        return []
+
+    monkeypatch.setattr(EscalationMonitor, "poll", hang)
+    _leave(store, "a note", ALICE.recorded)
+    app = _app(Core(), store)
+    async with app.run_test(notifications=True):
+        while not app.screen.query(Toast) and not given_up.is_set():
+            await asyncio.sleep(0.02)
+        assert not given_up.is_set()
 
 
 async def test_three_dropped_notes_are_all_named(store):
