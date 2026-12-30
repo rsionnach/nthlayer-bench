@@ -47,9 +47,12 @@ def _validate_case_id(raw: str | None) -> str | None:
 
 def _keep_days(raw: str) -> int:
     """``--keep-notes``: whole days, at least one, and few enough for a date."""
-    days = int(raw)
+    try:
+        days = int(raw)
+    except ValueError:
+        days = 0
     if not 1 <= days <= 3650:
-        raise ValueError(raw)
+        raise argparse.ArgumentTypeError(f"{raw!r} is not a whole number of days from 1 to 3650")
     return days
 
 
@@ -95,16 +98,16 @@ def main():
         # there it would end in a traceback [opensrm-hz6y].
         sys.exit(str(exc))
 
-    store, no_store = None, ""
+    store, no_store_reason = None, ""
     try:
         store = NoteStore(default_notes_dir(os.environ), args.core_url, keep_days=args.keep_notes)
     except RuntimeError:
-        no_store = "you have no home directory"
+        no_store_reason = "you have no home directory"
 
     from nthlayer_bench.app import BenchApp
 
     app = BenchApp(core_url=args.core_url, initial_case_id=initial_case_id,
-                   identity=operator, note_store=store, no_note_store=no_store)
+                   identity=operator, note_store=store, no_store_reason=no_store_reason)
     app.run()
 
 

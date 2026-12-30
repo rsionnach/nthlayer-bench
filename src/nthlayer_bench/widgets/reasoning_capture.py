@@ -247,7 +247,7 @@ class ReasoningCapturePanel(PollingPanel, Vertical):
                 # replay it when core returns. A note already sent is
                 # replayed as the same verdict, which core keeps once; one
                 # that was not is built from the cached case.
-                sent = exc.verdict if isinstance(exc, NoteNotConfirmedError) else held
+                sent = exc.verdict if isinstance(exc, NoteNotConfirmedError) else None
                 queued = self._enqueue_for_retry(text, sent, error, status)
                 if queued:
                     self._clear_submitted(text)
@@ -279,6 +279,7 @@ class ReasoningCapturePanel(PollingPanel, Vertical):
             raise
         finally:
             if held is not None:
+                # Off the disk, unless it was queued: then it is held no more.
                 self._write_queue.release(held)
             # Always release the in-flight guard, on success or on any
             # error path. Symmetric with the synchronous set in

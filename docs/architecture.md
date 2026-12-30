@@ -13,6 +13,7 @@ src/nthlayer_bench/
   cli.py        # Entry point: nthlayer-bench [-V/--version]
                 #              [--core-url URL] [--case-id ID]
                 #              [--operator NAME] [--plaintext-operator]
+                #              [--keep-notes DAYS]
                 # _validate_case_id() rejects path-altering chars
                 #   (/, ?, #) and leading ..; deferred import of BenchApp.
                 # --operator, else $NTHLAYER_OPERATOR, else "operator"
@@ -20,6 +21,8 @@ src/nthlayer_bench/
                 #   Recorded hashed unless --plaintext-operator
                 #   (operator_identity, opensrm-mww9).
                 # A token common's client could never send exits too.
+                # --keep-notes: how long an unsent note stays on disk, 1 to
+                #   3650 days, 7 by default (NoteStore, opensrm-09d3).
   app.py        # BenchApp (Textual App):
                 # - ConnectionStatus widget polls core /health with
                 #   exponential backoff (base=5s, doubles per failure,
@@ -367,7 +370,7 @@ src/nthlayer_bench/
   may quit meanwhile; `enqueue` or `release` ends it. `restore(author)`
   queues what earlier runs left. A disk that fails leaves the note queued in
   memory, `store_error` says why, and each drain tries again. With no store at all
-  (no home directory) it is `no_store`, the reason the CLI gives.
+  (no home directory) it is `no_store_reason`, which the CLI gives.
   `PendingNote(verdict, case_id, enqueued_at, last_error, store_error)`,
   `DrainResult(submitted, duplicates, remaining)`. Spec:
   opensrm-81rn.1 acceptance gap.
@@ -407,7 +410,8 @@ src/nthlayer_bench/
   #notes-list, no taller than its notes), Input
   #note-input, CoreText #status, CoreText #error. Each refresh calls
   `fetch_case()` (populates `_cached_case`) +
-  `fetch_operator_notes()`.
+  `fetch_operator_notes()`. A submit builds the note from `_cached_case`
+  and holds it in the queue's store before sending it (`_hold`).
   `_render_notes` mounts a Label per new note (markup=False, one line
   each) and changes the others in place, so a refresh does not move the
   reader [opensrm-mya5]. A list at
@@ -487,6 +491,10 @@ src/nthlayer_bench/
   pinned. Across the modules that read a case: `test_sre_case_chain.py`
   (against what the producers write) and `test_sre_case_hostile.py` (every
   field of it given every kind of value).
+- `test_notes_across_restarts.py` — an unsent note from one Bench to the
+  next: the app run and quit as the command does it, against a core on a
+  socket that refuses, says nothing, or stores the note and says nothing
+  [opensrm-09d3].
 - `test_panels_hostile_core.py` — every panel, screen and toast against
   payloads core accepts but bench does not expect, escape sequences, and
   connections dropped mid-answer.
@@ -795,20 +803,26 @@ viewing.
 ### `write_queue` — P4 offline note submission (opensrm-81rn.1)
 
 Deferred write path for operator notes during core outages. Notes
-typed during an outage are queued in memory and replayed automatically
-when core recovers.
+typed during an outage are queued, on disk too, and replayed automatically
+when core recovers, by this Bench or by the operator's next one.
 
-- Verdict ID is stable at enqueue time:
-  `build_operator_note_verdict()` is called once before queuing, so
+- Verdict ID is stable from before the first send:
+  `build_operator_note_verdict()` is called once, so
   every replay submits the same ID → core returns 409 on duplicate →
   dropped cleanly.
 - 409 is **not** an error: queue drops the entry on 409 so a
   partial-success replay (note accepted on first attempt, core died
   before ACK reached panel) never duplicates entries in the audit
   trail.
-- In-memory only (v1.5): no persistence across app restarts; operator
-  must re-type notes lost in a hard crash. Persistent queue deferred
-  to v2 (requires local storage + replay-on-startup).
+- On disk [opensrm-09d3], see `note_store.py` above. The panel puts a note
+  there before its first send (`WriteQueue.hold`): the client retries for
+  about 7 s when core is down, and for minutes when it hangs, and a note
+  whose operator quit meanwhile was lost. A quit closes the client, which
+  fails the request in flight, and then cancels what still runs; both leave
+  the note on disk.
+- Not on disk: a note core refused at the first send, which goes back to the
+  operator (opensrm-2fq3t), and one written before the case was first read,
+  which cannot be built yet.
 - `WriteQueue.drain()` owns its own `asyncio.Lock` (skip-if-locked):
   app-level 5s timer can fire while a previous drain is in progress on
   a slow core; second caller returns `DrainResult(remaining=N)`

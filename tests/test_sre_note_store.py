@@ -409,7 +409,7 @@ def test_any_failure_to_store_leaves_the_note_queued(store, monkeypatch):
 
 
 def test_a_note_with_nowhere_to_go_says_so():
-    queue = WriteQueue(no_store="no home directory")
+    queue = WriteQueue(no_store_reason="no home directory")
     queue.enqueue(_verdict(), "case-1")
     assert queue.store_error == "no home directory"
 

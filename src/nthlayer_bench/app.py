@@ -50,6 +50,10 @@ ESCALATION_POLL_SECONDS = 5.0
 # replayed within one polling cycle of core recovering.
 WRITE_QUEUE_DRAIN_SECONDS = 5.0
 
+# How long a toast stays that shows what is shown nowhere else, such as the text
+# of a note given up.
+LAST_WORD_SECONDS = 60.0
+
 # How often the Bench asks core who the operator is, besides on connecting and
 # at each decision: a restarted core may have other tokens. It keeps the header
 # and the author of new notes right; a decision asks core itself.
@@ -218,7 +222,7 @@ class BenchApp(App):
         initial_case_id: str | None = None,
         identity: OperatorIdentity | None = None,
         note_store: NoteStore | None = None,
-        no_note_store: str = "",
+        no_store_reason: str = "",
     ) -> None:
         super().__init__()
         self.core_url = core_url
@@ -255,10 +259,10 @@ class BenchApp(App):
         # Write queue for operator notes that couldn't be submitted
         # because core was unreachable. The drain timer below replays
         # them; 409 conflict detection drops duplicates cleanly. Without a
-        # note_store they do not outlive the app; no_note_store is why there is
-        # none, shown beside each queued note.
+        # note_store they do not outlive the app; no_store_reason is why there
+        # is none, shown beside each queued note.
         self._note_store = note_store
-        self._write_queue = WriteQueue(note_store, no_store=no_note_store)
+        self._write_queue = WriteQueue(note_store, no_store_reason=no_store_reason)
 
     @property
     def write_queue(self) -> WriteQueue:
@@ -482,13 +486,13 @@ class BenchApp(App):
                 lines.append(f"and {len(found.expired) - 3} more")
             self.notify(
                 f"Not sent in {self._note_store.keep_days} days, and will not be:\n" + "\n".join(lines),
-                title=title, severity="warning",
+                title=title, severity="warning", timeout=LAST_WORD_SECONDS,
             )
         if found.unreadable:
             self.notify(
-                f"{len(found.unreadable)} could not be read, and will not be sent. See"
-                f" {found.unreadable[0].parent}",
-                title=title, severity="error",
+                f"{len(found.unreadable)} could not be read, and will not be sent. Copy what you"
+                f" need from it, then delete it: {found.unreadable[0]}",
+                title=title, severity="error", timeout=LAST_WORD_SECONDS,
             )
 
     async def _drain_write_queue(self) -> None:

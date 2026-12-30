@@ -74,8 +74,10 @@ operator work.
    `WriteQueue.drain()` drops it cleanly. **Do not** regenerate IDs
    at drain-time; that would create a duplicate audit-trail entry.
    A note is on disk (`sre/note_store.py`) from before it is first sent
-   until core has it or refuses it, and belongs to its author: a Bench
-   takes back only its own operator's, for its own core [opensrm-09d3].
+   until core has it. One core refuses at the first send leaves the disk and
+   goes back to the operator; one refused on a replay stays queued. A note
+   belongs to its author: a Bench takes back only its own operator's, for its
+   own core [opensrm-09d3].
 
 9. **Cold-start semantics for the escalation poller and situation
    dashboard.** First successful poll establishes baseline and

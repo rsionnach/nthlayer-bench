@@ -17,15 +17,16 @@ This module backs a write queue on :class:`BenchApp`:
   Each pending verdict is replayed, up to the first answer that says core
   cannot take any now; success and 409 (already accepted) both drop the
   entry, other errors keep it queued.
-- Verdicts are built once at enqueue time, so the queued ID is stable
+- Verdicts are built once, before the first send, so the ID is stable
   across replays — letting core return 409 cleanly on the duplicate
   rather than a queued note appearing twice in the audit trail.
 
 With a :class:`NoteStore` the queue outlives the Bench [opensrm-09d3]: each
 note is on disk from before it is first sent (:meth:`WriteQueue.hold`) until
-core has it or refuses it, and :meth:`WriteQueue.restore` takes back what an
-earlier run left. A disk that fails costs only that: the note stays queued in
-memory, and :attr:`WriteQueue.store_error` says so.
+core has it, or refuses it there and then, when the panel gives it back to the
+operator. One refused on a replay stays queued. :meth:`WriteQueue.restore`
+takes back what an earlier run left. A disk that fails costs only that: the
+note stays queued in memory, and :attr:`WriteQueue.store_error` says so.
 
 Spec: opensrm-81rn.1 acceptance gap — write queue with 409 conflict
 detection.
@@ -78,12 +79,13 @@ class DrainResult:
 
 class WriteQueue:
     """FIFO of pending operator-note submissions, kept on disk too when there
-    is a ``store``. ``no_store`` is why there is none, for the operator."""
+    is a ``store``. ``no_store_reason`` is what to tell the operator
+    when there is none."""
 
-    def __init__(self, store: NoteStore | None = None, *, no_store: str = "") -> None:
+    def __init__(self, store: NoteStore | None = None, *, no_store_reason: str = "") -> None:
         self._pending: list[PendingNote] = []
         self._store = store
-        self._no_store = no_store
+        self._no_store_reason = no_store_reason
         # By id, the notes that a panel is sending: on disk, not yet queued.
         self._held: dict[str, PendingNote] = {}
         # Lock against concurrent drains (the 5s app-level interval
@@ -131,7 +133,7 @@ class WriteQueue:
 
     def _save(self, item: PendingNote) -> None:
         if self._store is None:
-            item.store_error = self._no_store
+            item.store_error = self._no_store_reason
             return
         try:
             self._store.save(StoredNote(item.verdict, item.case_id, item.enqueued_at))

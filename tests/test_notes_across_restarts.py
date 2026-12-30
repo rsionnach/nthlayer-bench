@@ -29,7 +29,12 @@ ALICE = operator_identity("alice")
 
 
 class Core:
-    """Answers the Bench's requests. ``note`` is how it answers a new note."""
+    """Answers the Bench's requests. ``note`` is how it answers a new note:
+
+    - "stores", or "refuses" it with a 422;
+    - "down": the connection fails (in the app's own loop only);
+    - "silent", "stores in silence": no answer (on a ``_Server`` only).
+    """
 
     def __init__(self) -> None:
         self.note = "stores"
@@ -277,7 +282,7 @@ async def test_a_note_the_disk_refused_is_shown_as_such(store, tmp_path):
 async def test_a_note_with_no_store_is_shown_as_such():
     core = Core()
     core.note = "down"
-    app = _app(core, None, no_note_store="no home directory")
+    app = _app(core, None, no_store_reason="no home directory")
     async with _case_open(app) as (pilot, panel):
         await _send(pilot, panel, "a note")
         await pilot.pause()
@@ -343,7 +348,9 @@ async def test_the_operator_is_told_what_will_not_be_sent(store):
         assert dropped[1].count("case-1: old") == 3
         assert "1 more" in dropped[1]
         assert "7 days" in dropped[1]
-        assert str(store.directory(ALICE.recorded)) in unread[1]
+        assert str(store.directory(ALICE.recorded) / "vrd-x.json") in unread[1]
+        # Their text is shown nowhere else: time to read it.
+        assert {n.timeout for n in app._notifications} == {60}
 
 
 async def test_the_operator_is_told_while_core_hangs(store, monkeypatch):

@@ -266,7 +266,8 @@ async def submit_operator_note(
     submit it, and project the result into an :class:`OperatorNote`.
 
     ``verdict`` is the note already built, by a caller that had read the case
-    and stored the note before sending it; the case is not fetched again.
+    and stored the note before sending it: the case is not fetched again, and
+    ``text`` and ``author`` are not used.
 
     Empty or whitespace-only ``text`` raises :class:`ValueError` —
     callers should guard at the input layer. Raises
