@@ -64,14 +64,17 @@ Ecosystem testing conventions: [../nthlayer/docs/testing.md](../nthlayer/docs/te
   installs the freshly-built wheel + pytest, and runs `tests/smoke/`.
   Catches stale `__all__` exports, missing runtime deps, broken entry
   points. Failure blocks publish.
-- **Dependabot (Phase 4):** `.github/dependabot.yml` declares two
-  ecosystems — `uv` (`pyproject.toml` + `uv.lock`) and `github-actions`
-  — on Monday-morning Europe/Dublin schedule. Sibling packages
-  (`nthlayer-*`) and dev deps grouped into single weekly PRs.
-  Auto-merge policy in `.github/workflows/dependabot-automerge.yml`:
-  - External runtime deps: auto-merge on patch only.
-  - Dev deps: auto-merge on patch + minor.
-  - nthlayer-ecosystem siblings + any major bump: always require
-    review (workflow inspects `dependabot/fetch-metadata@v2` outputs
-    and gates `gh pr merge --auto`).
+- **Python dependencies:** `.github/workflows/lock-refresh.yml` upgrades
+  `uv.lock` each Monday, with nthlayer-common at the floor tag, and keeps
+  one pull request, "Refresh the locked dependencies", on the branch
+  `lock-refresh` (`scripts/propose_lock.py`). Nothing merges it by itself:
+  majors come along. If CI is red on it, push the fix to that branch; the
+  job then fails rather than overwrite it, for as long as the pull
+  request is open. It never moves the nthlayer-common floor (CLAUDE.md
+  rule 11).
+- **GitHub Actions:** Dependabot (`.github/dependabot.yml`), Mondays.
+  `.github/workflows/dependabot-automerge.yml` enables auto-merge for a
+  patch update; anything more needs a review.
+  It has no Python entry: it cannot read a path source outside this repo
+  [opensrm-qr1w].
 - Vulnerability alerts arrive via GitHub native security advisories.

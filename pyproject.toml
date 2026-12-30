@@ -52,5 +52,11 @@ asyncio_mode = "auto"
 target-version = "py311"
 line-length = 100
 
+[tool.ruff.lint]
+# Named, because ruff's own default changes: 0.17 selects many more rules than
+# the 0.15 this was written against, so an upgrade alone turned CI red
+# [opensrm-qr1w].
+select = ["E4", "E7", "E9", "F"]
+
 [tool.uv.sources]
 nthlayer-common = { path = "../nthlayer-common", editable = true }
