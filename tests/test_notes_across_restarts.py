@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import httpx
 import pytest
@@ -33,25 +35,30 @@ class Core:
         self.note = "stores"
         self.stored: dict[str, dict] = {}
         self.sent: list[str] = []  # ids, stored or not
-        self.asked = asyncio.Event()
+
+    def take(self, verdict: dict) -> tuple[int, dict]:
+        """As nthlayer-core 5.7.0 answers POST /verdicts (server.py,
+        post_verdict, and _store_error_response for the 409)."""
+        self.sent.append(verdict["id"])
+        if self.note == "refuses":
+            return 422, {"error": "verdict_invalid", "detail": {}, "envelope_version": None}
+        if verdict["id"] not in self.stored:
+            self.stored[verdict["id"]] = verdict
+            return 201, {"id": verdict["id"]}
+        if self.stored[verdict["id"]] == verdict:
+            return 200, {"id": verdict["id"], "duplicate": True}
+        return 409, {"error": "duplicate", "detail": {"id": verdict["id"]}}
+
+    def read(self, path: str) -> object:
+        return CASE if path == "/cases/case-1" else []
 
     async def __call__(self, request: httpx.Request) -> httpx.Response:
-        if request.method == "POST" and request.url.path == "/verdicts":
-            self.asked.set()
-            self.sent.append(json.loads(request.content)["id"])
-            if self.note == "hangs":
-                await asyncio.sleep(3600)
-            if self.note == "down":
-                raise httpx.ConnectError("refused", request=request)
-            if self.note == "refuses":
-                return httpx.Response(422, json={"error": "invalid_verdict"})
-            verdict = json.loads(request.content)
-            known = verdict["id"] in self.stored
-            self.stored[verdict["id"]] = verdict
-            return httpx.Response(200 if known else 201, json={"id": verdict["id"]})
-        if request.url.path == "/cases/case-1":
-            return httpx.Response(200, json=CASE)
-        return httpx.Response(200, json=[])
+        if request.method != "POST":
+            return httpx.Response(200, json=self.read(request.url.path))
+        if self.note == "down":
+            raise httpx.ConnectError("refused", request=request)
+        status, body = self.take(json.loads(request.content))
+        return httpx.Response(status, json=body)
 
 
 @pytest.fixture
@@ -95,42 +102,138 @@ def _on_disk(store: NoteStore, author: str = ALICE.recorded) -> list[str]:
     return [n.verdict.judgment.reasoning for n in store.load(author, now).notes]
 
 
-@pytest.mark.parametrize("quit_while", ["down", "hangs"])
-def test_a_note_typed_while_core_is_out_reaches_it_from_the_next_bench(store, quit_while):
-    """Each Bench in its own event loop, which ends as the real one does:
-    whatever is still running is cancelled."""
-    core = Core()
+class _Server:
+    """A ``Core`` on a port of its own, which keeps the port while it is down."""
 
-    async def first():
+    def __init__(self, core: Core) -> None:
+        self.core = core
+        self.port = 0
+        # Set to let go of the notes it was told not to answer.
+        self.over = threading.Event()
+
+    @property
+    def url(self) -> str:
+        return f"http://127.0.0.1:{self.port}"
+
+    def start(self) -> None:
+        core, over = self.core, self.over
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                self._answer(200, core.read(self.path))
+
+            def do_POST(self) -> None:
+                verdict = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                if core.note == "silent":
+                    core.sent.append(verdict["id"])
+                else:
+                    status, body = core.take(verdict)
+                if core.note in ("silent", "stores in silence"):
+                    over.wait(30)
+                    return
+                self._answer(status, body)
+
+            def _answer(self, status: int, body: object) -> None:
+                self.send_response(status)
+                self.end_headers()
+                self.wfile.write(json.dumps(body).encode())
+
+            def log_message(self, *_args) -> None:
+                pass
+
+        self._server = ThreadingHTTPServer(("127.0.0.1", self.port), Handler)
+        self._server.daemon_threads = True
+        self.port = self._server.server_port
+        threading.Thread(target=self._server.serve_forever, args=(0.01,), daemon=True).start()
+
+    def stop(self) -> None:
+        self._server.shutdown()
+        self._server.server_close()
+
+
+@pytest.fixture
+def server():
+    server = _Server(Core())
+    server.start()
+    yield server
+    server.over.set()
+    server.stop()
+
+
+def _run_and_quit(server: _Server, store: NoteStore, use) -> None:
+    """The Bench as the command runs it, but for the terminal: its own client
+    and event loop, ``use(app)`` in place of the operator, then quit."""
+    finished = []
+    app = BenchApp(server.url, initial_case_id="case-1", identity=ALICE, note_store=store)
+
+    async def operate(_pilot) -> None:
+        await asyncio.wait_for(use(app), 20)
+        finished.append(True)
+        app.exit()
+
+    app.run(headless=True, auto_pilot=operate)
+    assert finished
+
+
+async def _until(condition) -> None:
+    while not condition():
+        await asyncio.sleep(0.01)
+
+
+@pytest.mark.parametrize("quit_while", ["refused", "silent", "stores in silence"])
+def test_a_note_being_sent_when_the_bench_quits_reaches_core_once(
+    tmp_path, monkeypatch, server, quit_while
+):
+    """Quitting closes the client, then cancels what still runs. The request
+    in flight fails on the first ("silent"); the client waiting to try a
+    connection again ("refused") meets the second."""
+    monkeypatch.setattr("nthlayer_bench.app.WRITE_QUEUE_DRAIN_SECONDS", 0.05)
+    core, store = server.core, NoteStore(tmp_path / "notes", server.url)
+
+    async def note_then_quit(app: BenchApp) -> None:
+        await _until(lambda: app.screen.query(ReasoningCapturePanel))
+        panel = app.screen.query_one(ReasoningCapturePanel)
+        await _until(lambda: panel._cached_case)
+        if quit_while == "refused":
+            server.stop()
         core.note = quit_while
-        async with _case_open(app := _app(core, store)) as (pilot, panel):
-            await _send(pilot, panel, "looks like the deploy")
-            await asyncio.wait_for(core.asked.wait(), 5)
-            await pilot.pause()
-            assert len(app.write_queue) == (1 if quit_while == "down" else 0)
-            assert _on_disk(store) == ["looks like the deploy"]
+        panel._note_input.value = "looks like the deploy"
+        await panel._note_input.action_submit()
+        await _until(lambda: panel._submit_in_flight if quit_while == "refused" else core.sent)
+        await asyncio.sleep(0.1)
+        assert panel._submit_in_flight
+        assert len(app.write_queue) == 0
+        # A Bench killed now leaves it so: on disk under the id core was sent.
+        (held,) = store.load(ALICE.recorded, datetime.now(timezone.utc)).notes
+        assert core.sent == ([] if quit_while == "refused" else [held.verdict.id])
 
-    async def second():
-        core.note = "stores"
-        async with (app := _app(core, store)).run_test() as pilot:
-            await pilot.pause()
-            assert len(app.write_queue) == 1
-            assert [severity for severity, _ in _toasts(app)] == ["information"]
-            await app._drain_write_queue()
-            assert len(app.write_queue) == 0
-
-    asyncio.run(first())
-    assert core.stored == {}
-    # Core may have stored the note it never answered: the next Bench must
-    # send it under the same id.
+    _run_and_quit(server, store, note_then_quit)
     (note,) = store.load(ALICE.recorded, datetime.now(timezone.utc)).notes
-    assert core.sent == [note.verdict.id]
-    asyncio.run(second())
-    (verdict,) = core.stored.values()
+    assert core.sent == ([] if quit_while == "refused" else [note.verdict.id])
+    if quit_while == "refused":
+        server.start()
+    core.note = "stores"
+    first = len(core.sent)
+
+    async def wait_for_it(app: BenchApp) -> None:
+        # By the app's own timer: nothing here asks for it.
+        await _until(lambda: len(core.sent) > first and not len(app.write_queue))
+
+    _run_and_quit(server, store, wait_for_it)
+    assert set(core.sent) == {note.verdict.id}
+    ((_, verdict),) = core.stored.items()
     assert verdict["judgment"]["reasoning"] == "looks like the deploy"
     assert verdict["metadata"]["custom"]["author"] == ALICE.recorded
     assert verdict["parent_ids"] == ["vrd-anchor"]
     assert _on_disk(store) == []
+
+
+async def test_a_note_left_by_an_earlier_run_is_queued_and_announced(store):
+    _leave(store, "a note", ALICE.recorded)
+    async with (app := _app(Core(), store)).run_test() as pilot:
+        await pilot.pause()
+        assert len(app.write_queue) == 1
+        assert [severity for severity, _ in _toasts(app)] == ["information"]
 
 
 @pytest.mark.parametrize(("answer", "input_left"), [("stores", ""), ("refuses", "a note")])
@@ -197,12 +300,19 @@ def _leave(store: NoteStore, text: str, author: str, *, days: float = 0) -> None
         datetime.now(timezone.utc) - timedelta(days=days)))
 
 
-async def test_another_operators_notes_stay_where_they_are(store):
-    _leave(store, "alice's", ALICE.recorded)
-    async with (app := _app(Core(), store, operator_identity("bob"))).run_test() as pilot:
+@pytest.mark.parametrize("days", [0, 400])
+async def test_other_notes_stay_where_they_are(store, tmp_path, days):
+    """Another operator's, or for another core: even one too old to send is
+    for its own operator to be told of."""
+    _leave(store, "alice's", ALICE.recorded, days=days)
+    bob = operator_identity("bob")
+    _leave(NoteStore(tmp_path / "notes", "http://core:9000"), "elsewhere", bob.recorded, days=days)
+    before = sorted(tmp_path.rglob("*.json"))
+    assert len(before) == 2
+    async with (app := _app(Core(), store, bob)).run_test() as pilot:
         await pilot.pause()
         assert (len(app.write_queue), _toasts(app)) == (0, [])
-    assert _on_disk(store) == ["alice's"]
+    assert sorted(tmp_path.rglob("*.json")) == before
 
 
 async def test_a_principals_notes_come_back_once_core_names_them(store):
