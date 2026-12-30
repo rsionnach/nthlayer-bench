@@ -63,7 +63,7 @@ Bench is a pure HTTP consumer of core. No direct SQLite access — that boundary
 
 A note core cannot take is kept in a file under `$XDG_STATE_HOME/nthlayer-bench/notes` (by default `~/.local/state/nthlayer-bench/notes`) and sent when core answers, by this Bench or by the next one you start with the same core URL and operator. It is stored in plain text, readable only by your account, and removed once core has it. One that could not be sent within 7 days (`--keep-notes`) is deleted when the Bench starts, which says so. Decisions are never queued: an approval or a reject either reaches core or tells you that it did not.
 
-A note that core refuses, or that you wrote before the Bench had read the case, is given back to you instead: it stays in the input, and is there again when you next open the case, also after a restart. It is never sent unless you press Enter. Empty the input to discard it; Enter in an empty input brings back the next one, if there are more. These are kept the same way, in `nthlayer-bench/drafts`, and for as long. When the Bench starts, it names the cases that have one.
+A note that core refuses (your token may only read, or core does not know it), or that you wrote before the Bench had read the case, is given back to you instead: it stays in the input, and is there again when you next open the case, also after a restart. It is never sent unless you press Enter. Empty the input to discard it; Enter in an empty input brings back the next one, if there are more. These are kept the same way, in `nthlayer-bench/drafts`, and for as long. When the Bench starts, it names the cases that have one.
 
 ## Why a separate Tier 3 process
 

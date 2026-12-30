@@ -13,6 +13,7 @@ from unittest.mock import Mock
 
 import httpx
 import pytest
+from core_auth import ANSWERS
 from nthlayer_common.api_client import CoreAPIClient
 from textual.widgets._toast import Toast
 
@@ -31,10 +32,18 @@ CASE = {"id": "case-1", "service": "fraud-detect", "underlying_verdict": "vrd-an
 ALICE = operator_identity("alice")
 
 
+# As core itself answered a note that the Bench built (core_auth.py).
+_REFUSAL = {
+    note: (ANSWERS[name]["status"], json.loads(ANSWERS[name]["body"]))
+    for note, name in (("refuses", "note_by_reader"), ("expired", "note_by_unknown_token"))
+}
+
+
 class Core:
     """Answers the Bench's requests. ``note`` is how it answers a new note:
 
-    - "stores", or "refuses" it with a 422;
+    - "stores", or "refuses" it: the operator's token may only read;
+    - "expired": it no longer knows the token, and refuses all else too;
     - "down": the connection fails (in the app's own loop only);
     - "silent", "stores in silence": no answer (on a ``_Server`` only).
     """
@@ -48,8 +57,8 @@ class Core:
         """As nthlayer-core 5.7.0 answers POST /verdicts (server.py,
         post_verdict, and _conflict_response for the 409)."""
         self.sent.append(verdict["id"])
-        if self.note == "refuses":
-            return 422, {"error": "verdict_invalid", "detail": {}, "envelope_version": None}
+        if self.note in _REFUSAL:
+            return _REFUSAL[self.note]
         if verdict["id"] not in self.stored:
             self.stored[verdict["id"]] = verdict
             return 201, {"id": verdict["id"]}
@@ -61,6 +70,9 @@ class Core:
         return CASE if path == "/cases/case-1" else []
 
     async def __call__(self, request: httpx.Request) -> httpx.Response:
+        if request.method != "POST" and self.note == "expired":
+            status, body = _REFUSAL["expired"]
+            return httpx.Response(status, json=body)
         if request.method != "POST":
             return httpx.Response(200, json=self.read(request.url.path))
         if self.note == "down":
@@ -429,11 +441,12 @@ async def _reopen(app: BenchApp, pilot) -> ReasoningCapturePanel:
 
 @pytest.mark.parametrize("stored", [True, False])
 @pytest.mark.parametrize("edit", [None, "looks like the deploy, not the load"])
-async def test_a_refused_note_waits_for_its_case_to_be_opened(store, drafts, stored, edit):
+@pytest.mark.parametrize("answer", ["refuses", "expired"])
+async def test_a_refused_note_waits_for_its_case_to_be_opened(store, drafts, stored, edit, answer):
     core = Core()
-    core.note = "refuses"
     app = _app(core, store, draft_store=drafts if stored else None)
     async with _case_open(app) as (pilot, panel):
+        core.note = answer
         await _send(pilot, panel, "looks like the deploy")
         await pilot.pause()
         if edit:
@@ -457,6 +470,22 @@ async def test_a_refused_note_waits_for_its_case_to_be_opened(store, drafts, sto
         assert [v["judgment"]["reasoning"] for v in core.stored.values()] == [kept]
         assert (panel._note_input.value, _kept(drafts), _on_disk(store)) == ("", [], [])
         assert (await _reopen(app, pilot))._note_input.value == ""
+
+
+@pytest.mark.parametrize(("keys", "text"), [
+    (["z"], "a notez"),
+    (["backspace"], "a not"),
+    (["home", "z"], "za note"),
+])
+async def test_the_first_key_does_not_replace_a_note_given_back(store, drafts, keys, text):
+    """Textual selects what an input holds when it gets the focus."""
+    _put_away(drafts, "a note")
+    async with _case_open(app := _app(Core(), store, draft_store=drafts)) as (pilot, panel):
+        await pilot.press("tab")
+        assert app.focused is panel._note_input
+        await pilot.press(*keys)
+        await pilot.pause()
+        assert (panel._note_input.value, _kept(drafts)) == (text, [text])
 
 
 async def test_a_refused_note_emptied_from_the_input_is_gone_for_good(store, drafts):

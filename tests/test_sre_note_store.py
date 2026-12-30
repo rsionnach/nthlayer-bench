@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import stat
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -46,6 +47,23 @@ def test_a_note_comes_back_as_it_was(store):
     (back,) = store.load("alice", NOW).notes
     assert to_dict(back.verdict) == to_dict(note.verdict)
     assert (back.case_id, back.enqueued_at) == ("case-1", NOW)
+
+
+def test_the_notes_that_1_17_0_left_are_found(store, tmp_path):
+    """Written by that release (fixtures/generate_stored_note.py)."""
+    left = Path(__file__).parent / "fixtures" / "notes_1_17_0"
+    shutil.copytree(left, tmp_path / "notes")
+    (path,) = _files(tmp_path)
+    (note,) = store.load("alice", NOW).notes
+    assert (note.text, note.case_id, note.enqueued_at) == ("looks like the deploy", "case-1", NOW)
+    # And that release finds what this one writes: a Bench may be downgraded.
+    before = path.read_text()
+    path.unlink()
+    store.save(note)
+    assert _files(tmp_path) == [path]
+    assert path.read_text() == before
+    store.remove(note.verdict)
+    assert _files(tmp_path) == []
 
 
 def test_notes_come_back_oldest_first(store):

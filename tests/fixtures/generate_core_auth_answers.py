@@ -17,7 +17,9 @@ text. The ``whoami_*`` entries are GET /whoami:
 - ``whoami_absent``: a path core does not serve. A core older than /whoami
   (before 5.0.0) answers GET /whoami so, and has no authentication.
 
-``approval_by_writer`` is POST /verdicts of an approval with a writer's token.
+``approval_by_writer`` is POST /verdicts of an approval with a writer's token,
+``note_by_reader`` and ``note_by_unknown_token`` of an operator's note: the ways
+core refuses a note that the Bench built.
 """
 import asyncio
 import hashlib
@@ -58,6 +60,9 @@ async def main() -> None:
         "writer", "POST", "/verdicts",
         json={"id": "approval-r-1", "type": "approval", "created_at": "2026-12-28T00:00:00+00:00"},
     )
+    note = {"id": "vrd-1", "type": "operator_note", "created_at": "2026-12-28T00:00:00+00:00"}
+    for key, token in (("note_by_reader", "reader"), ("note_by_unknown_token", "nobody")):
+        answers[key] = await ask(token, "POST", "/verdicts", json=note)
     set_auth(AuthConfig(AuthMode.OPEN))
     answers["whoami_open"] = await ask(None)
     answers["whoami_absent"] = await ask(None, path="/no-such-route")

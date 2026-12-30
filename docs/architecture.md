@@ -498,7 +498,11 @@ src/nthlayer_bench/
 - `fixtures/lease_answers.json` — core's own answers about a named lease;
   `fixtures/generate_lease_answers.py` asks it, and `deciding_core.py` serves
   them, with the case, to two Benches.
-- `fixtures/core_auth_answers.json` — core's own answers about who calls;
+- `fixtures/notes_1_17_0/` — a queued note as the released 1.17.0 left it on
+  disk (`fixtures/generate_stored_note.py`): its place and format must go on
+  being found.
+- `fixtures/core_auth_answers.json` — core's own answers about who calls, and
+  its refusals of a note;
   `fixtures/generate_core_auth_answers.py` asks it, and `core_auth.py`
   reads them through nthlayer-common's client.
 - `test_sre_*.py` — one file per SRE logic module; defensive guards
@@ -763,6 +767,8 @@ persisted to core as `operator_note` verdicts.
   first two and a count) and goes back into the input once the next note is
   stored or queued, or on Enter in an empty input. Not as soon as the input is
   empty: a held Backspace would discard one after the other.
+- The input does not select its text on focus, as Textual does by default: the
+  first key would replace a note that was given back.
 - The draft in the input (`_draft`) is what the input says: each edit is
   written to disk, and emptying the input discards it. Typed text that was
   never submitted is no draft, and leaving the case drops it.

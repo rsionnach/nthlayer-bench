@@ -3,6 +3,14 @@
     "body": "{\"error\":\"forbidden\",\"detail\":{\"required_roles\":[\"operator\"]}}",
     "status": 403
   },
+  "note_by_reader": {
+    "body": "{\"error\":\"forbidden\",\"detail\":{\"required_roles\":[\"operator\",\"writer\"]}}",
+    "status": 403
+  },
+  "note_by_unknown_token": {
+    "body": "{\"error\":\"unauthorized\"}",
+    "status": 401
+  },
   "whoami_absent": {
     "body": "Not Found",
     "status": 404

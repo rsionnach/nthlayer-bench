@@ -151,7 +151,9 @@ class ReasoningCapturePanel(PollingPanel, Vertical):
         yield Static("Reasoning", id="notes-title", markup=False)
         with Vertical(id="notes-box"):
             yield _NotesList(id="notes-list")
-        self._note_input = Input(placeholder="Add a note (Enter to submit)…", id="note-input")
+        # Selected on focus, a note given back would be replaced by the first key.
+        self._note_input = Input(
+            placeholder="Add a note (Enter to submit)…", id="note-input", select_on_focus=False)
         yield self._note_input
         yield CoreText(id="status")
         yield CoreText(id="error")
