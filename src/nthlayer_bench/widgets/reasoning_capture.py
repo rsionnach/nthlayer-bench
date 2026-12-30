@@ -401,8 +401,10 @@ class ReasoningCapturePanel(PollingPanel, Vertical):
                 title="Notes not saved", severity="error",
             )
         self._drafts_error = error
-        self._unsaved += [draft for draft in found if draft.id not in shown]
-        self._restore_unsaved(self.query_one("#error", CoreText))
+        new = [draft for draft in found if draft.id not in shown]
+        if new:  # else an input emptied since the last look would be filled
+            self._unsaved += new
+            self._restore_unsaved(self.query_one("#error", CoreText))
 
     def _fill_input(self, text: str) -> None:
         self._note_input.value = text

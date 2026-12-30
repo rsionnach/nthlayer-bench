@@ -83,6 +83,8 @@ class Drafts:
         self._no_store_reason = no_store_reason
         # By id, those that are not on disk as they are now.
         self._unstored: dict[str, Draft] = {}
+        # Ids that have a file, as far as this run knows.
+        self._on_disk: set[str] = set()
         # Ids sent or discarded: their files may not have gone.
         self._gone: set[str] = set()
         # Ids a panel is sending: not for another panel to offer meanwhile.
@@ -108,6 +110,7 @@ class Drafts:
             draft.store_error = error
         else:
             draft.store_error = ""
+            self._on_disk.add(draft.id)
             del self._unstored[draft.id]
 
     def discard(self, draft: Draft) -> str:
@@ -115,13 +118,14 @@ class Drafts:
         file is still there, for the next run to offer; "" when it is not."""
         self._seen.add(draft.id)
         self._gone.add(draft.id)
-        if self._store is None:
+        if self._store is None or draft.id not in self._on_disk:
             return ""
         try:
             self._store.remove(draft)
         except Exception as exc:  # noqa: BLE001 — it is not offered again in this run
             logger.warning("draft_not_removed id=%s error=%s", draft.id, describe_exception(exc))
             return describe_exception(exc)
+        self._on_disk.discard(draft.id)
         return ""
 
     def of_case(self, case_id: str, authors: Iterable[str]) -> tuple[list[Draft], str]:
@@ -132,7 +136,9 @@ class Drafts:
         if self._store is not None:
             for author in authors:
                 try:
-                    drafts += self._store.read(author, _now(), known=self._unstored.keys()).notes
+                    read = self._store.read(author, _now(), known=self._unstored.keys()).notes
+                    self._on_disk.update(draft.id for draft in read)
+                    drafts += read
                 except Exception as exc:  # noqa: BLE001 — the others are still offered
                     error = describe_exception(exc)
         drafts = [draft for draft in drafts

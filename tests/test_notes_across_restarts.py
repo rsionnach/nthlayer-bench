@@ -808,6 +808,25 @@ async def test_an_edit_the_disk_refuses_says_so_at_once(store, drafts, monkeypat
         assert "No space left" not in error()
 
 
+async def test_emptying_the_input_leaves_what_a_refresh_said(store, drafts):
+    async with _case_open(_app(Core(), store, draft_store=drafts)) as (pilot, panel):
+        panel._render_error("Core unreachable")
+        for value in ("typing", ""):
+            panel._note_input.value = value
+            await pilot.pause()
+        assert "Core unreachable" in str(panel.query_one("#error").content)
+
+
+async def test_an_open_case_takes_no_draft_from_another_bench(store, drafts):
+    """It is in that Bench's input, to be sent from there."""
+    async with _case_open(app := _app(Core(), store, draft_store=drafts)) as (pilot, panel):
+        _put_away(drafts, "being edited elsewhere")
+        await panel._refresh()
+        await pilot.pause()
+        assert (panel._note_input.value, panel._unsaved) == ("", [])
+        assert (await _reopen(app, pilot))._note_input.value == "being edited elsewhere"
+
+
 async def test_drafts_that_could_not_be_read_once_come_back(store, drafts, monkeypatch):
     _put_away(drafts, "a note")
     read = drafts.read
@@ -825,6 +844,29 @@ async def test_drafts_that_could_not_be_read_once_come_back(store, drafts, monke
         await pilot.pause()
         await panel._refresh()
         assert (panel._note_input.value, _kept(drafts)) == ("", [])
+
+
+async def test_a_broken_directory_discards_nothing_and_adds_no_warning(store, drafts, tmp_path):
+    (tmp_path / "drafts").write_text("a file where the directory goes")
+    core = Core()
+    async with _case_open(app := _app(core, store, draft_store=drafts)) as (pilot, panel):
+        said = _said(app)
+        await _send(pilot, panel, "an ordinary note")  # never a draft
+        await pilot.pause()
+        assert (len(core.stored), _said(app)) == (1, said)
+
+        core.note = "refuses"
+        for text in ("first", "second"):
+            app.drafts.keep(Draft("case-1", ALICE.recorded, text))
+        panel = await _reopen(app, pilot)
+        assert panel._note_input.value == "first"
+        panel._note_input.value = ""
+        await pilot.pause()
+        await panel._refresh()
+        await pilot.pause()
+        # Not filled again by itself, under a Backspace that is still held.
+        assert panel._note_input.value == ""
+        assert [draft.text for draft in panel._unsaved] == ["second"]
 
 
 @pytest.mark.parametrize("sent", [True, False])

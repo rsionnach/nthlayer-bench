@@ -10,7 +10,7 @@ from textual.app import App, ComposeResult
 from textual.events import MouseScrollDown
 from textual.widgets import Input, Static
 
-from nthlayer_bench.sre.drafts import Draft
+from nthlayer_bench.sre.drafts import Draft, Drafts
 from nthlayer_bench.sre.operator_identity import OperatorIdentity
 from nthlayer_bench.sre.reasoning_capture import (
     AnchorVerdictMissingError,
@@ -32,8 +32,12 @@ class _Harness(App):
         yield self._panel
 
 
-def _draft(text: str) -> Draft:
-    return Draft("case-123", "operator", text)
+def _given_back(*texts: str) -> ReasoningCapturePanel:
+    """A panel on a case with these notes that were not saved, oldest first."""
+    drafts = Drafts()
+    for text in texts:
+        drafts.keep(Draft("case-123", "operator", text))
+    return ReasoningCapturePanel(AsyncMock(), "case-123", drafts=drafts)
 
 
 def _note(verdict_id: str, text: str = "test", author: str = "alice") -> OperatorNote:
@@ -732,9 +736,8 @@ async def test_down_scrolls_a_list_that_is_not_at_its_end(keys):
 
 @pytest.mark.asyncio
 async def test_many_unsaved_notes_leave_room_for_the_list():
-    panel = ReasoningCapturePanel(AsyncMock(), "case-123")
     # The oldest goes into the input.
-    panel._unsaved = [_draft(f"{i}" + "x" * 150) for i in range(7)]
+    panel = _given_back(*(f"{i}" + "x" * 150 for i in range(7)))
     with _core_notes([]):
         async with _Harness(panel).run_test(size=(36, 24)) as pilot:
             await pilot.pause()
@@ -770,9 +773,8 @@ async def test_a_short_list_starts_at_the_top_and_leaves_the_input_in_place(coun
 
 @pytest.mark.asyncio
 async def test_a_long_unsaved_note_is_shown_short_and_comes_back_whole():
-    panel = ReasoningCapturePanel(AsyncMock(), "case-123")
     # The oldest goes into the input.
-    panel._unsaved = [_draft("oldest"), _draft("n" * 80), _draft("x" * 500)]
+    panel = _given_back("oldest", "n" * 80, "x" * 500)
     with _core_notes([]), patch(
         "nthlayer_bench.widgets.reasoning_capture.submit_operator_note", new=AsyncMock()
     ):
@@ -925,8 +927,7 @@ async def test_an_unsaved_note_outlives_the_text_typed_over_it():
 
 @pytest.mark.asyncio
 async def test_an_unsaved_note_typed_again_is_not_unsaved_twice():
-    panel = ReasoningCapturePanel(AsyncMock(), "case-123")
-    panel._unsaved = [_draft("first")]
+    panel = _given_back("first")
     with _core_notes([]), patch(
         "nthlayer_bench.widgets.reasoning_capture.submit_operator_note", new=AsyncMock()
     ):
@@ -942,15 +943,14 @@ async def test_an_unsaved_note_typed_again_is_not_unsaved_twice():
 @pytest.mark.parametrize("which", [0, 1, 2])
 @pytest.mark.asyncio
 async def test_any_note_that_quitting_would_lose_is_mentioned(which):
-    drafts = [_draft("in the input"), _draft("second"), _draft("third")]
-    drafts[which].store_error = "disk full"
-    panel = ReasoningCapturePanel(AsyncMock(), "case-123")
-    panel._unsaved = list(drafts)
+    panel = _given_back("in the input", "second", "third")
     with _core_notes([]):
         async with _Harness(panel).run_test() as pilot:
             await pilot.pause()
             await panel._refresh()
-            assert panel._draft is drafts[0]
+            assert [draft.text for draft in panel._unsaved] == ["second", "third"]
+            [panel._draft, *panel._unsaved][which].store_error = "disk full"
+            await panel._refresh()
             assert "disk full" in str(panel.query_one("#error").content)
 
 

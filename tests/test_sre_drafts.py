@@ -88,17 +88,20 @@ def test_a_draft_being_sent_is_not_offered_meanwhile(store):
 
 
 @pytest.mark.parametrize("had_to_do", [
-    lambda drafts, draft: drafts.keep(draft),
-    lambda drafts, draft: _offered(drafts, "case-1", ["alice"]),
-    lambda drafts, draft: drafts.restore("alice"),
+    lambda drafts, mine: [drafts.keep(draft) for draft in mine],
+    lambda drafts, mine: [drafts.discard(draft) for draft in mine],
+    lambda drafts, mine: _offered(drafts, "case-1", ["alice"]),
+    lambda drafts, mine: drafts.restore("alice"),
 ])
 def test_a_draft_is_news_from_an_earlier_run_once(store, had_to_do):
     """Nor is one the operator has before them given up for its age."""
-    draft, drafts = _draft(), Drafts(store)
-    store.save(draft)
-    had_to_do(drafts, draft)
-    draft.written_at -= timedelta(days=8)
-    store.save(draft)
+    mine, drafts = [_draft("one"), _draft("two"), _draft("three")], Drafts(store)
+    for draft in mine:
+        store.save(draft)
+    had_to_do(drafts, mine)
+    for draft in mine:
+        draft.written_at -= timedelta(days=8)
+        store.save(draft)
     found = drafts.restore("alice")
     assert (found.notes, found.expired) == ([], [])
 
@@ -117,6 +120,12 @@ def test_without_a_store_drafts_last_as_long_as_the_run(given, caplog):
     assert _offered(drafts, "case-1", ["alice"]) == [draft]
     assert draft.store_error == (given or "")
     assert drafts.restore("alice").notes == []
+    more = [_draft("more"), _draft("and more")]
+    for other in more:
+        drafts.keep(other)
+    assert _offered(drafts, "case-1", ["alice"]) == [draft, *more]
+    for other in more:
+        drafts.discard(other)
     drafts.discard(draft)
     assert _offered(drafts, "case-1", ["alice"]) == []
     assert caplog.records == []
@@ -142,7 +151,7 @@ def test_a_draft_the_disk_refused_lasts_as_long_as_the_run(store, tmp_path, capl
     assert draft.store_error == ""
     assert [d.text for d in _offered(drafts, "case-1", ["alice"])] == ["after"]
     assert [d.text for d in _next_run(store)] == ["after"]
-    Drafts(store).discard(draft)  # by another Bench
+    store.remove(draft)  # by another Bench
     assert _offered(drafts, "case-1", ["alice"]) == []
 
 
@@ -208,6 +217,25 @@ def test_a_file_that_holds_no_draft_is_reported_and_left(store, tmp_path, spoil)
     found = Drafts(store).restore("alice")
     assert (found.notes, found.unreadable) == ([good], [path])
     assert path.exists()
+
+
+def test_only_a_draft_that_has_a_file_can_fail_to_be_deleted(store, monkeypatch):
+    never, kept, found = _draft("never"), _draft("kept"), _draft("found")
+    Drafts(store).keep(found)
+    drafts = Drafts(store)
+    assert _offered(drafts, "case-1", ["alice"]) == [found]
+    drafts.keep(kept)
+
+    def no(_draft):
+        raise PermissionError("read-only")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "remove", no)
+        assert drafts.discard(never) == ""
+        # Tried again: a note is off the disk while it is sent, and after.
+        assert all(drafts.discard(draft) for draft in (kept, kept, found))
+    assert [drafts.discard(draft) for draft in (kept, found)] == ["", ""]
+    assert _next_run(store) == []
 
 
 def test_a_directory_that_cannot_be_read_hides_no_other_draft(store, tmp_path):
