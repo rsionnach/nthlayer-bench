@@ -46,9 +46,9 @@ class DraftStore(FileStore[Draft]):
 
     def remove(self, draft: Draft) -> None:
         """Forget a draft; one that is not there is no error. Raises ``OSError``."""
-        self._path(*self._name(draft)).unlink(missing_ok=True)
+        self._path(*self._key(draft)).unlink(missing_ok=True)
 
-    def _name(self, item: Draft) -> tuple[str, str]:
+    def _key(self, item: Draft) -> tuple[str, str]:
         return item.author, item.id
 
     def _written_at(self, item: Draft) -> datetime:
@@ -81,6 +81,9 @@ class Drafts:
     def __init__(self, store: DraftStore | None = None, *, no_store_reason: str = "") -> None:
         self._store = store
         self._no_store_reason = no_store_reason
+        # A draft is offered when it is in _unstored or read from the store,
+        # and is neither _gone nor being sent. _on_disk and _seen only spare a
+        # pointless removal, and news of a draft this run knows.
         # By id, those that are not on disk as they are now.
         self._unstored: dict[str, Draft] = {}
         # Ids that have a file, as far as this run knows.

@@ -25,7 +25,7 @@ from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Generic, TypeVar
+from typing import Generic, Protocol, TypeVar
 
 from nthlayer_common.verdicts import Verdict
 from nthlayer_common.verdicts.serialise import from_dict, to_dict
@@ -38,7 +38,18 @@ DEFAULT_KEEP_DAYS = 7
 # How old a temporary file must be to be no write in progress.
 _ABANDONED_SECONDS = 24 * 60 * 60
 
-T = TypeVar("T")
+
+class _Stored(Protocol):
+    """What the store reads of an item itself; the rest it asks a subclass."""
+
+    @property
+    def case_id(self) -> str: ...
+
+    @property
+    def text(self) -> str: ...
+
+
+T = TypeVar("T", bound=_Stored)
 
 
 @dataclass(frozen=True)
@@ -94,7 +105,7 @@ class FileStore(Generic[T]):
         key = json.dumps([self._core_url, author.strip()])
         return self._root / hashlib.sha256(key.encode()).hexdigest()[:32]
 
-    def _name(self, item: T) -> tuple[str, str]:
+    def _key(self, item: T) -> tuple[str, str]:
         """``item``'s author and id: where its file goes."""
         raise NotImplementedError
 
@@ -113,7 +124,7 @@ class FileStore(Generic[T]):
 
     def save(self, item: T) -> None:
         """Write ``item``, whole or not at all. Raises ``OSError``."""
-        path = self._path(*self._name(item))
+        path = self._path(*self._key(item))
         self._root.mkdir(mode=0o700, parents=True, exist_ok=True)
         path.parent.mkdir(mode=0o700, exist_ok=True)
         text = json.dumps(self._to_json(item), indent=2)
@@ -136,7 +147,7 @@ class FileStore(Generic[T]):
         loaded.expired = [item for item in loaded.notes if self._written_at(item) < oldest]
         loaded.notes = [item for item in loaded.notes if self._written_at(item) >= oldest]
         for item in loaded.expired:
-            path = self._path(*self._name(item))
+            path = self._path(*self._key(item))
             logger.warning("note_expired path=%s case_id=%s", path, item.case_id)
             self._unlink(path)
         return loaded
@@ -186,7 +197,7 @@ class FileStore(Generic[T]):
         if not isinstance(item.case_id, str) or not isinstance(item.text, str):
             raise ValueError("its case or its text is not a string")
         # Else it could not be removed once sent.
-        if self._path(*self._name(item)) != path:
+        if self._path(*self._key(item)) != path:
             raise ValueError("the file is not where its note belongs")
         return item
 
@@ -196,13 +207,13 @@ class NoteStore(FileStore[StoredNote]):
 
     def remove(self, verdict: Verdict) -> None:
         """Forget a note; one that is not there is no error. Raises ``OSError``."""
-        self._path(*self._verdict_name(verdict)).unlink(missing_ok=True)
+        self._path(*self._verdict_key(verdict)).unlink(missing_ok=True)
 
-    def _verdict_name(self, verdict: Verdict) -> tuple[str, str]:
+    def _verdict_key(self, verdict: Verdict) -> tuple[str, str]:
         return verdict.metadata.custom["author"], verdict.id
 
-    def _name(self, item: StoredNote) -> tuple[str, str]:
-        return self._verdict_name(item.verdict)
+    def _key(self, item: StoredNote) -> tuple[str, str]:
+        return self._verdict_key(item.verdict)
 
     def _written_at(self, item: StoredNote) -> datetime:
         return item.enqueued_at

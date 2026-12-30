@@ -269,8 +269,9 @@ class BenchApp(App):
         # is none, shown beside each queued note.
         self._note_store = note_store
         self._write_queue = WriteQueue(note_store, no_store_reason=no_store_reason)
-        # Notes core refused, for the operator to send again or discard. Shared,
-        # so that one outlives the case it was written on being closed.
+        # Notes core did not take and the queue does not hold, for the operator
+        # to send again or discard. The app's, not a case screen's: a draft must
+        # still be here when its case is opened again.
         self._draft_store = draft_store
         self.drafts = Drafts(draft_store, no_store_reason=no_store_reason)
 
@@ -475,7 +476,7 @@ class BenchApp(App):
 
     def _restore_notes(self) -> None:
         """Queue the notes this operator's earlier runs could not send, say
-        which cases have a note core refused, and what became of any that is
+        which cases have a draft, and what became of any that is
         given up [opensrm-09d3, opensrm-2fq3t]."""
         title = "Unsent notes"
         queued = self._from_an_earlier_run(title, self._note_store, self._write_queue.restore)

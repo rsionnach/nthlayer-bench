@@ -327,10 +327,11 @@ class ReasoningCapturePanel(PollingPanel, Vertical):
         return draft
 
     def _hold(self, draft: Draft) -> Verdict | None:
-        """The note, built from the cached case and on disk while it is being
-        sent [opensrm-09d3]; None when it cannot be built yet, and then it is
-        on disk as a draft. As one or the other, so that a Bench that quits
-        meanwhile does not both send it and give it back."""
+        """The note, built from the cached case; None when it cannot be built
+        yet. While it is being sent it is on disk [opensrm-09d3]: as a queued
+        note, or as a draft when it was not built or the queue's disk refused
+        it. As one or the other, so that a Bench that quits meanwhile does not
+        both send it and give it back."""
         verdict = self._build(draft.text)
         if verdict is not None and self._write_queue.hold(verdict, self._case_id):
             self._drafts.discard(draft)
@@ -360,7 +361,9 @@ class ReasoningCapturePanel(PollingPanel, Vertical):
         if self._unsaved and not self._note_input.value.strip():
             self._draft = self._unsaved.pop(0)
             self._fill_input(self._draft.text)
-            self._show_submit_error(error, "This earlier note was not saved — try again.")
+            self._show_submit_error(error, (
+                "This earlier note was not saved. Enter sends it; emptying the input"
+                " discards it."))
 
     def _follow_input(self) -> None:
         """Make the draft in the input what the input now says."""
@@ -476,7 +479,8 @@ class ReasoningCapturePanel(PollingPanel, Vertical):
 
     def _with_unsaved(self, message: str) -> str:
         """``message``, and the notes that were not saved: the start of the
-        first two and a count, so that they leave room for the list."""
+        first two and a count, so that they leave room for the list. Then how
+        to get one back, and whether quitting now would lose any."""
         lines = [message]
         lines += [f"This note was not saved: {summarise(note.text)}" for note in self._unsaved[:2]]
         if len(self._unsaved) > 2:
@@ -528,7 +532,7 @@ class ReasoningCapturePanel(PollingPanel, Vertical):
             error = self._write_queue.last_error
             why = f" ({error})" if error else ""
             lost = self._write_queue.store_error
-            keep = f". Not saved on this machine ({lost}): lost if you quit now" if lost else ""
+            keep = f".{_lost_on_quitting(lost)}" if lost else ""
             status.update(f"Pending submission{plural}: {pending}{why}{keep}")
 
 

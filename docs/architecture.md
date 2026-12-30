@@ -22,7 +22,8 @@ src/nthlayer_bench/
                 #   (operator_identity, opensrm-mww9).
                 # A token common's client could never send exits too.
                 # --keep-notes: how long an unsent note stays on disk, 1 to
-                #   3650 days, 7 by default (NoteStore, opensrm-09d3).
+                #   3650 days, 7 by default (NoteStore, opensrm-09d3;
+                #   DraftStore, opensrm-2fq3t).
   app.py        # BenchApp (Textual App):
                 # - ConnectionStatus widget polls core /health with
                 #   exponential backoff (base=5s, doubles per failure,
@@ -62,16 +63,16 @@ src/nthlayer_bench/
                 # - _write_queue (WriteQueue, FIFO, on disk too with a
                 #   note_store, which the CLI passes);
                 #   write_queue property (public accessor for screens).
-                # - drafts (Drafts): notes core refused, on disk too with
-                #   a draft_store.
+                # - drafts (Drafts): notes core did not take and the queue
+                #   does not hold, on disk too with a draft_store.
                 # - _poll_escalations(), first in a worker so that a
                 #   core that is down holds up no key or toast,
                 #   dispatches toasts via
                 #   _notify_escalation.
                 # - _restore_notes() queues what the operator's earlier runs
                 #   left on disk, on mount and when core names someone
-                #   else, and says which notes were dropped as too old
-                #   or could not be read.
+                #   else, names the cases that have a draft, and says which
+                #   notes were dropped as too old or could not be read.
                 # - _drain_write_queue() replays pending notes, notifies
                 #   operator on recovery.
                 # - _notify_escalation() maps severity via

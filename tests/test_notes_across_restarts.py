@@ -767,7 +767,7 @@ async def test_only_what_an_earlier_run_left_is_announced(store, drafts):
 
 
 async def test_a_key_typed_right_after_enter_is_not_sent(store, drafts):
-    """Both can reach the panel together, over a slow connection."""
+    """Typed once the panel has the Enter, but before the note went out."""
     _put_away(drafts, "a note")
     core = Core()
     async with _case_open(_app(core, store, draft_store=drafts)) as (pilot, panel):
