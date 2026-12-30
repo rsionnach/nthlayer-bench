@@ -38,7 +38,7 @@ class Core:
 
     def take(self, verdict: dict) -> tuple[int, dict]:
         """As nthlayer-core 5.7.0 answers POST /verdicts (server.py,
-        post_verdict, and _store_error_response for the 409)."""
+        post_verdict, and _conflict_response for the 409)."""
         self.sent.append(verdict["id"])
         if self.note == "refuses":
             return 422, {"error": "verdict_invalid", "detail": {}, "envelope_version": None}
