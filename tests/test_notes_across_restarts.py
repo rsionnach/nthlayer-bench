@@ -700,6 +700,54 @@ async def test_a_principals_drafts_come_back_once_core_names_them(store, drafts)
         assert [draft.text for draft in panel._unsaved] == ["second", "third"]
 
 
+async def test_a_draft_written_before_core_named_the_operator_comes_back(store, drafts):
+    """It is under the name they gave, and core is up now: with a token, no case
+    is ever opened under that name again."""
+    named, principal = operator_identity("alice"), operator_identity("alice-oncall", plaintext=True)
+    _put_away(drafts, "written while core was down", author=named.recorded, days=1)
+    _put_away(drafts, "written later", author=principal.recorded)
+    _put_away(drafts, "not hers", author=operator_identity("bob").recorded)
+    async with (app := _app(Core(), store, named, draft_store=drafts)).run_test() as pilot:
+        await pilot.pause()
+        app.operator_checked(OperatorCheck(principal))
+        await app.push_screen(CaseDetailScreen(app.client, "case-1"))
+        await pilot.pause()
+        panel = app.screen.query_one(ReasoningCapturePanel)
+        await panel._refresh()
+        assert panel._note_input.value == "written while core was down"
+        assert [draft.text for draft in panel._unsaved] == ["written later"]
+
+
+async def test_only_what_an_earlier_run_left_is_announced(store, drafts):
+    core = Core()
+    core.note = "refuses"
+    _put_away(drafts, "from an earlier run", case_id="case-2")
+    async with _case_open(app := _app(core, store, draft_store=drafts)) as (pilot, panel):
+        await _send(pilot, panel, "from this run")
+        await pilot.pause()
+        for operator in ("bob", "alice"):  # core authenticates another for a while
+            app.operator_checked(OperatorCheck(operator_identity(operator)))
+        await pilot.pause()
+        ((_, message),) = _said(app)
+        assert message.endswith(": case-2")
+
+
+async def test_a_key_typed_right_after_enter_is_not_sent(store, drafts):
+    """Both can reach the panel together, over a slow connection."""
+    _put_away(drafts, "a note")
+    core = Core()
+    async with _case_open(_app(core, store, draft_store=drafts)) as (pilot, panel):
+        note = panel._note_input
+        note.value = "a note, edited"
+        await note.action_submit()
+        note.value = "a note, edited!"
+        await pilot.pause()
+        await pilot.pause()
+        assert [v["judgment"]["reasoning"] for v in core.stored.values()] == ["a note, edited"]
+        # The rest is typed text like any other.
+        assert (note.value, _kept(drafts), panel._draft) == ("a note, edited!", [], None)
+
+
 async def test_a_draft_never_replaces_what_is_being_typed(store, drafts):
     app = _app(Core(), store, operator_identity("operator"), draft_store=drafts)
     async with _case_open(app) as (pilot, panel):
@@ -725,7 +773,7 @@ async def test_a_draft_that_would_not_survive_quitting_says_so(store, drafts, tm
     async with _case_open(app := _app(core, store, **options)) as (pilot, panel):
         await _send(pilot, panel, "a note")
         await pilot.pause()
-        (draft,) = app.drafts.of_case("case-1", ALICE.recorded) if why == "home" else [panel._draft]
+        (draft,) = app.drafts.of_case("case-1", [ALICE.recorded]) if why == "home" else [panel._draft]
         assert draft.store_error
         assert draft.store_error in str(panel.query_one("#error").content)
 

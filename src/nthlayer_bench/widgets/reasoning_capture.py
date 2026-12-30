@@ -100,6 +100,7 @@ class ReasoningCapturePanel(PollingPanel, Vertical):
         case_id: str,
         *,
         operator: Callable[[], OperatorIdentity] = partial(operator_identity, DEFAULT_OPERATOR),
+        named_operator: Callable[[], OperatorIdentity] | None = None,
         refresh_seconds: float = REFRESH_SECONDS,
         write_queue: WriteQueue | None = None,
         drafts: Drafts | None = None,
@@ -111,6 +112,9 @@ class ReasoningCapturePanel(PollingPanel, Vertical):
         # read as "<name> (you)" in the feed (opensrm-ss3b). Asked each time,
         # because core may name them after the panel opened [opensrm-hz6y].
         self._operator = operator
+        # Who they said they are: a draft written before core named them is
+        # under that name.
+        self._named_operator = named_operator or operator
         # In-flight write guard: operator double-clicking the submit
         # binding must not trigger two POSTs for the same text.
         self._submit_in_flight = False
@@ -126,8 +130,8 @@ class ReasoningCapturePanel(PollingPanel, Vertical):
         # Those that are not in the input: shown with every error until they
         # are back there [opensrm-ga2a].
         self._unsaved: list[Draft] = []
-        # The operator whose earlier drafts are shown.
-        self._drafts_of: str | None = None
+        # The names whose earlier drafts are shown.
+        self._drafts_of: set[str] = set()
         # The lines on screen, so that a refresh touches only what changed.
         self._lines: list[str] = []
         # Most-recent successful case fetch. Cached so the panel can
@@ -230,14 +234,14 @@ class ReasoningCapturePanel(PollingPanel, Vertical):
         # Async submission off the event handler — Textual handlers
         # complete synchronously, so spawn a task for the network round
         # trip. Errors are caught inside _do_submit; nothing escapes.
-        asyncio.create_task(self._do_submit(text))
+        # The draft is taken now: a key typed next is no part of it.
+        asyncio.create_task(self._do_submit(self._take_draft(text)))
 
-    async def _do_submit(self, text: str) -> None:
+    async def _do_submit(self, draft: Draft) -> None:
+        text = draft.text
         status = self.query_one("#status", CoreText)
         error = self.query_one("#error", CoreText)
         status.update("Submitting…")
-        draft = self._take_draft(text)
-        self._drafts.sending.add(draft.id)
         self._show_submit_error(error, "")
         success = False
         held = None
@@ -310,7 +314,9 @@ class ReasoningCapturePanel(PollingPanel, Vertical):
         """The draft that is about to be sent, off the panel: the one in the
         input, or a new one. Those that say the same go with it."""
         draft = self._draft or Draft(self._case_id, self._operator().recorded, text)
+        draft.text = text  # the input may say more by now
         self._draft = None
+        self._drafts.sending.add(draft.id)
         for same in [other for other in self._unsaved if other.text == text]:
             self._drafts.discard(same)
             self._unsaved.remove(same)
@@ -368,13 +374,13 @@ class ReasoningCapturePanel(PollingPanel, Vertical):
     def _show_drafts(self) -> None:
         """Give the operator back the notes on this case that were not saved,
         once for each operator: core may name them after the panel opened."""
-        author = self._operator().recorded
-        if author == self._drafts_of:
+        authors = {self._operator().recorded, self._named_operator().recorded}
+        if authors == self._drafts_of:
             return
-        self._drafts_of = author
+        self._drafts_of = authors
         shown = {draft.id for draft in (self._draft, *self._unsaved) if draft is not None}
         try:
-            found = self._drafts.of_case(self._case_id, author)
+            found = self._drafts.of_case(self._case_id, authors)
         except Exception as exc:
             logger.exception("drafts_not_read")
             self.app.notify(

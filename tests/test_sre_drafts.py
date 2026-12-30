@@ -22,7 +22,7 @@ def store(tmp_path) -> DraftStore:
 
 
 def _next_run(store: DraftStore, case_id="case-1", author="alice") -> list[Draft]:
-    return Drafts(store).of_case(case_id, author)
+    return Drafts(store).of_case(case_id, [author])
 
 
 def test_a_draft_is_in_the_next_run_as_it_was(store):
@@ -37,9 +37,12 @@ def test_drafts_are_for_their_own_case_and_author_oldest_first(store):
                   _draft("other case", case_id="case-2"), _draft("other author", author="bob")):
         drafts.keep(draft)
     for asked in (drafts, Drafts(store)):
-        assert [d.text for d in asked.of_case("case-1", "alice")] == ["first", "second", "third"]
-        assert [d.text for d in asked.of_case("case-2", "alice")] == ["other case"]
-        assert [d.text for d in asked.of_case("case-1", "bob")] == ["other author"]
+        assert [d.text for d in asked.of_case("case-1", ["alice"])] == ["first", "second", "third"]
+        assert [d.text for d in asked.of_case("case-2", ["alice"])] == ["other case"]
+        assert [d.text for d in asked.of_case("case-1", ["bob"])] == ["other author"]
+        assert [d.text for d in asked.of_case("case-1", ["alice", "bob", "alice"])] == [
+            "first", "second", "third", "other author"]
+        assert asked.of_case("case-1", []) == []
 
 
 def test_a_draft_kept_again_is_one_draft_with_its_last_text(store):
@@ -55,7 +58,7 @@ def test_a_discarded_draft_is_gone_and_may_be_discarded_again(store, tmp_path):
     drafts.keep(draft)
     drafts.discard(draft)
     drafts.discard(draft)
-    assert drafts.of_case("case-1", "alice") == _next_run(store) == []
+    assert drafts.of_case("case-1", ["alice"]) == _next_run(store) == []
     assert list(tmp_path.rglob("*.json")) == []
 
 
@@ -64,18 +67,34 @@ def test_a_draft_kept_after_it_was_discarded_is_back(store):
     drafts, draft = Drafts(store), _draft()
     drafts.discard(draft)
     drafts.keep(draft)
-    assert drafts.of_case("case-1", "alice") == _next_run(store) == [draft]
+    assert drafts.of_case("case-1", ["alice"]) == _next_run(store) == [draft]
 
 
 def test_a_draft_being_sent_is_not_offered_meanwhile(store):
     drafts, draft = Drafts(store), _draft(days=8)
     drafts.keep(draft)
     drafts.sending.add(draft.id)
-    assert drafts.of_case("case-1", "alice") == []
+    assert drafts.of_case("case-1", ["alice"]) == []
     found = drafts.restore("alice")
     assert (found.notes, found.expired) == ([], [])
     drafts.sending.discard(draft.id)
-    assert drafts.of_case("case-1", "alice") == [draft]
+    assert drafts.of_case("case-1", ["alice"]) == [draft]
+
+
+@pytest.mark.parametrize("had_to_do", [
+    lambda drafts, draft: drafts.keep(draft),
+    lambda drafts, draft: drafts.of_case("case-1", ["alice"]),
+    lambda drafts, draft: drafts.restore("alice"),
+])
+def test_a_draft_is_news_from_an_earlier_run_once(store, had_to_do):
+    """Nor is one the operator has before them given up for its age."""
+    draft, drafts = _draft(), Drafts(store)
+    store.save(draft)
+    had_to_do(drafts, draft)
+    draft.written_at -= timedelta(days=8)
+    store.save(draft)
+    found = drafts.restore("alice")
+    assert (found.notes, found.expired) == ([], [])
 
 
 def test_only_the_owner_can_read_a_draft(store, tmp_path):
@@ -89,11 +108,11 @@ def test_without_a_store_drafts_last_as_long_as_the_run(given, caplog):
     drafts = Drafts(no_store_reason=given) if given else Drafts()
     draft = _draft()
     drafts.keep(draft)
-    assert drafts.of_case("case-1", "alice") == [draft]
+    assert drafts.of_case("case-1", ["alice"]) == [draft]
     assert draft.store_error == (given or "")
     assert drafts.restore("alice").notes == []
     drafts.discard(draft)
-    assert drafts.of_case("case-1", "alice") == []
+    assert drafts.of_case("case-1", ["alice"]) == []
     assert caplog.records == []
 
 
@@ -112,13 +131,13 @@ def test_a_draft_the_disk_refused_lasts_as_long_as_the_run(store, tmp_path, capl
     root.unlink()
     (tmp_path / "away").rename(root)
     # The file has the text from before.
-    assert [d.text for d in drafts.of_case("case-1", "alice")] == ["after"]
+    assert [d.text for d in drafts.of_case("case-1", ["alice"])] == ["after"]
     drafts.keep(draft)
     assert draft.store_error == ""
-    assert [d.text for d in drafts.of_case("case-1", "alice")] == ["after"]
+    assert [d.text for d in drafts.of_case("case-1", ["alice"])] == ["after"]
     assert [d.text for d in _next_run(store)] == ["after"]
     Drafts(store).discard(draft)  # by another Bench
-    assert drafts.of_case("case-1", "alice") == []
+    assert drafts.of_case("case-1", ["alice"]) == []
 
 
 def test_any_failure_to_store_keeps_the_draft(store, monkeypatch):
@@ -128,7 +147,7 @@ def test_any_failure_to_store_keeps_the_draft(store, monkeypatch):
     monkeypatch.setattr(store, "save", no)
     drafts, draft = Drafts(store), _draft()
     drafts.keep(draft)
-    assert drafts.of_case("case-1", "alice") == [draft]
+    assert drafts.of_case("case-1", ["alice"]) == [draft]
     assert "ValueError" in draft.store_error
 
 
@@ -141,7 +160,7 @@ def test_a_draft_whose_file_stays_is_not_offered_again_in_this_run(store, monkey
 
     monkeypatch.setattr(Path, "unlink", no)
     drafts.discard(draft)
-    assert drafts.of_case("case-1", "alice") == []
+    assert drafts.of_case("case-1", ["alice"]) == []
     found = drafts.restore("alice")
     assert (found.notes, found.expired) == ([], [])
 
@@ -189,6 +208,6 @@ def test_a_directory_that_cannot_be_read_raises(store, tmp_path):
     (tmp_path / "drafts").mkdir()
     store.directory("alice").write_text("a file where the directory goes")
     with pytest.raises(OSError):
-        Drafts(store).of_case("case-1", "alice")
+        Drafts(store).of_case("case-1", ["alice"])
     with pytest.raises(OSError):
         Drafts(store).restore("alice")

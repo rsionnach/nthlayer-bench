@@ -414,6 +414,7 @@ class CaseDetailScreen(Screen):
                 yield ReasoningCapturePanel(
                     self._client, self._case_id,
                     operator=partial(self._app_identity, "identity"),
+                    named_operator=partial(self._app_identity, "named_operator"),
                     write_queue=write_queue,
                     drafts=getattr(self.app, "drafts", None),
                 )

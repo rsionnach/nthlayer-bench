@@ -361,9 +361,9 @@ src/nthlayer_bench/
   send again or discard [opensrm-2fq3t]. `Draft(case_id, author, text,
   written_at, id, store_error)`; `DraftStore(FileStore)` keeps them on disk;
   `Drafts(store, no_store_reason)`, one per app, is what the panel uses:
-  `keep(draft)`, `discard(draft)`, `of_case(case_id, author)`, oldest first,
+  `keep(draft)`, `discard(draft)`, `of_case(case_id, authors)`, oldest first,
   and `restore(author)` at the start, the only place that gives up old ones,
-  because it says so. A draft the disk refuses lasts as long as the run. One
+  because it says so; it leaves out what this run has kept or shown. A draft the disk refuses lasts as long as the run. One
   in `sending` is not offered by another panel on the same case.
 - `write_queue.py` — FIFO for operator-note submissions
   during core outages, on disk too when given a `NoteStore`. `WriteQueue` class: `enqueue(verdict, case_id)`
@@ -415,7 +415,7 @@ src/nthlayer_bench/
   case-detail left context pane; params: client,
   case_id, operator (a callable giving the OperatorIdentity now: the author
   of a note, and whose own notes `note_author_label` names,
-  opensrm-ss3b), refresh_seconds,
+  opensrm-ss3b), named_operator (who they said they are), refresh_seconds,
   write_queue (WriteQueue|None), drafts (Drafts, else its own).
   compose: Static #notes-title, Vertical #notes-box (holds VerticalScroll
   #notes-list, no taller than its notes), Input
@@ -765,7 +765,8 @@ persisted to core as `operator_note` verdicts.
   written to disk, and emptying the input discards it. Typed text that was
   never submitted is no draft, and leaving the case drops it.
 - The panel shows a case's drafts when it opens, and again when core names
-  another operator. A note is on disk once while it is sent: as a queued note
+  another operator: those of the operator core named, and those under the name
+  they gave, written before core had answered. A note is on disk once while it is sent: as a queued note
   if it could be built, else as a draft. So a Bench that quits meanwhile does
   not both send it and give it back.
 - A note refused after its case was closed is announced in a toast.

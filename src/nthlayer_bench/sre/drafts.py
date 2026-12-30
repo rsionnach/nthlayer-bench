@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import logging
 import uuid
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
@@ -86,9 +87,12 @@ class Drafts:
         self._gone: set[str] = set()
         # Ids a panel is sending: not for another panel to offer meanwhile.
         self.sending: set[str] = set()
+        # Ids this run has had to do with: no news from an earlier one.
+        self._seen: set[str] = set()
 
     def keep(self, draft: Draft) -> None:
         """Keep ``draft`` as it is now."""
+        self._seen.add(draft.id)
         self._gone.discard(draft.id)
         self._unstored[draft.id] = draft
         if self._store is None:
@@ -108,6 +112,7 @@ class Drafts:
 
     def discard(self, draft: Draft) -> None:
         """Core has the note, or the operator does not want it."""
+        self._seen.add(draft.id)
         self._gone.add(draft.id)
         if self._store is None:
             return
@@ -116,25 +121,28 @@ class Drafts:
         except Exception as exc:  # noqa: BLE001 — it is not offered again in this run
             logger.warning("draft_not_removed id=%s error=%s", draft.id, describe_exception(exc))
 
-    def of_case(self, case_id: str, author: str) -> list[Draft]:
-        """``author``'s drafts on a case, oldest first, but for any being
+    def of_case(self, case_id: str, authors: Iterable[str]) -> list[Draft]:
+        """The drafts by ``authors`` on a case, oldest first, but for any being
         sent. Raises ``OSError`` when the store cannot be read."""
-        drafts = list(self._unstored.values())
+        authors = set(authors)
+        drafts = [draft for draft in self._unstored.values() if draft.author in authors]
         if self._store is not None:
-            drafts += self._store.read(author, _now(), known=self._unstored.keys()).notes
-        return sorted(
-            (draft for draft in drafts
-             if (draft.case_id, draft.author) == (case_id, author)
-             and draft.id not in self._gone | self.sending),
-            key=lambda draft: draft.written_at,
-        )
+            for author in authors:
+                drafts += self._store.read(author, _now(), known=self._unstored.keys()).notes
+        drafts = [draft for draft in drafts
+                  if draft.case_id == case_id and draft.id not in self._gone | self.sending]
+        self._seen.update(draft.id for draft in drafts)
+        return sorted(drafts, key=lambda draft: draft.written_at)
 
     def restore(self, author: str) -> LoadedNotes[Draft]:
-        """What an earlier run left of ``author``'s, giving up the old ones.
-        Raises ``OSError`` when the store cannot be read."""
+        """What an earlier run left of ``author``'s and this one has not seen
+        yet, giving up the old ones. Raises ``OSError`` when the store cannot
+        be read."""
         if self._store is None:
             return LoadedNotes()
-        return self._store.load(author, _now(), known=self._gone | self.sending)
+        found = self._store.load(author, _now(), known=self._seen)
+        self._seen.update(draft.id for draft in found.notes)
+        return found
 
 
 __all__ = ["Draft", "DraftStore", "Drafts"]
