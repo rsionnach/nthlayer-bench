@@ -206,6 +206,14 @@ def test_a_half_written_file_is_no_note_and_goes_once_abandoned(store, age, left
     assert half.exists() is left
 
 
+def test_a_notes_age_is_when_it_was_queued_not_its_files(store, tmp_path):
+    store.save(_note())
+    (path,) = _files(tmp_path)
+    os.utime(path, (0, 0))
+    assert len(store.load("alice", NOW).notes) == 1
+    assert path.exists()
+
+
 def test_a_file_renamed_into_place_meanwhile_is_no_problem(store, monkeypatch):
     monkeypatch.setattr("os.listdir", lambda _path: ["tmpgone.tmp"])
     assert store.load("alice", NOW) == LoadedNotes()
@@ -388,6 +396,16 @@ async def test_a_directory_that_cannot_be_written_is_logged_once(store, monkeypa
     assert len(logged) == 1
     assert "/notes/tmpa.tmp" in logged[0]
     assert queue.store_error == "Permission denied"
+
+
+def test_any_failure_to_store_leaves_the_note_queued(store, monkeypatch):
+    def fail(_self, _note):
+        raise ValueError("no such thing")
+
+    monkeypatch.setattr(NoteStore, "save", fail)
+    queue = WriteQueue(store)
+    queue.enqueue(_verdict(), "case-1")
+    assert (len(queue), "no such thing" in queue.store_error) == (1, True)
 
 
 def test_a_note_with_nowhere_to_go_says_so():

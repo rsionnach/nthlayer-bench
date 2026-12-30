@@ -32,11 +32,13 @@ class Core:
     def __init__(self) -> None:
         self.note = "stores"
         self.stored: dict[str, dict] = {}
+        self.sent: list[str] = []  # ids, stored or not
         self.asked = asyncio.Event()
 
     async def __call__(self, request: httpx.Request) -> httpx.Response:
         if request.method == "POST" and request.url.path == "/verdicts":
             self.asked.set()
+            self.sent.append(json.loads(request.content)["id"])
             if self.note == "hangs":
                 await asyncio.sleep(3600)
             if self.note == "down":
@@ -119,6 +121,10 @@ def test_a_note_typed_while_core_is_out_reaches_it_from_the_next_bench(store, qu
 
     asyncio.run(first())
     assert core.stored == {}
+    # Core may have stored the note it never answered: the next Bench must
+    # send it under the same id.
+    (note,) = store.load(ALICE.recorded, datetime.now(timezone.utc)).notes
+    assert core.sent == [note.verdict.id]
     asyncio.run(second())
     (verdict,) = core.stored.values()
     assert verdict["judgment"]["reasoning"] == "looks like the deploy"
