@@ -197,6 +197,7 @@ async def test_a_principals_notes_come_back_once_core_names_them(store):
         app.operator_checked(OperatorCheck(principal))
         assert len(app.write_queue) == 1
         app.operator_checked(OperatorCheck(principal))  # every 30 seconds
+        await pilot.pause()
         assert (len(app.write_queue), len(_toasts(app))) == (1, 1)
 
 
