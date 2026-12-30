@@ -308,15 +308,12 @@ class ReasoningCapturePanel(PollingPanel, Vertical):
 
     def _take_draft(self, text: str) -> Draft:
         """The draft that is about to be sent, off the panel: the one in the
-        input, one that says the same, or a new one."""
-        same = [draft for draft in self._unsaved if draft.text == text]
-        draft = self._draft or (
-            same[0] if same else Draft(self._case_id, self._operator().recorded, text))
+        input, or a new one. Those that say the same go with it."""
+        draft = self._draft or Draft(self._case_id, self._operator().recorded, text)
         self._draft = None
-        self._unsaved = [other for other in self._unsaved if other not in same]
-        for other in same:
-            if other is not draft:
-                self._drafts.discard(other)
+        for same in [other for other in self._unsaved if other.text == text]:
+            self._drafts.discard(same)
+            self._unsaved.remove(same)
         return draft
 
     def _hold(self, draft: Draft) -> Verdict | None:

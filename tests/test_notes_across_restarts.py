@@ -437,8 +437,11 @@ async def test_a_refused_note_waits_for_its_case_to_be_opened(store, drafts, sto
         await _send(pilot, panel, "looks like the deploy")
         await pilot.pause()
         if edit:
+            panel._draft.written_at -= timedelta(days=6)
             panel._note_input.value = edit
             await pilot.pause()
+            # Kept for days from the edit.
+            assert datetime.now(timezone.utc) - panel._draft.written_at < timedelta(seconds=9)
         kept = edit or "looks like the deploy"
         assert _kept(drafts) == ([kept] if stored else [])
 
@@ -494,15 +497,65 @@ async def test_enter_in_an_empty_input_brings_back_the_oldest(store, drafts, emp
         assert sorted(_kept(drafts)) == ["second", "third"]
 
 
-async def test_a_note_said_again_is_one_note(store, drafts):
-    for text in ("same", "same", "other"):
-        _put_away(drafts, text)
-    async with _case_open(_app(Core(), store, draft_store=drafts)) as (pilot, panel):
-        panel._note_input.value = "same"
+@pytest.mark.parametrize(("answer", "left"), [("stores", ["other"]), ("refuses", ["other", "same"])])
+async def test_a_note_said_again_is_one_note(store, drafts, answer, left):
+    for days, text in ((4, "first"), (3, "same"), (2, "other"), (1, "same")):
+        _put_away(drafts, text, days=days)
+    core = Core()
+    core.note = answer
+    async with _case_open(_app(core, store, draft_store=drafts)) as (pilot, panel):
+        panel._note_input.value = ""
+        await pilot.pause()
+        await _send(pilot, panel, "same")
+        await pilot.pause()
+        assert (panel._note_input.value, _kept(drafts)) == (left[-1], left)
+
+
+@pytest.mark.parametrize("typed", ["something else", ""])
+@pytest.mark.parametrize("answer", ["stores", "refuses"])
+async def test_typing_while_a_draft_is_sent_does_not_change_it(store, drafts, typed, answer):
+    core, go = Core(), asyncio.Event()
+    core.note = answer
+
+    async def slow(request):
+        if request.method == "POST":
+            await go.wait()
+        return await core(request)
+
+    _put_away(drafts, "a note")
+    async with _case_open(_app(slow, store, draft_store=drafts)) as (pilot, panel):
         await panel._note_input.action_submit()
         await pilot.pause()
+        panel._note_input.value = typed
         await pilot.pause()
-        assert (panel._note_input.value, _kept(drafts)) == ("other", ["other"])
+        go.set()
+        while panel._submit_in_flight:
+            await pilot.pause()
+        await pilot.pause()
+        assert _kept(drafts) == (["a note"] if answer == "refuses" else [])
+        assert panel._note_input.value == (typed or ("a note" if answer == "refuses" else ""))
+
+
+async def test_an_input_emptied_just_now_is_not_overlooked(store, drafts):
+    """An answer can come before the panel is told that the input changed."""
+    for days, text in ((3, "first"), (2, "second"), (1, "third")):
+        _put_away(drafts, text, days=days)
+    async with _case_open(_app(Core(), store, draft_store=drafts)) as (pilot, panel):
+        error, status = panel.query_one("#error"), panel.query_one("#status")
+        panel._note_input.value = ""
+        panel._restore_unsaved(error)
+        await pilot.pause()
+        assert (panel._note_input.value, _kept(drafts)) == ("second", ["second", "third"])
+        panel._note_input.value = ""
+        panel._submit_failed("refused", Draft("case-1", ALICE.recorded, "a note"), error, status)
+        await pilot.pause()
+        assert (panel._note_input.value, _kept(drafts)) == ("a note", ["third", "a note"])
+        # The input is another draft's, though it says the same.
+        panel._submit_failed("refused", Draft("case-1", ALICE.recorded, "a note"), error, status)
+        panel._note_input.value = ""
+        await pilot.pause()
+        assert _kept(drafts) == ["third", "a note"]
+        assert [draft.text for draft in panel._unsaved] == ["third", "a note"]
 
 
 async def test_a_note_is_on_disk_once_while_it_is_sent(store, drafts, monkeypatch):
@@ -532,7 +585,9 @@ async def test_a_note_is_on_disk_once_while_it_is_sent(store, drafts, monkeypatc
         assert (_kept(drafts), len(core.stored)) == ([], 3)
 
 
-async def test_a_case_closed_while_its_note_is_refused_says_so(store, drafts):
+@pytest.mark.parametrize("built", [True, False])
+async def test_a_case_closed_while_its_note_is_refused_says_so(store, drafts, built):
+    """``built``: on disk meanwhile as a note to send, else as a draft."""
     core, answer = Core(), asyncio.Event()
     core.note = "refuses"
 
@@ -542,7 +597,10 @@ async def test_a_case_closed_while_its_note_is_refused_says_so(store, drafts):
         return await core(request)
 
     async with _case_open(app := _app(slow, store, draft_store=drafts)) as (pilot, panel):
+        if not built:
+            panel._cached_case = None
         await _send(pilot, panel, "a note")
+        assert (len(_on_disk(store)), len(_kept(drafts))) == (int(built), int(not built))
         again = await _reopen(app, pilot)
         # Still being sent: not to be sent a second time from here.
         assert (again._note_input.value, _said(app)) == ("", [])
@@ -565,16 +623,22 @@ async def test_a_refusal_the_operator_sees_is_not_announced(store, drafts):
         assert _said(app) == []
 
 
-async def test_a_queued_note_is_no_draft(store, drafts):
-    _put_away(drafts, "a note")
+@pytest.mark.parametrize("disk_full", [False, True])
+async def test_a_queued_note_is_no_draft(store, drafts, monkeypatch, disk_full):
+    _put_away(drafts, "a note", days=1)
+    _put_away(drafts, "another")
+    if disk_full:
+        monkeypatch.setattr(store, "save", Mock(side_effect=OSError(28, "No space left")))
     core = Core()
     core.note = "down"
     async with _case_open(app := _app(core, store, draft_store=drafts)) as (pilot, panel):
         await panel._note_input.action_submit()
         await pilot.pause()
         await pilot.pause()
-        assert (len(app.write_queue), _on_disk(store), _kept(drafts)) == (1, ["a note"], [])
-        assert (await _reopen(app, pilot))._note_input.value == ""
+        assert (len(app.write_queue), _kept(drafts)) == (1, ["another"])
+        assert _on_disk(store) == ([] if disk_full else ["a note"])
+        assert panel._note_input.value == "another"
+        assert (await _reopen(app, pilot))._note_input.value == "another"
 
 
 async def test_the_operator_is_told_which_cases_have_a_note(store, drafts):
@@ -608,14 +672,16 @@ async def test_the_operator_is_told_which_drafts_were_given_up(store, tmp_path):
 async def test_drafts_that_cannot_be_read_do_not_stop_the_bench(store, drafts, tmp_path):
     (tmp_path / "drafts").mkdir()
     drafts.directory(ALICE.recorded).write_text("a file where the directory goes")
-    async with _case_open(app := _app(Core(), store, draft_store=drafts)) as (_pilot, panel):
+    async with _case_open(app := _app(Core(), store, draft_store=drafts)) as (pilot, panel):
         assert [severity for severity, _ in _said(app)] == ["error", "error"]  # start, case
         await panel._refresh()  # every 5 seconds
+        await pilot.pause()
         assert len(_said(app)) == 2
 
 
 async def test_a_principals_drafts_come_back_once_core_names_them(store, drafts):
-    _put_away(drafts, "hers", author="alice-oncall")
+    for days, text in ((3, "hers"), (2, "second"), (1, "third")):
+        _put_away(drafts, text, author="alice-oncall", days=days)
     principal = operator_identity("alice-oncall", plaintext=True)
     app = _app(Core(), store, operator_identity("operator"), draft_store=drafts)
     async with _case_open(app) as (pilot, panel):
@@ -626,8 +692,12 @@ async def test_a_principals_drafts_come_back_once_core_names_them(store, drafts)
         assert (panel._note_input.value, len(_said(app))) == ("hers", 1)
         panel._note_input.value = "hers, edited"
         await pilot.pause()
-        await panel._refresh()
-        assert (panel._note_input.value, panel._unsaved) == ("hers, edited", [])
+        # Core authenticates another operator for a while.
+        for operator in (ALICE, principal):
+            app.operator_checked(OperatorCheck(operator))
+            await panel._refresh()
+        assert panel._note_input.value == "hers, edited"
+        assert [draft.text for draft in panel._unsaved] == ["second", "third"]
 
 
 async def test_a_draft_never_replaces_what_is_being_typed(store, drafts):

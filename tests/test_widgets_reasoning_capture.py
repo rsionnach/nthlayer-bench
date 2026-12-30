@@ -939,6 +939,21 @@ async def test_an_unsaved_note_typed_again_is_not_unsaved_twice():
             assert (note.value, str(panel.query_one("#error").content)) == ("", "")
 
 
+@pytest.mark.parametrize("which", [0, 1, 2])
+@pytest.mark.asyncio
+async def test_any_note_that_quitting_would_lose_is_mentioned(which):
+    drafts = [_draft("in the input"), _draft("second"), _draft("third")]
+    drafts[which].store_error = "disk full"
+    panel = ReasoningCapturePanel(AsyncMock(), "case-123")
+    panel._unsaved = list(drafts)
+    with _core_notes([]):
+        async with _Harness(panel).run_test() as pilot:
+            await pilot.pause()
+            await panel._refresh()
+            assert panel._draft is drafts[0]
+            assert "disk full" in str(panel.query_one("#error").content)
+
+
 @pytest.mark.asyncio
 async def test_a_note_that_cannot_be_queued_is_kept():
     """Its verdict cannot be built: the case names no verdict to attach it to."""
