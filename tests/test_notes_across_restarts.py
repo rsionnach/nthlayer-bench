@@ -585,8 +585,10 @@ async def test_a_note_is_on_disk_once_while_it_is_sent(store, drafts, monkeypatc
         assert (_kept(drafts), len(core.stored)) == ([], 3)
 
 
-@pytest.mark.parametrize("built", [True, False])
-async def test_a_case_closed_while_its_note_is_refused_says_so(store, drafts, built):
+@pytest.mark.parametrize(("built", "disk_full"), [(True, False), (False, False), (True, True)])
+async def test_a_case_closed_while_its_note_is_refused_says_so(
+    store, drafts, monkeypatch, built, disk_full
+):
     """``built``: on disk meanwhile as a note to send, else as a draft."""
     core, answer = Core(), asyncio.Event()
     core.note = "refuses"
@@ -604,12 +606,15 @@ async def test_a_case_closed_while_its_note_is_refused_says_so(store, drafts, bu
         again = await _reopen(app, pilot)
         # Still being sent: not to be sent a second time from here.
         assert (again._note_input.value, _said(app)) == ("", [])
+        if disk_full:
+            monkeypatch.setattr(drafts, "save", Mock(side_effect=OSError(28, "No space left")))
         answer.set()
         while panel._submit_in_flight:
             await pilot.pause()
         ((severity, message),) = _said(app)
         assert (severity, "case-1" in message) == ("error", True)
-        assert _kept(drafts) == ["a note"]
+        assert _kept(drafts) == ([] if disk_full else ["a note"])
+        assert ("No space left" in message) == disk_full
         assert (await _reopen(app, pilot))._note_input.value == "a note"
         assert len(_said(app)) == 1
 
@@ -773,9 +778,71 @@ async def test_a_draft_that_would_not_survive_quitting_says_so(store, drafts, tm
     async with _case_open(app := _app(core, store, **options)) as (pilot, panel):
         await _send(pilot, panel, "a note")
         await pilot.pause()
-        (draft,) = app.drafts.of_case("case-1", [ALICE.recorded]) if why == "home" else [panel._draft]
-        assert draft.store_error
-        assert draft.store_error in str(panel.query_one("#error").content)
+        lost = panel._draft.store_error
+        assert lost and lost in str(panel.query_one("#error").content)
+        # Kept for as long as the Bench runs all the same.
+        panel = await _reopen(app, pilot)
+        assert panel._note_input.value == "a note"
+        assert lost in str(panel.query_one("#error").content)
+
+
+async def test_an_edit_the_disk_refuses_says_so_at_once(store, drafts, monkeypatch):
+    """Not with the next refresh, which a core that hangs holds up."""
+    _put_away(drafts, "a note")
+    async with _case_open(_app(Core(), store, draft_store=drafts)) as (pilot, panel):
+        def error() -> str:
+            return str(panel.query_one("#error").content)
+
+        save = drafts.save
+        monkeypatch.setattr(drafts, "save", Mock(side_effect=OSError(28, "No space left")))
+        panel._note_input.value = "a note, edited"
+        await pilot.pause()
+        assert "No space left" in error() and "not saved" in error().splitlines()[0]
+        panel._render_error("Core unreachable")
+        panel._note_input.value = "a note, edited again"
+        await pilot.pause()
+        assert "Core unreachable" in error()  # typing does not wipe it
+        monkeypatch.setattr(drafts, "save", save)
+        panel._note_input.value = "a note, edited once more"
+        await pilot.pause()
+        assert "No space left" not in error()
+
+
+async def test_drafts_that_could_not_be_read_once_come_back(store, drafts, monkeypatch):
+    _put_away(drafts, "a note")
+    read = drafts.read
+    monkeypatch.setattr(drafts, "read", Mock(side_effect=OSError(5, "Input/output error")))
+    async with _case_open(app := _app(Core(), store, draft_store=drafts)) as (pilot, panel):
+        await panel._refresh()
+        await pilot.pause()
+        assert panel._note_input.value == ""
+        said = len(_said(app))
+        monkeypatch.setattr(drafts, "read", read)
+        await panel._refresh()
+        await pilot.pause()
+        assert (panel._note_input.value, len(_said(app))) == ("a note", said)
+        panel._note_input.value = ""
+        await pilot.pause()
+        await panel._refresh()
+        assert (panel._note_input.value, _kept(drafts)) == ("", [])
+
+
+@pytest.mark.parametrize("sent", [True, False])
+async def test_a_draft_that_cannot_be_deleted_is_announced_once(store, drafts, monkeypatch, sent):
+    """The next Bench will offer it again."""
+    _put_away(drafts, "a note")
+    async with _case_open(app := _app(Core(), store, draft_store=drafts)) as (pilot, panel):
+        before = len(_said(app))
+        monkeypatch.setattr(drafts, "remove", Mock(side_effect=PermissionError(13, "Permission denied")))
+        if sent:
+            await panel._note_input.action_submit()
+        else:
+            panel._note_input.value = ""
+        await pilot.pause()
+        await pilot.pause()
+        ((severity, message),) = _said(app)[before:]
+        assert (severity, "case-1" in message, "PermissionError" in message) == ("warning", True, True)
+        assert panel._note_input.value == ""
 
 
 def test_a_note_written_before_the_case_was_read_survives_quitting(tmp_path, server):

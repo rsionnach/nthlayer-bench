@@ -132,6 +132,8 @@ class ReasoningCapturePanel(PollingPanel, Vertical):
         self._unsaved: list[Draft] = []
         # The names whose earlier drafts are shown.
         self._drafts_of: set[str] = set()
+        # Why drafts could not be read, as the operator was last told.
+        self._drafts_error = ""
         # The lines on screen, so that a refresh touches only what changed.
         self._lines: list[str] = []
         # Most-recent successful case fetch. Cached so the panel can
@@ -269,7 +271,7 @@ class ReasoningCapturePanel(PollingPanel, Vertical):
                 sent = exc.verdict if isinstance(exc, NoteNotConfirmedError) else None
                 queued = self._enqueue_for_retry(draft, sent, error, status)
                 if queued:
-                    self._drafts.discard(draft)
+                    self._discard(draft)
                     self._clear_submitted(text)
                     self._restore_unsaved(error)
                     self._refresh_pending_status()
@@ -289,7 +291,7 @@ class ReasoningCapturePanel(PollingPanel, Vertical):
             # finally so the in-flight flag is cleared first — otherwise
             # the immediate refresh's lock check would race with the
             # next operator submit.
-            self._drafts.discard(draft)
+            self._discard(draft)
             self._clear_submitted(text)
             self._restore_unsaved(error)
             status.update("")
@@ -318,7 +320,7 @@ class ReasoningCapturePanel(PollingPanel, Vertical):
         self._draft = None
         self._drafts.sending.add(draft.id)
         for same in [other for other in self._unsaved if other.text == text]:
-            self._drafts.discard(same)
+            self._discard(same)
             self._unsaved.remove(same)
         return draft
 
@@ -368,27 +370,37 @@ class ReasoningCapturePanel(PollingPanel, Vertical):
             self._draft.written_at = datetime.now(timezone.utc)
             self._drafts.keep(self._draft)
         else:
-            self._drafts.discard(self._draft)
+            self._discard(self._draft)
             self._draft = None
+
+    def _discard(self, draft: Draft) -> None:
+        """Done with ``draft``: say so if the next Bench will offer it again."""
+        error = self._drafts.discard(draft)
+        if error:
+            self.app.notify(
+                f"A note on {self._case_id} that you sent or discarded could not be deleted"
+                f" from this machine ({error}). Your next Bench will offer it again.",
+                title="Notes not saved", severity="warning",
+            )
 
     def _show_drafts(self) -> None:
         """Give the operator back the notes on this case that were not saved,
-        once for each operator: core may name them after the panel opened."""
+        once for each operator: core may name them after the panel opened.
+        Those that could not be read are looked for again at each refresh."""
         authors = {self._operator().recorded, self._named_operator().recorded}
         if authors == self._drafts_of:
             return
-        self._drafts_of = authors
         shown = {draft.id for draft in (self._draft, *self._unsaved) if draft is not None}
-        try:
-            found = self._drafts.of_case(self._case_id, authors)
-        except Exception as exc:
-            logger.exception("drafts_not_read")
+        found, error = self._drafts.of_case(self._case_id, authors)
+        if not error:
+            self._drafts_of = authors
+        elif error != self._drafts_error:
+            logger.warning("drafts_not_read case_id=%s error=%s", self._case_id, error)
             self.app.notify(
-                f"Notes on {self._case_id} that were not saved could not be read"
-                f" ({describe_exception(exc)}).",
+                f"Notes on {self._case_id} that were not saved could not be read ({error}).",
                 title="Notes not saved", severity="error",
             )
-            return
+        self._drafts_error = error
         self._unsaved += [draft for draft in found if draft.id not in shown]
         self._restore_unsaved(self.query_one("#error", CoreText))
 
@@ -445,7 +457,7 @@ class ReasoningCapturePanel(PollingPanel, Vertical):
         if not self.is_attached:
             self.app.notify(
                 f"A note on {self._case_id} was not saved: {why}. Open the case again to"
-                " send or discard it.",
+                f" send or discard it.{_lost_on_quitting(draft.store_error)}",
                 title="Notes not saved", severity="error",
             )
 
@@ -467,17 +479,22 @@ class ReasoningCapturePanel(PollingPanel, Vertical):
             lines.append(f"Not saved either: {len(self._unsaved) - 2} more")
         if self._unsaved:
             lines.append("Enter in an empty input brings back the oldest.")
-        lost = next((draft.store_error for draft in (self._draft, *self._unsaved)
-                     if draft is not None and draft.store_error), "")
-        if lost:
-            lines.append(f"Not saved on this machine ({lost}): lost if you quit now.")
+        lines.append(_lost_on_quitting(self._store_error()).strip())
         return "\n".join(line for line in lines if line)
+
+    def _store_error(self) -> str:
+        """Why some draft here would not outlive the Bench; "" if all would."""
+        return next((draft.store_error for draft in (self._draft, *self._unsaved)
+                     if draft is not None and draft.store_error), "")
 
     def on_input_changed(self, event: Input.Changed) -> None:
         # The input as it is now: a failed submit may have refilled it since.
+        before = self._store_error()
         self._follow_input()
-        if not self._note_input.value.strip() and self._submit_error:
-            self._show_submit_error(self.query_one("#error", CoreText), "")
+        empty = not self._note_input.value.strip()
+        if (empty and self._submit_error) or self._store_error() != before:
+            self._show_submit_error(
+                self.query_one("#error", CoreText), "" if empty else self._submit_error)
 
     def _refresh_pending_status(self) -> None:
         """Update the status line with the current queued-write count.
@@ -509,6 +526,10 @@ class ReasoningCapturePanel(PollingPanel, Vertical):
             lost = self._write_queue.store_error
             keep = f". Not saved on this machine ({lost}): lost if you quit now" if lost else ""
             status.update(f"Pending submission{plural}: {pending}{why}{keep}")
+
+
+def _lost_on_quitting(store_error: str) -> str:
+    return f" Not saved on this machine ({store_error}): lost if you quit now." if store_error else ""
 
 
 def _format_note_line(note: OperatorNote, own: OperatorIdentity) -> str:

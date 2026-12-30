@@ -363,7 +363,9 @@ src/nthlayer_bench/
   `Drafts(store, no_store_reason)`, one per app, is what the panel uses:
   `keep(draft)`, `discard(draft)`, `of_case(case_id, authors)`, oldest first,
   and `restore(author)` at the start, the only place that gives up old ones,
-  because it says so; it leaves out what this run has kept or shown. A draft the disk refuses lasts as long as the run. One
+  because it says so; it leaves out what this run has kept or shown. A draft the disk refuses lasts as long as the run, and
+  one whose file cannot be deleted is not offered again in it; the panel says
+  both. Drafts that cannot be read are looked for again at each refresh. One
   in `sending` is not offered by another panel on the same case.
 - `write_queue.py` — FIFO for operator-note submissions
   during core outages, on disk too when given a `NoteStore`. `WriteQueue` class: `enqueue(verdict, case_id)`

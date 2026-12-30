@@ -110,29 +110,35 @@ class Drafts:
             draft.store_error = ""
             del self._unstored[draft.id]
 
-    def discard(self, draft: Draft) -> None:
-        """Core has the note, or the operator does not want it."""
+    def discard(self, draft: Draft) -> str:
+        """Core has the note, or the operator does not want it. Returns why its
+        file is still there, for the next run to offer; "" when it is not."""
         self._seen.add(draft.id)
         self._gone.add(draft.id)
         if self._store is None:
-            return
+            return ""
         try:
             self._store.remove(draft)
         except Exception as exc:  # noqa: BLE001 — it is not offered again in this run
             logger.warning("draft_not_removed id=%s error=%s", draft.id, describe_exception(exc))
+            return describe_exception(exc)
+        return ""
 
-    def of_case(self, case_id: str, authors: Iterable[str]) -> list[Draft]:
+    def of_case(self, case_id: str, authors: Iterable[str]) -> tuple[list[Draft], str]:
         """The drafts by ``authors`` on a case, oldest first, but for any being
-        sent. Raises ``OSError`` when the store cannot be read."""
-        authors = set(authors)
+        sent; and why some could not be read, "" when all were."""
+        authors, error = set(authors), ""
         drafts = [draft for draft in self._unstored.values() if draft.author in authors]
         if self._store is not None:
             for author in authors:
-                drafts += self._store.read(author, _now(), known=self._unstored.keys()).notes
+                try:
+                    drafts += self._store.read(author, _now(), known=self._unstored.keys()).notes
+                except Exception as exc:  # noqa: BLE001 — the others are still offered
+                    error = describe_exception(exc)
         drafts = [draft for draft in drafts
                   if draft.case_id == case_id and draft.id not in self._gone | self.sending]
         self._seen.update(draft.id for draft in drafts)
-        return sorted(drafts, key=lambda draft: draft.written_at)
+        return sorted(drafts, key=lambda draft: draft.written_at), error
 
     def restore(self, author: str) -> LoadedNotes[Draft]:
         """What an earlier run left of ``author``'s and this one has not seen
