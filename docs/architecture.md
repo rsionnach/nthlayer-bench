@@ -22,7 +22,8 @@ src/nthlayer_bench/
                 #   (operator_identity, opensrm-mww9).
                 # A token common's client could never send exits too.
                 # --keep-notes: how long an unsent note stays on disk, 1 to
-                #   3650 days, 7 by default (NoteStore, opensrm-09d3).
+                #   3650 days, 7 by default (NoteStore, opensrm-09d3;
+                #   DraftStore, opensrm-2fq3t).
   app.py        # BenchApp (Textual App):
                 # - ConnectionStatus widget polls core /health with
                 #   exponential backoff (base=5s, doubles per failure,
@@ -62,14 +63,16 @@ src/nthlayer_bench/
                 # - _write_queue (WriteQueue, FIFO, on disk too with a
                 #   note_store, which the CLI passes);
                 #   write_queue property (public accessor for screens).
+                # - drafts (Drafts): notes core did not take and the queue
+                #   does not hold, on disk too with a draft_store.
                 # - _poll_escalations(), first in a worker so that a
                 #   core that is down holds up no key or toast,
                 #   dispatches toasts via
                 #   _notify_escalation.
                 # - _restore_notes() queues what the operator's earlier runs
                 #   left on disk, on mount and when core names someone
-                #   else, and says which notes were dropped as too old
-                #   or could not be read.
+                #   else, names the cases that have a draft, and says which
+                #   notes were dropped as too old or could not be read.
                 # - _drain_write_queue() replays pending notes, notifies
                 #   operator on recovery.
                 # - _notify_escalation() maps severity via
@@ -352,8 +355,19 @@ src/nthlayer_bench/
   notes are deleted by their own operator's Bench only, which can say so; a
   file that holds no note is reported and never deleted; a temporary file
   over a day old is what a killed Bench left, and is deleted.
-  `default_notes_dir(environ)` is `$XDG_STATE_HOME` or `~/.local/state`,
-  then `nthlayer-bench/notes`.
+  `default_state_dir(environ)` is `$XDG_STATE_HOME` or `~/.local/state`,
+  then `nthlayer-bench`; the CLI adds `notes` and `drafts`. All but what a
+  queued note is comes from `FileStore`, which the drafts share.
+- `drafts.py` — submitted notes that core did not take, for the operator to
+  send again or discard [opensrm-2fq3t]. `Draft(case_id, author, text,
+  written_at, id, store_error)`; `DraftStore(FileStore)` keeps them on disk;
+  `Drafts(store, no_store_reason)`, one per app, is what the panel uses:
+  `keep(draft)`, `discard(draft)`, `of_case(case_id, authors)`, oldest first,
+  and `restore(author)` at the start, the only place that gives up old ones,
+  because it says so; it leaves out what this run has kept or shown. A draft the disk refuses lasts as long as the run, and
+  one whose file cannot be deleted is not offered again in it; the panel says
+  both. Drafts that cannot be read are looked for again at each refresh. One
+  in `sending` is not offered by another panel on the same case.
 - `write_queue.py` — FIFO for operator-note submissions
   during core outages, on disk too when given a `NoteStore`. `WriteQueue` class: `enqueue(verdict, case_id)`
   appends `PendingNote`; `pending()` returns defensive copy;
@@ -404,8 +418,8 @@ src/nthlayer_bench/
   case-detail left context pane; params: client,
   case_id, operator (a callable giving the OperatorIdentity now: the author
   of a note, and whose own notes `note_author_label` names,
-  opensrm-ss3b), refresh_seconds,
-  write_queue (WriteQueue|None).
+  opensrm-ss3b), named_operator (who they said they are), refresh_seconds,
+  write_queue (WriteQueue|None), drafts (Drafts, else its own).
   compose: Static #notes-title, Vertical #notes-box (holds VerticalScroll
   #notes-list, no taller than its notes), Input
   #note-input, CoreText #status, CoreText #error. Each refresh calls
@@ -424,7 +438,8 @@ src/nthlayer_bench/
   `_do_submit`: try/finally always clears `_submit_in_flight`; clears
   the input once the note is stored or queued, unless other text was typed
   there meanwhile (`_clear_submitted`). On failure `_submit_failed` keeps
-  the note: in the input, or, if other text is there, in `_unsaved`; on
+  the note as a draft: in the input, or, if other text is there, in
+  `_unsaved`; on
   CoreUnreachableError: if write_queue and `_cached_case` available,
   builds verdict via `build_operator_note_verdict` and enqueues
   (shows "Pending submission"), else legacy inline-error
@@ -484,14 +499,18 @@ src/nthlayer_bench/
 - `fixtures/lease_answers.json` — core's own answers about a named lease;
   `fixtures/generate_lease_answers.py` asks it, and `deciding_core.py` serves
   them, with the case, to two Benches.
-- `fixtures/core_auth_answers.json` — core's own answers about who calls;
+- `fixtures/notes_1_17_0/` — a queued note as the released 1.17.0 left it on
+  disk (`fixtures/generate_stored_note.py`): its place and format must go on
+  being found.
+- `fixtures/core_auth_answers.json` — core's own answers about who calls, and
+  its refusals of a note;
   `fixtures/generate_core_auth_answers.py` asks it, and `core_auth.py`
   reads them through nthlayer-common's client.
 - `test_sre_*.py` — one file per SRE logic module; defensive guards
   pinned. Across the modules that read a case: `test_sre_case_chain.py`
   (against what the producers write) and `test_sre_case_hostile.py` (every
   field of it given every kind of value).
-- `test_notes_across_restarts.py` — an unsent note from one Bench to the
+- `test_notes_across_restarts.py` — an unsent note or a draft from one Bench to the
   next: the app run and quit as the command does it, against a core on a
   socket that refuses, says nothing, or stores the note and says nothing
   [opensrm-09d3].
@@ -742,12 +761,24 @@ persisted to core as `operator_note` verdicts.
 - Widget `_submit_in_flight` bool guard: set synchronously before task
   spawn, cleared in try/finally — prevents double-POST on rapid Enter
   presses.
-- On submit failure the note is kept while the case is open; leaving the
-  case drops it, as it does any typed text [opensrm-ga2a]. It stays in the
+- On submit failure the note becomes a draft (`drafts.py`), kept until the
+  operator sends or discards it [opensrm-ga2a, opensrm-2fq3t]. It stays in the
   input or goes back into one emptied meanwhile. If the operator has typed
   something else there, it is shown below every error (`_unsaved`; the
   first two and a count) and goes back into the input once the next note is
-  stored or queued.
+  stored or queued, or on Enter in an empty input. Not as soon as the input is
+  empty: a held Backspace would discard one after the other.
+- The input does not select its text on focus, as Textual does by default: the
+  first key would replace a note that was given back.
+- The draft in the input (`_draft`) is what the input says: each edit is
+  written to disk, and emptying the input discards it. Typed text that was
+  never submitted is no draft, and leaving the case drops it.
+- The panel shows a case's drafts when it opens, and again when core names
+  another operator: those of the operator core named, and those under the name
+  they gave, written before core had answered. A note is on disk once while it is sent: as a queued note
+  if it could be built, else as a draft. So a Bench that quits meanwhile does
+  not both send it and give it back.
+- A note refused after its case was closed is announced in a toast.
 - One malformed note does not hide the others: a field of the wrong type
   reads as missing.
 - `_render_error()` does not clear the notes list: stale notes are
@@ -820,9 +851,9 @@ when core recovers, by this Bench or by the operator's next one.
   whose operator quit meanwhile was lost. A quit closes the client, which
   fails the request in flight, and then cancels what still runs; both leave
   the note on disk.
-- Not on disk: a note core refused at the first send, which goes back to the
-  operator (opensrm-2fq3t), and one written before the case was first read,
-  which cannot be built yet.
+- Not queued: a note core refused at the first send, and one written before
+  the case was first read, which cannot be built yet. Both are drafts
+  (`drafts.py`): the operator sends them, never the queue.
 - `WriteQueue.drain()` owns its own `asyncio.Lock` (skip-if-locked):
   app-level 5s timer can fire while a previous drain is in progress on
   a slow core; second caller returns `DrainResult(remaining=N)`

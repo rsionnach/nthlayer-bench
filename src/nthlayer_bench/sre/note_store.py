@@ -10,6 +10,9 @@ sent a note beside its author, so another operator's Bench must not send it.
 
 The files hold what the operator typed, in plain text, so only the account the
 Bench runs under can read them.
+
+:class:`FileStore` is the part that knows nothing of queued notes; the drafts
+of ``drafts.py`` are kept by it too.
 """
 from __future__ import annotations
 
@@ -22,6 +25,7 @@ from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
+from typing import Generic, Protocol, TypeVar
 
 from nthlayer_common.verdicts import Verdict
 from nthlayer_common.verdicts.serialise import from_dict, to_dict
@@ -35,6 +39,19 @@ DEFAULT_KEEP_DAYS = 7
 _ABANDONED_SECONDS = 24 * 60 * 60
 
 
+class _Stored(Protocol):
+    """What the store reads of an item itself; the rest it asks a subclass."""
+
+    @property
+    def case_id(self) -> str: ...
+
+    @property
+    def text(self) -> str: ...
+
+
+T = TypeVar("T", bound=_Stored)
+
+
 @dataclass(frozen=True)
 class StoredNote:
     """One note as it was put on disk."""
@@ -43,22 +60,26 @@ class StoredNote:
     case_id: str
     enqueued_at: datetime
 
+    @property
+    def text(self) -> str:
+        return self.verdict.judgment.reasoning
+
 
 @dataclass
-class LoadedNotes:
+class LoadedNotes(Generic[T]):
     """What an operator's directory held."""
 
-    # To be sent, oldest first.
-    notes: list[StoredNote] = field(default_factory=list)
+    # Oldest first.
+    notes: list[T] = field(default_factory=list)
     # Older than the store keeps them: this load gave them up.
-    expired: list[StoredNote] = field(default_factory=list)
+    expired: list[T] = field(default_factory=list)
     # Files that hold no note this Bench can read. They are left where they are.
     unreadable: list[Path] = field(default_factory=list)
 
 
-def default_notes_dir(environ: Mapping[str, str]) -> Path:
-    """Where unsent notes go: the XDG state directory, which is for data that
-    should outlive a restart but is no configuration.
+def default_state_dir(environ: Mapping[str, str]) -> Path:
+    """Where the Bench keeps notes: in the XDG state directory, which is for
+    data that should outlive a restart but is no configuration.
 
     Raises ``RuntimeError`` when there is none and no home directory either.
     """
@@ -66,11 +87,12 @@ def default_notes_dir(environ: Mapping[str, str]) -> Path:
     # The XDG specification: a relative path is invalid, and is ignored.
     if not state.is_absolute():
         state = Path.home() / ".local" / "state"
-    return state / "nthlayer-bench" / "notes"
+    return state / "nthlayer-bench"
 
 
-class NoteStore:
-    """The unsent notes for one core, in a directory per author."""
+class FileStore(Generic[T]):
+    """Items for one core, a file each, in a directory per author. A subclass
+    says what an item is."""
 
     def __init__(self, root: Path, core_url: str, *, keep_days: int = DEFAULT_KEEP_DAYS) -> None:
         self._root = root
@@ -78,24 +100,34 @@ class NoteStore:
         self.keep_days = keep_days
 
     def directory(self, author: str) -> Path:
-        """``author``'s notes for this core. Hashed: neither a URL nor a name
+        """``author``'s items for this core. Hashed: neither a URL nor a name
         is a safe directory name. Stripped, as a note's author is."""
         key = json.dumps([self._core_url, author.strip()])
         return self._root / hashlib.sha256(key.encode()).hexdigest()[:32]
 
-    def _path(self, verdict: Verdict) -> Path:
-        return self.directory(verdict.metadata.custom["author"]) / f"{verdict.id}.json"
+    def _key(self, item: T) -> tuple[str, str]:
+        """``item``'s author and id: where its file goes."""
+        raise NotImplementedError
 
-    def save(self, note: StoredNote) -> None:
-        """Write ``note``, whole or not at all. Raises ``OSError``."""
-        path = self._path(note.verdict)
+    def _written_at(self, item: T) -> datetime:
+        raise NotImplementedError
+
+    def _to_json(self, item: T) -> dict:
+        raise NotImplementedError
+
+    def _from_json(self, data: dict) -> T:
+        """Raises any exception when ``data`` is no item."""
+        raise NotImplementedError
+
+    def _path(self, author: str, item_id: str) -> Path:
+        return self.directory(author) / f"{item_id}.json"
+
+    def save(self, item: T) -> None:
+        """Write ``item``, whole or not at all. Raises ``OSError``."""
+        path = self._path(*self._key(item))
         self._root.mkdir(mode=0o700, parents=True, exist_ok=True)
         path.parent.mkdir(mode=0o700, exist_ok=True)
-        text = json.dumps({
-            "case_id": note.case_id,
-            "enqueued_at": note.enqueued_at.isoformat(),
-            "verdict": to_dict(note.verdict),
-        }, indent=2)
+        text = json.dumps(self._to_json(item), indent=2)
         # mkstemp's file is readable by its owner only.
         handle, temporary = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
         try:
@@ -106,15 +138,23 @@ class NoteStore:
             os.unlink(temporary)
             raise
 
-    def remove(self, verdict: Verdict) -> None:
-        """Forget a note; one that is not there is no error. Raises ``OSError``."""
-        self._path(verdict).unlink(missing_ok=True)
-
-    def load(self, author: str, now: datetime, known: Collection[str] = ()) -> LoadedNotes:
-        """``author``'s notes for this core, but for the ids in ``known``.
+    def load(self, author: str, now: datetime, known: Collection[str] = ()) -> LoadedNotes[T]:
+        """``author``'s items for this core, but for the ids in ``known``.
         Deletes those older than ``keep_days``. Raises ``OSError`` when the
         directory cannot be read."""
-        loaded = LoadedNotes()
+        loaded = self.read(author, now, known)
+        oldest = now - timedelta(days=self.keep_days)
+        loaded.expired = [item for item in loaded.notes if self._written_at(item) < oldest]
+        loaded.notes = [item for item in loaded.notes if self._written_at(item) >= oldest]
+        for item in loaded.expired:
+            path = self._path(*self._key(item))
+            logger.warning("note_expired path=%s case_id=%s", path, item.case_id)
+            self._unlink(path)
+        return loaded
+
+    def read(self, author: str, now: datetime, known: Collection[str] = ()) -> LoadedNotes[T]:
+        """As :meth:`load`, but gives up none for its age."""
+        loaded: LoadedNotes[T] = LoadedNotes()
         try:
             names = sorted(os.listdir(self.directory(author)))
         except FileNotFoundError:
@@ -126,20 +166,13 @@ class NoteStore:
             if not name.endswith(".json") or name.removesuffix(".json") in known:
                 continue
             try:
-                note = self._read(path)
+                loaded.notes.append(self._read(path))
             except FileNotFoundError:
                 continue  # another Bench has just sent it
             except Exception as exc:  # noqa: BLE001 — a file may hold anything
                 logger.warning("note_file_unreadable path=%s error=%s", path, describe_exception(exc))
                 loaded.unreadable.append(path)
-                continue
-            if now - note.enqueued_at <= timedelta(days=self.keep_days):
-                loaded.notes.append(note)
-                continue
-            logger.warning("note_expired verdict_id=%s case_id=%s", note.verdict.id, note.case_id)
-            loaded.expired.append(note)
-            self._unlink(path)
-        loaded.notes.sort(key=lambda note: note.enqueued_at)
+        loaded.notes.sort(key=self._written_at)
         return loaded
 
     def _unlink(self, path: Path) -> None:
@@ -157,21 +190,49 @@ class NoteStore:
         if age > _ABANDONED_SECONDS:
             self._unlink(path)
 
-    def _read(self, path: Path) -> StoredNote:
-        data = json.loads(path.read_text(encoding="utf-8"))
-        note = StoredNote(
+    def _read(self, path: Path) -> T:
+        item = self._from_json(json.loads(path.read_text(encoding="utf-8")))
+        if self._written_at(item).utcoffset() is None:
+            raise ValueError("its time has no time zone")
+        if not isinstance(item.case_id, str) or not isinstance(item.text, str):
+            raise ValueError("its case or its text is not a string")
+        # Else it could not be removed once sent.
+        if self._path(*self._key(item)) != path:
+            raise ValueError("the file is not where its note belongs")
+        return item
+
+
+class NoteStore(FileStore[StoredNote]):
+    """The notes core has not taken yet, each as the verdict to send."""
+
+    def remove(self, verdict: Verdict) -> None:
+        """Forget a note; one that is not there is no error. Raises ``OSError``."""
+        self._path(*self._verdict_key(verdict)).unlink(missing_ok=True)
+
+    def _verdict_key(self, verdict: Verdict) -> tuple[str, str]:
+        return verdict.metadata.custom["author"], verdict.id
+
+    def _key(self, item: StoredNote) -> tuple[str, str]:
+        return self._verdict_key(item.verdict)
+
+    def _written_at(self, item: StoredNote) -> datetime:
+        return item.enqueued_at
+
+    def _to_json(self, item: StoredNote) -> dict:
+        return {
+            "case_id": item.case_id,
+            "enqueued_at": item.enqueued_at.isoformat(),
+            "verdict": to_dict(item.verdict),
+        }
+
+    def _from_json(self, data: dict) -> StoredNote:
+        return StoredNote(
             verdict=from_dict(data["verdict"]),
             case_id=data["case_id"],
             enqueued_at=datetime.fromisoformat(data["enqueued_at"]),
         )
-        if note.enqueued_at.utcoffset() is None:
-            raise ValueError("enqueued_at has no time zone")
-        if not isinstance(note.case_id, str) or not isinstance(note.verdict.judgment.reasoning, str):
-            raise ValueError("its case or its text is not a string")
-        # Else it could not be removed once sent.
-        if self._path(note.verdict) != path:
-            raise ValueError("the file is not where its note belongs")
-        return note
 
 
-__all__ = ["DEFAULT_KEEP_DAYS", "LoadedNotes", "NoteStore", "StoredNote", "default_notes_dir"]
+__all__ = [
+    "DEFAULT_KEEP_DAYS", "FileStore", "LoadedNotes", "NoteStore", "StoredNote", "default_state_dir",
+]

@@ -7,7 +7,8 @@ import sys
 from nthlayer_common.api_client import CORE_TOKEN_ENV, CoreAPIClient
 
 from nthlayer_bench import __version__
-from nthlayer_bench.sre.note_store import DEFAULT_KEEP_DAYS, NoteStore, default_notes_dir
+from nthlayer_bench.sre.drafts import DraftStore
+from nthlayer_bench.sre.note_store import DEFAULT_KEEP_DAYS, NoteStore, default_state_dir
 from nthlayer_bench.sre.operator_identity import (
     DEFAULT_OPERATOR,
     OPERATOR_ENV,
@@ -77,10 +78,11 @@ def main():
                              "core authenticates you by a token.")
     parser.add_argument("--keep-notes", type=_keep_days, default=DEFAULT_KEEP_DAYS,
                         metavar="DAYS",
-                        help="How long a note that core could not take is kept on this "
-                             "machine, 1 to 3650 days (default: %(default)s). Your Bench "
-                             "sends it when it next reaches the same core; an older one is "
-                             "deleted when the Bench starts.")
+                        help="How long a note that core did not take is kept on this "
+                             "machine, 1 to 3650 days (default: %(default)s). One core "
+                             "could not take is sent when your Bench next reaches the same "
+                             "core; one it refused is given back to you with its case. An "
+                             "older one is deleted when the Bench starts.")
 
     args = parser.parse_args()
 
@@ -98,16 +100,19 @@ def main():
         # there it would end in a traceback [opensrm-hz6y].
         sys.exit(str(exc))
 
-    store, no_store_reason = None, ""
+    note_store, draft_store, no_store_reason = None, None, ""
     try:
-        store = NoteStore(default_notes_dir(os.environ), args.core_url, keep_days=args.keep_notes)
+        state = default_state_dir(os.environ)
+        note_store = NoteStore(state / "notes", args.core_url, keep_days=args.keep_notes)
+        draft_store = DraftStore(state / "drafts", args.core_url, keep_days=args.keep_notes)
     except RuntimeError:
         no_store_reason = "you have no home directory"
 
     from nthlayer_bench.app import BenchApp
 
     app = BenchApp(core_url=args.core_url, initial_case_id=initial_case_id,
-                   identity=operator, note_store=store, no_store_reason=no_store_reason)
+                   identity=operator, note_store=note_store, draft_store=draft_store,
+                   no_store_reason=no_store_reason)
     app.run()
 
 

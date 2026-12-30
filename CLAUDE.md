@@ -23,8 +23,8 @@ operator work.
    repo. The architectural separation is the point of Tier 3: the
    TUI is observable, replaceable, and decouplable. If you need data
    not exposed by the core API, add a core endpoint first. The one thing
-   the Bench keeps itself is notes core has not taken yet
-   (`sre/note_store.py`), in plain files.
+   the Bench keeps itself is notes core has not taken
+   (`sre/note_store.py`, `sre/drafts.py`), in plain files.
 
 2. **Logic modules in `sre/` are Textual-free.** Each `sre/<feature>.py`
    is pure async logic returning dataclasses or strings. No `from
@@ -75,7 +75,9 @@ operator work.
    at drain-time; that would create a duplicate audit-trail entry.
    A note is on disk (`sre/note_store.py`) from before it is first sent
    until core has it. One core refuses at the first send leaves the disk and
-   goes back to the operator; one refused on a replay stays queued. A note
+   goes back to the operator as a draft (`sre/drafts.py`), which only the
+   operator sends again: never queue one, nor keep it beside the queued notes
+   [opensrm-2fq3t]. One refused on a replay stays queued. A note
    belongs to its author: a Bench takes back only its own operator's, for its
    own core [opensrm-09d3].
 

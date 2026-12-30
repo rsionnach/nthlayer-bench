@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import stat
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -13,7 +14,7 @@ import pytest
 from nthlayer_common.api_client import APIResult, CoreAPIClient
 from nthlayer_common.verdicts.serialise import to_dict
 
-from nthlayer_bench.sre.note_store import LoadedNotes, NoteStore, StoredNote, default_notes_dir
+from nthlayer_bench.sre.note_store import LoadedNotes, NoteStore, StoredNote, default_state_dir
 from nthlayer_bench.sre.reasoning_capture import build_operator_note_verdict
 from nthlayer_bench.sre.write_queue import WriteQueue
 
@@ -46,6 +47,23 @@ def test_a_note_comes_back_as_it_was(store):
     (back,) = store.load("alice", NOW).notes
     assert to_dict(back.verdict) == to_dict(note.verdict)
     assert (back.case_id, back.enqueued_at) == ("case-1", NOW)
+
+
+def test_the_notes_that_1_17_0_left_are_found(store, tmp_path):
+    """Written by that release (fixtures/generate_stored_note.py)."""
+    left = Path(__file__).parent / "fixtures" / "notes_1_17_0"
+    shutil.copytree(left, tmp_path / "notes")
+    (path,) = _files(tmp_path)
+    (note,) = store.load("alice", NOW).notes
+    assert (note.text, note.case_id, note.enqueued_at) == ("looks like the deploy", "case-1", NOW)
+    # And that release finds what this one writes: a Bench may be downgraded.
+    before = path.read_text()
+    path.unlink()
+    store.save(note)
+    assert _files(tmp_path) == [path]
+    assert path.read_text() == before
+    store.remove(note.verdict)
+    assert _files(tmp_path) == []
 
 
 def test_notes_come_back_oldest_first(store):
@@ -227,7 +245,7 @@ def test_a_file_renamed_into_place_meanwhile_is_no_problem(store, monkeypatch):
 ])
 def test_where_notes_are_kept(monkeypatch, environ, expected):
     monkeypatch.setattr(Path, "home", lambda: Path("/home/x"))
-    assert default_notes_dir(environ) == Path(expected) / "nthlayer-bench" / "notes"
+    assert default_state_dir(environ) == Path(expected) / "nthlayer-bench"
 
 
 # ------------------------------------------------------------------ #

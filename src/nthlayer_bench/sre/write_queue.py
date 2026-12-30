@@ -104,13 +104,14 @@ class WriteQueue:
             self.hold(verdict, case_id)
         self._pending.append(self._held.pop(verdict.id))
 
-    def hold(self, verdict: Verdict, case_id: str) -> None:
+    def hold(self, verdict: Verdict, case_id: str) -> bool:
         """Keep a note on disk while the caller sends it, which can take
         minutes when core hangs: the operator may quit meanwhile. End it with
-        :meth:`enqueue` or :meth:`release`."""
+        :meth:`enqueue` or :meth:`release`. Returns whether it is on disk."""
         item = PendingNote(verdict, case_id, datetime.now(timezone.utc))
         self._held[verdict.id] = item
         self._save(item)
+        return self._store is not None and not item.store_error
 
     def release(self, verdict: Verdict) -> None:
         """Core has a held note, or refused it: forget it. Does nothing to one

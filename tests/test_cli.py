@@ -6,7 +6,7 @@ import hashlib
 import pytest
 
 from nthlayer_bench.cli import _validate_case_id
-from nthlayer_bench.sre import NoteStore, OperatorIdentity
+from nthlayer_bench.sre import DraftStore, NoteStore, OperatorIdentity
 
 
 class TestValidateCaseId:
@@ -71,16 +71,22 @@ class TestOperatorFlag:
     def test_unsent_notes_are_kept_for_a_week_in_the_state_directory(self, monkeypatch, tmp_path):
         bench_app = self._main(
             monkeypatch, ["--core-url", "http://core:1/"], env={"XDG_STATE_HOME": str(tmp_path)})
-        store = bench_app.call_args.kwargs["note_store"]
-        root = tmp_path / "nthlayer-bench" / "notes"
-        assert store.directory("alice") == NoteStore(root, "http://core:1").directory("alice")
-        assert store.keep_days == 7
+        notes, drafts = (bench_app.call_args.kwargs[k] for k in ("note_store", "draft_store"))
+        root = tmp_path / "nthlayer-bench"
+        assert (type(notes), type(drafts)) == (NoteStore, DraftStore)
+        # Apart, so that no Bench takes a draft for a note to send.
+        assert notes.directory("alice") == NoteStore(
+            root / "notes", "http://core:1").directory("alice")
+        assert drafts.directory("alice") == DraftStore(
+            root / "drafts", "http://core:1").directory("alice")
+        assert notes.keep_days == drafts.keep_days == 7
         assert bench_app.call_args.kwargs["no_store_reason"] == ""
 
     def test_how_long_notes_are_kept_is_the_operators_choice(self, monkeypatch):
         for days in ("1", "3650"):
             bench_app = self._main(monkeypatch, ["--keep-notes", days])
             assert bench_app.call_args.kwargs["note_store"].keep_days == int(days)
+            assert bench_app.call_args.kwargs["draft_store"].keep_days == int(days)
 
     @pytest.mark.parametrize("days", ["0", "-1", "3651", "1.5", "week", ""])
     def test_a_number_of_days_that_is_none_exits(self, monkeypatch, capsys, days):
@@ -97,6 +103,7 @@ class TestOperatorFlag:
         monkeypatch.setattr("pathlib.Path.home", no_home)
         bench_app = self._main(monkeypatch, [])
         assert bench_app.call_args.kwargs["note_store"] is None
+        assert bench_app.call_args.kwargs["draft_store"] is None
         assert bench_app.call_args.kwargs["no_store_reason"]
 
     def test_flag_is_passed_to_the_app(self, monkeypatch):
