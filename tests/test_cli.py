@@ -6,7 +6,7 @@ import hashlib
 import pytest
 
 from nthlayer_bench.cli import _validate_case_id
-from nthlayer_bench.sre import OperatorIdentity
+from nthlayer_bench.sre import NoteStore, OperatorIdentity
 
 
 class TestValidateCaseId:
@@ -67,6 +67,37 @@ class TestOperatorFlag:
         monkeypatch.setattr("nthlayer_bench.app.BenchApp", bench_app)
         cli.main()
         return bench_app
+
+    def test_unsent_notes_are_kept_for_a_week_in_the_state_directory(self, monkeypatch, tmp_path):
+        bench_app = self._main(
+            monkeypatch, ["--core-url", "http://core:1/"], env={"XDG_STATE_HOME": str(tmp_path)})
+        store = bench_app.call_args.kwargs["note_store"]
+        root = tmp_path / "nthlayer-bench" / "notes"
+        assert store.directory("alice") == NoteStore(root, "http://core:1").directory("alice")
+        assert store.keep_days == 7
+        assert bench_app.call_args.kwargs["no_store_reason"] == ""
+
+    def test_how_long_notes_are_kept_is_the_operators_choice(self, monkeypatch):
+        for days in ("1", "3650"):
+            bench_app = self._main(monkeypatch, ["--keep-notes", days])
+            assert bench_app.call_args.kwargs["note_store"].keep_days == int(days)
+
+    @pytest.mark.parametrize("days", ["0", "-1", "3651", "1.5", "week", ""])
+    def test_a_number_of_days_that_is_none_exits(self, monkeypatch, capsys, days):
+        with pytest.raises(SystemExit) as exc:
+            self._main(monkeypatch, ["--keep-notes", days])
+        assert exc.value.code == 2
+        assert "1 to 3650" in capsys.readouterr().err
+
+    def test_without_a_home_directory_the_bench_still_starts(self, monkeypatch):
+        def no_home():
+            raise RuntimeError("Could not determine home directory.")
+
+        monkeypatch.delenv("XDG_STATE_HOME", raising=False)
+        monkeypatch.setattr("pathlib.Path.home", no_home)
+        bench_app = self._main(monkeypatch, [])
+        assert bench_app.call_args.kwargs["note_store"] is None
+        assert bench_app.call_args.kwargs["no_store_reason"]
 
     def test_flag_is_passed_to_the_app(self, monkeypatch):
         bench_app = self._main(monkeypatch, ["--operator", " alice "])

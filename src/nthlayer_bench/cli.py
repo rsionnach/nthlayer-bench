@@ -7,6 +7,7 @@ import sys
 from nthlayer_common.api_client import CORE_TOKEN_ENV, CoreAPIClient
 
 from nthlayer_bench import __version__
+from nthlayer_bench.sre.note_store import DEFAULT_KEEP_DAYS, NoteStore, default_notes_dir
 from nthlayer_bench.sre.operator_identity import (
     DEFAULT_OPERATOR,
     OPERATOR_ENV,
@@ -44,6 +45,17 @@ def _validate_case_id(raw: str | None) -> str | None:
     return case_id
 
 
+def _keep_days(raw: str) -> int:
+    """``--keep-notes``: whole days, at least one, and few enough for a date."""
+    try:
+        days = int(raw)
+    except ValueError:
+        days = 0
+    if not 1 <= days <= 3650:
+        raise argparse.ArgumentTypeError(f"{raw!r} is not a whole number of days from 1 to 3650")
+    return days
+
+
 def main():
     parser = argparse.ArgumentParser(description="NthLayer Bench — operator TUI")
     parser.add_argument("-V", "--version", action="version", version=f"%(prog)s {__version__}")
@@ -63,6 +75,12 @@ def main():
                         help="Record your name (from --operator or $NTHLAYER_OPERATOR) "
                              "in core as plain text instead of a hash. Not used either when "
                              "core authenticates you by a token.")
+    parser.add_argument("--keep-notes", type=_keep_days, default=DEFAULT_KEEP_DAYS,
+                        metavar="DAYS",
+                        help="How long a note that core could not take is kept on this "
+                             "machine, 1 to 3650 days (default: %(default)s). Your Bench "
+                             "sends it when it next reaches the same core; an older one is "
+                             "deleted when the Bench starts.")
 
     args = parser.parse_args()
 
@@ -80,10 +98,16 @@ def main():
         # there it would end in a traceback [opensrm-hz6y].
         sys.exit(str(exc))
 
+    store, no_store_reason = None, ""
+    try:
+        store = NoteStore(default_notes_dir(os.environ), args.core_url, keep_days=args.keep_notes)
+    except RuntimeError:
+        no_store_reason = "you have no home directory"
+
     from nthlayer_bench.app import BenchApp
 
     app = BenchApp(core_url=args.core_url, initial_case_id=initial_case_id,
-                   identity=operator)
+                   identity=operator, note_store=store, no_store_reason=no_store_reason)
     app.run()
 
 

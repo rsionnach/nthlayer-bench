@@ -11,7 +11,7 @@ nthlayer-bench --core-url http://localhost:8000
 
 The operator's window into the NthLayer runtime. SREs use it to triage cases, follow situation snapshots, and capture reasoning during incidents. Bench is read-mostly against core — every write goes through the core HTTP API and is subject to the same RBAC + change-freeze rules as worker writes.
 
-- **Stateless** beyond local UI state. All durable state lives in core.
+- **Stateless** beyond local UI state and the notes core has not taken yet. All other durable state lives in core.
 - **Read-mostly.** Lists are polled with staleness thresholds (case list 10 s, situation board 120 s, heartbeats 60 s).
 - **Apache 2.0** licensed.
 
@@ -22,6 +22,7 @@ nthlayer-bench --core-url http://localhost:8000   # launch TUI
 nthlayer-bench --operator alice                    # sign your notes, rejects and approvals (core stores a hash)
 nthlayer-bench --operator alice --plaintext-operator  # ...or the name itself
 NTHLAYER_CORE_TOKEN=... nthlayer-bench             # when core uses tokens: it records the token's owner
+nthlayer-bench --keep-notes 14                     # keep unsent notes for 14 days, not 7
 nthlayer-bench -V                                  # print version
 ```
 
@@ -58,7 +59,9 @@ Bench is a pure HTTP consumer of core. No direct SQLite access — that boundary
 | Read state | `GET /whoami`, `GET /cases`, `GET /verdicts/{id}`, `GET /verdicts/{id}/ancestors`, `GET /assessments`, `GET /heartbeats` |
 | Operator write | `POST /leases/{name}` and `DELETE /leases/{name}` (one decision on a case at a time), `POST /verdicts` (operator-note verdicts from reasoning capture), `POST /verdicts/{id}/override` then `PUT /cases/{id}/resolve` (rejecting a remediation proposal), `POST /verdicts` (an `approval` child approving one) |
 
-Write operations queued during disconnection are replayed on reconnect; conflicts return 409 and surface in the UI.
+### Notes written while core is down
+
+A note core cannot take is kept in a file under `$XDG_STATE_HOME/nthlayer-bench/notes` (by default `~/.local/state/nthlayer-bench/notes`) and sent when core answers, by this Bench or by the next one you start with the same core URL and operator. It is stored in plain text, readable only by your account, and removed once core has it. One that could not be sent within 7 days (`--keep-notes`) is deleted when the Bench starts, which says so. Decisions are never queued: an approval or a reject either reaches core or tells you that it did not.
 
 ## Why a separate Tier 3 process
 

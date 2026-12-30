@@ -225,10 +225,13 @@ class ReasoningCapturePanel(PollingPanel, Vertical):
         self._unsaved = [note for note in self._unsaved if note != text]
         self._show_submit_error(error, "")
         success = False
+        held = None
         try:
             try:
+                held = self._hold(text)
                 await submit_operator_note(
-                    self._client, self._case_id, text, author=self._operator().recorded
+                    self._client, self._case_id, text,
+                    author=self._operator().recorded, verdict=held,
                 )
             except CaseNotFoundError:
                 why = f"case {self._case_id!r} not found"
@@ -270,13 +273,34 @@ class ReasoningCapturePanel(PollingPanel, Vertical):
             self._restore_unsaved(error)
             status.update("")
             success = True
+        except asyncio.CancelledError:
+            # The Bench is closing: leave the note on disk for the next one.
+            held = None
+            raise
         finally:
+            if held is not None:
+                # Off the disk, unless it was queued: then it is held no more.
+                self._write_queue.release(held)
             # Always release the in-flight guard, on success or on any
             # error path. Symmetric with the synchronous set in
             # on_input_submitted so the next submit can proceed.
             self._submit_in_flight = False
         if success:
             await self._refresh()
+
+    def _hold(self, text: str) -> Verdict | None:
+        """The note, built from the cached case and on disk while it is being
+        sent [opensrm-09d3]; None when it cannot be built yet."""
+        if self._write_queue is None or self._cached_case is None:
+            return None
+        try:
+            verdict = build_operator_note_verdict(
+                self._cached_case, text, author=self._operator().recorded
+            )
+        except (ValueError, AnchorVerdictMissingError):
+            return None  # submit_operator_note reads the case again, and says why
+        self._write_queue.hold(verdict, self._case_id)
+        return verdict
 
     def _clear_submitted(self, text: str) -> None:
         """Empty the input, unless the operator typed something else while
@@ -387,7 +411,9 @@ class ReasoningCapturePanel(PollingPanel, Vertical):
             plural = "s" if pending != 1 else ""
             error = self._write_queue.last_error
             why = f" ({error})" if error else ""
-            status.update(f"Pending submission{plural}: {pending}{why}")
+            lost = self._write_queue.store_error
+            keep = f". Not saved on this machine ({lost}): lost if you quit now" if lost else ""
+            status.update(f"Pending submission{plural}: {pending}{why}{keep}")
 
 
 def _format_note_line(note: OperatorNote, own: OperatorIdentity) -> str:
