@@ -10,6 +10,7 @@ from textual.app import App, ComposeResult
 from textual.events import MouseScrollDown
 from textual.widgets import Input, Static
 
+from nthlayer_bench.sre.drafts import Draft
 from nthlayer_bench.sre.operator_identity import OperatorIdentity
 from nthlayer_bench.sre.reasoning_capture import (
     AnchorVerdictMissingError,
@@ -29,6 +30,10 @@ class _Harness(App):
 
     def compose(self) -> ComposeResult:
         yield self._panel
+
+
+def _draft(text: str) -> Draft:
+    return Draft("case-123", "operator", text)
 
 
 def _note(verdict_id: str, text: str = "test", author: str = "alice") -> OperatorNote:
@@ -728,7 +733,8 @@ async def test_down_scrolls_a_list_that_is_not_at_its_end(keys):
 @pytest.mark.asyncio
 async def test_many_unsaved_notes_leave_room_for_the_list():
     panel = ReasoningCapturePanel(AsyncMock(), "case-123")
-    panel._unsaved = [f"{i}" + "x" * 150 for i in range(6)]
+    # The oldest goes into the input.
+    panel._unsaved = [_draft(f"{i}" + "x" * 150) for i in range(7)]
     with _core_notes([]):
         async with _Harness(panel).run_test(size=(36, 24)) as pilot:
             await pilot.pause()
@@ -765,7 +771,8 @@ async def test_a_short_list_starts_at_the_top_and_leaves_the_input_in_place(coun
 @pytest.mark.asyncio
 async def test_a_long_unsaved_note_is_shown_short_and_comes_back_whole():
     panel = ReasoningCapturePanel(AsyncMock(), "case-123")
-    panel._unsaved = ["n" * 80, "x" * 500]
+    # The oldest goes into the input.
+    panel._unsaved = [_draft("oldest"), _draft("n" * 80), _draft("x" * 500)]
     with _core_notes([]), patch(
         "nthlayer_bench.widgets.reasoning_capture.submit_operator_note", new=AsyncMock()
     ):
@@ -890,7 +897,7 @@ async def test_an_unsaved_note_outlives_the_text_typed_over_it():
             note.value = ""
             await pilot.pause()
             assert "first" in error() and "second" in error()
-            assert len(error().splitlines()) == 2  # no blank line above them
+            assert "" not in error().splitlines()  # no blank line above them
             panel._render_error("Core unreachable — retrying.")
             assert "first" in error() and "second" in error()
 
@@ -919,7 +926,7 @@ async def test_an_unsaved_note_outlives_the_text_typed_over_it():
 @pytest.mark.asyncio
 async def test_an_unsaved_note_typed_again_is_not_unsaved_twice():
     panel = ReasoningCapturePanel(AsyncMock(), "case-123")
-    panel._unsaved = ["first"]
+    panel._unsaved = [_draft("first")]
     with _core_notes([]), patch(
         "nthlayer_bench.widgets.reasoning_capture.submit_operator_note", new=AsyncMock()
     ):

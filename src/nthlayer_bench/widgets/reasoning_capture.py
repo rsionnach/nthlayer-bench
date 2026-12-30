@@ -4,14 +4,15 @@ Mounts in the case-detail screen's left context pane. Renders the
 chronological note feed and an input field for new notes; submitting
 posts an ``operator_note`` verdict to core via ``submit_operator_note``.
 
-Bench's first write path. A note that was not saved is kept while the
-case is open: see ``_submit_failed`` for where.
+Bench's first write path. A note that was not saved is kept until the
+operator sends or discards it: see ``_submit_failed`` for where.
 """
 from __future__ import annotations
 
 import asyncio
 import logging
 from collections.abc import Callable
+from datetime import datetime, timezone
 from functools import partial
 
 from textual.app import ComposeResult
@@ -21,6 +22,7 @@ from textual.widgets import Input, Label, Static
 from nthlayer_common.api_client import CoreAPIClient
 from nthlayer_common.verdicts import Verdict
 
+from nthlayer_bench.sre.drafts import Draft, Drafts
 from nthlayer_bench.sre.operator_identity import (
     DEFAULT_OPERATOR,
     OperatorIdentity,
@@ -100,6 +102,7 @@ class ReasoningCapturePanel(PollingPanel, Vertical):
         operator: Callable[[], OperatorIdentity] = partial(operator_identity, DEFAULT_OPERATOR),
         refresh_seconds: float = REFRESH_SECONDS,
         write_queue: WriteQueue | None = None,
+        drafts: Drafts | None = None,
     ) -> None:
         super().__init__(refresh_seconds=refresh_seconds)
         self._client = client
@@ -114,9 +117,17 @@ class ReasoningCapturePanel(PollingPanel, Vertical):
         # Why the last submit failed; each refresh shows it again, until the
         # next submit or an emptied input. "" otherwise.
         self._submit_error = ""
-        # Notes that were not saved and are not in the input either: shown
-        # with every error until they are back there [opensrm-ga2a].
-        self._unsaved: list[str] = []
+        # Keeps the notes that were not saved once this panel is gone: the
+        # app's, or the panel's own.
+        self._drafts = drafts or Drafts()
+        # The one the input holds, if any: editing the input edits it, and
+        # emptying the input discards it [opensrm-2fq3t].
+        self._draft: Draft | None = None
+        # Those that are not in the input: shown with every error until they
+        # are back there [opensrm-ga2a].
+        self._unsaved: list[Draft] = []
+        # The operator whose earlier drafts are shown.
+        self._drafts_of: str | None = None
         # The lines on screen, so that a refresh touches only what changed.
         self._lines: list[str] = []
         # Most-recent successful case fetch. Cached so the panel can
@@ -140,6 +151,7 @@ class ReasoningCapturePanel(PollingPanel, Vertical):
         yield CoreText(id="error")
 
     async def _do_refresh(self) -> None:
+        self._show_drafts()
         try:
             # Fetch case + notes together. The case dict is cached for
             # the offline write-queue path; if core goes down between
@@ -197,13 +209,15 @@ class ReasoningCapturePanel(PollingPanel, Vertical):
     def on_input_submitted(self, event: Input.Submitted) -> None:
         """Operator pressed enter in the note input — submit the note.
 
-        Guards: empty/whitespace-only input is dropped silently (no
-        accidental empty-note POSTs); double-submit (operator hammers
+        Guards: empty/whitespace-only input is never sent (no accidental
+        empty-note POSTs), and brings back a note that was not saved, if
+        there is one; double-submit (operator hammers
         enter) is gated by ``_submit_in_flight`` so the same text only
         crosses the network once.
         """
         text = event.value.strip()
         if not text:
+            self._restore_unsaved(self.query_one("#error", CoreText))
             return
         if self._submit_in_flight:
             return
@@ -222,24 +236,25 @@ class ReasoningCapturePanel(PollingPanel, Vertical):
         status = self.query_one("#status", CoreText)
         error = self.query_one("#error", CoreText)
         status.update("Submitting…")
-        self._unsaved = [note for note in self._unsaved if note != text]
+        draft = self._take_draft(text)
+        self._drafts.sending.add(draft.id)
         self._show_submit_error(error, "")
         success = False
         held = None
         try:
             try:
-                held = self._hold(text)
+                held = self._hold(draft)
                 await submit_operator_note(
                     self._client, self._case_id, text,
                     author=self._operator().recorded, verdict=held,
                 )
             except CaseNotFoundError:
                 why = f"case {self._case_id!r} not found"
-                self._submit_failed(why, text, error, status, again=False)
+                self._submit_failed(why, draft, error, status, again=False)
                 return
             except AnchorVerdictMissingError as exc:
                 why = f"anchor verdict {exc} not found"
-                self._submit_failed(why, text, error, status, again=False)
+                self._submit_failed(why, draft, error, status, again=False)
                 return
             except CoreUnreachableError as exc:
                 # Bead 9b: instead of leaving the operator to retry by
@@ -248,8 +263,9 @@ class ReasoningCapturePanel(PollingPanel, Vertical):
                 # replayed as the same verdict, which core keeps once; one
                 # that was not is built from the cached case.
                 sent = exc.verdict if isinstance(exc, NoteNotConfirmedError) else None
-                queued = self._enqueue_for_retry(text, sent, error, status)
+                queued = self._enqueue_for_retry(draft, sent, error, status)
                 if queued:
+                    self._drafts.discard(draft)
                     self._clear_submitted(text)
                     self._restore_unsaved(error)
                     self._refresh_pending_status()
@@ -257,18 +273,19 @@ class ReasoningCapturePanel(PollingPanel, Vertical):
                 # error above stays; operator can retry manually.
                 return
             except ReasoningCaptureError as exc:
-                self._submit_failed(str(exc), text, error, status)
+                self._submit_failed(str(exc), draft, error, status)
                 return
             except Exception as exc:
                 # The read of the case failed, before anything was sent
                 # [opensrm-6ec6].
                 logger.exception("note_submit_failed")
-                self._submit_failed(describe_exception(exc), text, error, status)
+                self._submit_failed(describe_exception(exc), draft, error, status)
                 return
             # Success. Refresh fires below outside the
             # finally so the in-flight flag is cleared first — otherwise
             # the immediate refresh's lock check would race with the
             # next operator submit.
+            self._drafts.discard(draft)
             self._clear_submitted(text)
             self._restore_unsaved(error)
             status.update("")
@@ -281,6 +298,7 @@ class ReasoningCapturePanel(PollingPanel, Vertical):
             if held is not None:
                 # Off the disk, unless it was queued: then it is held no more.
                 self._write_queue.release(held)
+            self._drafts.sending.discard(draft.id)
             # Always release the in-flight guard, on success or on any
             # error path. Symmetric with the synchronous set in
             # on_input_submitted so the next submit can proceed.
@@ -288,19 +306,40 @@ class ReasoningCapturePanel(PollingPanel, Vertical):
         if success:
             await self._refresh()
 
-    def _hold(self, text: str) -> Verdict | None:
+    def _take_draft(self, text: str) -> Draft:
+        """The draft that is about to be sent, off the panel: the one in the
+        input, one that says the same, or a new one."""
+        same = [draft for draft in self._unsaved if draft.text == text]
+        draft = self._draft or (
+            same[0] if same else Draft(self._case_id, self._operator().recorded, text))
+        self._draft = None
+        self._unsaved = [other for other in self._unsaved if other not in same]
+        for other in same:
+            if other is not draft:
+                self._drafts.discard(other)
+        return draft
+
+    def _hold(self, draft: Draft) -> Verdict | None:
         """The note, built from the cached case and on disk while it is being
-        sent [opensrm-09d3]; None when it cannot be built yet."""
+        sent [opensrm-09d3]; None when it cannot be built yet, and then it is
+        on disk as a draft. As one or the other, so that a Bench that quits
+        meanwhile does not both send it and give it back."""
+        verdict = self._build(draft.text)
+        if verdict is not None and self._write_queue.hold(verdict, self._case_id):
+            self._drafts.discard(draft)
+        else:
+            self._drafts.keep(draft)
+        return verdict
+
+    def _build(self, text: str) -> Verdict | None:
         if self._write_queue is None or self._cached_case is None:
             return None
         try:
-            verdict = build_operator_note_verdict(
+            return build_operator_note_verdict(
                 self._cached_case, text, author=self._operator().recorded
             )
         except (ValueError, AnchorVerdictMissingError):
             return None  # submit_operator_note reads the case again, and says why
-        self._write_queue.hold(verdict, self._case_id)
-        return verdict
 
     def _clear_submitted(self, text: str) -> None:
         """Empty the input, unless the operator typed something else while
@@ -310,16 +349,52 @@ class ReasoningCapturePanel(PollingPanel, Vertical):
 
     def _restore_unsaved(self, error: CoreText) -> None:
         """Put the oldest note that was not saved back in a free input."""
+        self._follow_input()
         if self._unsaved and not self._note_input.value.strip():
-            self._fill_input(self._unsaved.pop(0))
+            self._draft = self._unsaved.pop(0)
+            self._fill_input(self._draft.text)
             self._show_submit_error(error, "This earlier note was not saved — try again.")
+
+    def _follow_input(self) -> None:
+        """Make the draft in the input what the input now says."""
+        text = self._note_input.value.strip()
+        if self._draft is None or self._draft.text == text:
+            return
+        if text:
+            self._draft.text = text
+            self._draft.written_at = datetime.now(timezone.utc)
+            self._drafts.keep(self._draft)
+        else:
+            self._drafts.discard(self._draft)
+            self._draft = None
+
+    def _show_drafts(self) -> None:
+        """Give the operator back the notes on this case that were not saved,
+        once for each operator: core may name them after the panel opened."""
+        author = self._operator().recorded
+        if author == self._drafts_of:
+            return
+        self._drafts_of = author
+        shown = {draft.id for draft in (self._draft, *self._unsaved) if draft is not None}
+        try:
+            found = self._drafts.of_case(self._case_id, author)
+        except Exception as exc:
+            logger.exception("drafts_not_read")
+            self.app.notify(
+                f"Notes on {self._case_id} that were not saved could not be read"
+                f" ({describe_exception(exc)}).",
+                title="Notes not saved", severity="error",
+            )
+            return
+        self._unsaved += [draft for draft in found if draft.id not in shown]
+        self._restore_unsaved(self.query_one("#error", CoreText))
 
     def _fill_input(self, text: str) -> None:
         self._note_input.value = text
         self._note_input.cursor_position = len(text)
 
     def _enqueue_for_retry(
-        self, text: str, sent: Verdict | None, error: CoreText, status: CoreText
+        self, draft: Draft, sent: Verdict | None, error: CoreText, status: CoreText
     ) -> bool:
         """Enqueue the note on the app's write queue: the verdict already
         ``sent``, or one built from the cached case. Returns True if queued,
@@ -327,14 +402,14 @@ class ReasoningCapturePanel(PollingPanel, Vertical):
         raised).
         """
         if self._write_queue is None or (sent is None and self._cached_case is None):
-            self._submit_failed("core unreachable", text, error, status)
+            self._submit_failed("core unreachable", draft, error, status)
             return False
         try:
             verdict = sent or build_operator_note_verdict(
-                self._cached_case, text, author=self._operator().recorded
+                self._cached_case, draft.text, author=self._operator().recorded
             )
         except (ValueError, AnchorVerdictMissingError) as exc:
-            self._submit_failed(str(exc), text, error, status)
+            self._submit_failed(str(exc), draft, error, status)
             return False
         self._write_queue.enqueue(verdict, self._case_id)
         # Status update is delegated to _refresh_pending_status() — the
@@ -345,21 +420,31 @@ class ReasoningCapturePanel(PollingPanel, Vertical):
         return True
 
     def _submit_failed(
-        self, why: str, text: str, error: CoreText, status: CoreText, *, again: bool = True
+        self, why: str, draft: Draft, error: CoreText, status: CoreText, *, again: bool = True
     ) -> None:
-        """Say why the note was not saved, and keep it while the case is open
-        [opensrm-ga2a]: it stays in the input, goes back into one emptied
-        meanwhile, or, when the operator has typed something else there, is
-        shown below the error. ``again`` is whether trying again can help."""
+        """Say why the note was not saved, and keep it [opensrm-ga2a]: it stays
+        in the input, goes back into one emptied meanwhile, or, when the
+        operator has typed something else there, is shown below the error. On
+        a case closed meanwhile it waits for the case to be opened.
+        ``again`` is whether trying again can help."""
         status.update("")
+        self._drafts.keep(draft)
+        self._follow_input()
         if not self._note_input.value.strip():
-            self._fill_input(text)
+            self._fill_input(draft.text)
         message = f"Submit failed: {why}."
-        if self._note_input.value.strip() == text:
+        if self._draft is None and self._note_input.value.strip() == draft.text:
+            self._draft = draft
             message += " Note kept — try again." if again else " Note kept."
         else:
-            self._unsaved.append(text)
+            self._unsaved.append(draft)
         self._show_submit_error(error, message)
+        if not self.is_attached:
+            self.app.notify(
+                f"A note on {self._case_id} was not saved: {why}. Open the case again to"
+                " send or discard it.",
+                title="Notes not saved", severity="error",
+            )
 
     def _show_submit_error(self, error: CoreText, message: str) -> None:
         """Say how the last submit failed, or that an earlier note is back in
@@ -374,14 +459,21 @@ class ReasoningCapturePanel(PollingPanel, Vertical):
         """``message``, and the notes that were not saved: the start of the
         first two and a count, so that they leave room for the list."""
         lines = [message]
-        lines += [f"This note was not saved: {summarise(note)}" for note in self._unsaved[:2]]
+        lines += [f"This note was not saved: {summarise(note.text)}" for note in self._unsaved[:2]]
         if len(self._unsaved) > 2:
             lines.append(f"Not saved either: {len(self._unsaved) - 2} more")
+        if self._unsaved:
+            lines.append("Enter in an empty input brings back the oldest.")
+        lost = next((draft.store_error for draft in (self._draft, *self._unsaved)
+                     if draft is not None and draft.store_error), "")
+        if lost:
+            lines.append(f"Not saved on this machine ({lost}): lost if you quit now.")
         return "\n".join(line for line in lines if line)
 
     def on_input_changed(self, event: Input.Changed) -> None:
         # The input as it is now: a failed submit may have refilled it since.
-        if not self._note_input.value and self._submit_error:
+        self._follow_input()
+        if not self._note_input.value.strip() and self._submit_error:
             self._show_submit_error(self.query_one("#error", CoreText), "")
 
     def _refresh_pending_status(self) -> None:

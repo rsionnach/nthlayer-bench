@@ -1,5 +1,6 @@
-"""An operator's note across a restart of the Bench [opensrm-09d3]: the real
-app, client and files, against a core that is down, hangs or answers."""
+"""An operator's note across a restart of the Bench [opensrm-09d3], and across
+leaving its case [opensrm-2fq3t]: the real app, client and files, against a core
+that is down, hangs, refuses or stores it."""
 from __future__ import annotations
 
 import asyncio
@@ -8,6 +9,7 @@ import threading
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from unittest.mock import Mock
 
 import httpx
 import pytest
@@ -16,6 +18,7 @@ from textual.widgets._toast import Toast
 
 from nthlayer_bench.app import BenchApp
 from nthlayer_bench.screens.case_detail import CaseDetailScreen
+from nthlayer_bench.sre.drafts import Draft, DraftStore
 from nthlayer_bench.sre.escalation import EscalationMonitor
 from nthlayer_bench.sre.note_store import NoteStore, StoredNote
 from nthlayer_bench.sre.operator_check import OperatorCheck
@@ -165,11 +168,12 @@ def server():
     server.stop()
 
 
-def _run_and_quit(server: _Server, store: NoteStore, use) -> None:
+def _run_and_quit(server: _Server, store: NoteStore, use, drafts: DraftStore | None = None) -> None:
     """The Bench as the command runs it, but for the terminal: its own client
     and event loop, ``use(app)`` in place of the operator, then quit."""
     finished = []
-    app = BenchApp(server.url, initial_case_id="case-1", identity=ALICE, note_store=store)
+    app = BenchApp(server.url, initial_case_id="case-1", identity=ALICE, note_store=store,
+                   draft_store=drafts)
 
     async def operate(_pilot) -> None:
         await asyncio.wait_for(use(app), 20)
@@ -388,3 +392,303 @@ async def test_a_directory_that_cannot_be_read_does_not_stop_the_bench(store, tm
         await pilot.pause()
         ((severity, message),) = _toasts(app)
         assert (severity, "NotADirectoryError" in message) == ("error", True)
+
+
+# ------------------------------------------------------------------ #
+# A note core refused is the operator's to send or discard             #
+# ------------------------------------------------------------------ #
+
+@pytest.fixture
+def drafts(tmp_path) -> DraftStore:
+    return DraftStore(tmp_path / "drafts", "http://core:8000")
+
+
+def _kept(drafts: DraftStore, author: str = ALICE.recorded) -> list[str]:
+    return [d.text for d in drafts.read(author, datetime.now(timezone.utc)).notes]
+
+
+def _put_away(drafts: DraftStore, text: str, *, case_id="case-1", author=ALICE.recorded, days=0.0):
+    drafts.save(Draft(case_id, author, text, datetime.now(timezone.utc) - timedelta(days=days)))
+
+
+def _said(app: BenchApp) -> list[tuple[str, str]]:
+    return [(n.severity, n.message) for n in app._notifications if n.title == "Notes not saved"]
+
+
+async def _reopen(app: BenchApp, pilot) -> ReasoningCapturePanel:
+    app.pop_screen()
+    await pilot.pause()
+    await app.push_screen(CaseDetailScreen(app.client, "case-1"))
+    await pilot.pause()
+    panel = app.screen.query_one(ReasoningCapturePanel)
+    await panel._refresh()
+    await pilot.pause()
+    return panel
+
+
+@pytest.mark.parametrize("stored", [True, False])
+@pytest.mark.parametrize("edit", [None, "looks like the deploy, not the load"])
+async def test_a_refused_note_waits_for_its_case_to_be_opened(store, drafts, stored, edit):
+    core = Core()
+    core.note = "refuses"
+    app = _app(core, store, draft_store=drafts if stored else None)
+    async with _case_open(app) as (pilot, panel):
+        await _send(pilot, panel, "looks like the deploy")
+        await pilot.pause()
+        if edit:
+            panel._note_input.value = edit
+            await pilot.pause()
+        kept = edit or "looks like the deploy"
+        assert _kept(drafts) == ([kept] if stored else [])
+
+        panel = await _reopen(app, pilot)
+        assert panel._note_input.value == kept
+        # Given back, not sent.
+        assert (len(core.sent), len(app.write_queue)) == (1, 0)
+
+        core.note = "stores"
+        await panel._note_input.action_submit()
+        await pilot.pause()
+        await pilot.pause()
+        assert [v["judgment"]["reasoning"] for v in core.stored.values()] == [kept]
+        assert (panel._note_input.value, _kept(drafts), _on_disk(store)) == ("", [], [])
+        assert (await _reopen(app, pilot))._note_input.value == ""
+
+
+async def test_a_refused_note_emptied_from_the_input_is_gone_for_good(store, drafts):
+    core = Core()
+    core.note = "refuses"
+    async with _case_open(app := _app(core, store, draft_store=drafts)) as (pilot, panel):
+        await _send(pilot, panel, "a note")
+        await pilot.pause()
+        panel._note_input.value = ""
+        await pilot.pause()
+        assert _kept(drafts) == []
+        # What is typed next is not that note.
+        panel._note_input.value = "something else"
+        await pilot.pause()
+        assert _kept(drafts) == []
+        assert (await _reopen(app, pilot))._note_input.value == ""
+
+
+@pytest.mark.parametrize("empty", ["", "  "])
+async def test_enter_in_an_empty_input_brings_back_the_oldest(store, drafts, empty):
+    for days, text in ((3, "first"), (2, "second"), (1, "third")):
+        _put_away(drafts, text, days=days)
+    core = Core()
+    async with _case_open(_app(core, store, draft_store=drafts)) as (pilot, panel):
+        note = panel._note_input
+        assert note.value == "first"
+        note.value = empty  # discards the first only
+        await pilot.pause()
+        assert (note.value, _kept(drafts)) == (empty, ["second", "third"])
+        await note.action_submit()
+        await pilot.pause()
+        assert (note.value, note.cursor_position) == ("second", len("second"))
+        assert (core.sent, _kept(drafts)) == ([], ["second", "third"])
+        core.note = "refuses"
+        await note.action_submit()
+        await pilot.pause()
+        await pilot.pause()
+        assert sorted(_kept(drafts)) == ["second", "third"]
+
+
+async def test_a_note_said_again_is_one_note(store, drafts):
+    for text in ("same", "same", "other"):
+        _put_away(drafts, text)
+    async with _case_open(_app(Core(), store, draft_store=drafts)) as (pilot, panel):
+        panel._note_input.value = "same"
+        await panel._note_input.action_submit()
+        await pilot.pause()
+        await pilot.pause()
+        assert (panel._note_input.value, _kept(drafts)) == ("other", ["other"])
+
+
+async def test_a_note_is_on_disk_once_while_it_is_sent(store, drafts, monkeypatch):
+    """As a note to send once it can be built, or as a draft before."""
+    core, seen = Core(), []
+
+    async def look(request):
+        if request.method == "POST":
+            seen.append((_on_disk(store), _kept(drafts)))
+        return await core(request)
+
+    _put_away(drafts, "a note")
+    async with _case_open(_app(look, store, draft_store=drafts)) as (pilot, panel):
+        await panel._note_input.action_submit()
+        await pilot.pause()
+        await pilot.pause()
+        panel._cached_case = None
+        await _send(pilot, panel, "too early")
+        await pilot.pause()
+        assert seen == [(["a note"], []), ([], ["too early"])]
+        assert (_on_disk(store), _kept(drafts), len(core.stored)) == ([], [], 2)
+        # Not on disk to be sent: then it stays as a draft until core has it.
+        monkeypatch.setattr(store, "save", Mock(side_effect=OSError(28, "No space left")))
+        await _send(pilot, panel, "disk full")
+        await pilot.pause()
+        assert seen[2:] == [([], ["disk full"])]
+        assert (_kept(drafts), len(core.stored)) == ([], 3)
+
+
+async def test_a_case_closed_while_its_note_is_refused_says_so(store, drafts):
+    core, answer = Core(), asyncio.Event()
+    core.note = "refuses"
+
+    async def slow(request):
+        if request.method == "POST":
+            await answer.wait()
+        return await core(request)
+
+    async with _case_open(app := _app(slow, store, draft_store=drafts)) as (pilot, panel):
+        await _send(pilot, panel, "a note")
+        again = await _reopen(app, pilot)
+        # Still being sent: not to be sent a second time from here.
+        assert (again._note_input.value, _said(app)) == ("", [])
+        answer.set()
+        while panel._submit_in_flight:
+            await pilot.pause()
+        ((severity, message),) = _said(app)
+        assert (severity, "case-1" in message) == ("error", True)
+        assert _kept(drafts) == ["a note"]
+        assert (await _reopen(app, pilot))._note_input.value == "a note"
+        assert len(_said(app)) == 1
+
+
+async def test_a_refusal_the_operator_sees_is_not_announced(store, drafts):
+    core = Core()
+    core.note = "refuses"
+    async with _case_open(app := _app(core, store, draft_store=drafts)) as (pilot, panel):
+        await _send(pilot, panel, "a note")
+        await pilot.pause()
+        assert _said(app) == []
+
+
+async def test_a_queued_note_is_no_draft(store, drafts):
+    _put_away(drafts, "a note")
+    core = Core()
+    core.note = "down"
+    async with _case_open(app := _app(core, store, draft_store=drafts)) as (pilot, panel):
+        await panel._note_input.action_submit()
+        await pilot.pause()
+        await pilot.pause()
+        assert (len(app.write_queue), _on_disk(store), _kept(drafts)) == (1, ["a note"], [])
+        assert (await _reopen(app, pilot))._note_input.value == ""
+
+
+async def test_the_operator_is_told_which_cases_have_a_note(store, drafts):
+    for number, days in ((3, 4), (1, 3), (1, 2)):
+        _put_away(drafts, "x", case_id=f"case-{number}", days=days)
+    async with (app := _app(Core(), store, draft_store=drafts)).run_test() as pilot:
+        await pilot.pause()
+        ((severity, message),) = _said(app)
+        assert (severity, message.endswith("case-3, case-1")) == ("warning", True)
+        assert _toasts(app) == []
+    for number in range(4, 6):
+        _put_away(drafts, "x", case_id=f"case-{number}")
+    async with (app := _app(Core(), store, draft_store=drafts)).run_test() as pilot:
+        await pilot.pause()
+        ((_, message),) = _said(app)
+        assert message.count("case-") == 3
+        assert message.endswith("and 1 more")
+
+
+async def test_the_operator_is_told_which_drafts_were_given_up(store, tmp_path):
+    drafts = DraftStore(tmp_path / "drafts", "http://core:8000", keep_days=2)
+    _put_away(drafts, "old one", case_id="case-7", days=3)
+    async with (app := _app(Core(), store, draft_store=drafts)).run_test() as pilot:
+        await pilot.pause()
+        ((severity, message),) = _said(app)
+        assert severity == "warning"
+        assert "2 days" in message and "case-7: old one" in message
+    assert _kept(drafts) == []
+
+
+async def test_drafts_that_cannot_be_read_do_not_stop_the_bench(store, drafts, tmp_path):
+    (tmp_path / "drafts").mkdir()
+    drafts.directory(ALICE.recorded).write_text("a file where the directory goes")
+    async with _case_open(app := _app(Core(), store, draft_store=drafts)) as (_pilot, panel):
+        assert [severity for severity, _ in _said(app)] == ["error", "error"]  # start, case
+        await panel._refresh()  # every 5 seconds
+        assert len(_said(app)) == 2
+
+
+async def test_a_principals_drafts_come_back_once_core_names_them(store, drafts):
+    _put_away(drafts, "hers", author="alice-oncall")
+    principal = operator_identity("alice-oncall", plaintext=True)
+    app = _app(Core(), store, operator_identity("operator"), draft_store=drafts)
+    async with _case_open(app) as (pilot, panel):
+        assert (panel._note_input.value, _said(app)) == ("", [])
+        app.operator_checked(OperatorCheck(principal))
+        await panel._refresh()
+        await pilot.pause()
+        assert (panel._note_input.value, len(_said(app))) == ("hers", 1)
+        panel._note_input.value = "hers, edited"
+        await pilot.pause()
+        await panel._refresh()
+        assert (panel._note_input.value, panel._unsaved) == ("hers, edited", [])
+
+
+async def test_a_draft_never_replaces_what_is_being_typed(store, drafts):
+    app = _app(Core(), store, operator_identity("operator"), draft_store=drafts)
+    async with _case_open(app) as (pilot, panel):
+        panel._note_input.value = "typing"
+        _put_away(drafts, "earlier", author=ALICE.recorded)
+        app.operator_checked(OperatorCheck(ALICE))
+        await panel._refresh()
+        await pilot.pause()
+        assert panel._note_input.value == "typing"
+        assert "earlier" in str(panel.query_one("#error").content)
+        await panel._note_input.action_submit()
+        await pilot.pause()
+        await pilot.pause()
+        assert panel._note_input.value == "earlier"
+
+
+@pytest.mark.parametrize("why", ["disk", "home"])
+async def test_a_draft_that_would_not_survive_quitting_says_so(store, drafts, tmp_path, why):
+    (tmp_path / "drafts").write_text("a file where the directory goes")
+    core = Core()
+    core.note = "refuses"
+    options = {"draft_store": drafts} if why == "disk" else {"no_store_reason": "no home"}
+    async with _case_open(app := _app(core, store, **options)) as (pilot, panel):
+        await _send(pilot, panel, "a note")
+        await pilot.pause()
+        (draft,) = app.drafts.of_case("case-1", ALICE.recorded) if why == "home" else [panel._draft]
+        assert draft.store_error
+        assert draft.store_error in str(panel.query_one("#error").content)
+
+
+def test_a_note_written_before_the_case_was_read_survives_quitting(tmp_path, server):
+    """It cannot be built yet, so there is nothing to queue. The next Bench
+    gives it back, and sends it only when the operator does."""
+    core = server.core
+    store, drafts = (kind(tmp_path / name, server.url)
+                     for kind, name in ((NoteStore, "notes"), (DraftStore, "drafts")))
+    server.stop()
+
+    async def note_then_quit(app: BenchApp) -> None:
+        await _until(lambda: app.screen.query(ReasoningCapturePanel))
+        panel = app.screen.query_one(ReasoningCapturePanel)
+        await _until(lambda: panel.is_mounted)
+        panel._note_input.value = "looks like the deploy"
+        await panel._note_input.action_submit()
+        await _until(lambda: panel._submit_in_flight)
+        await asyncio.sleep(0.1)
+        assert panel._submit_in_flight and panel._cached_case is None
+
+    _run_and_quit(server, store, note_then_quit, drafts)
+    assert (_on_disk(store), _kept(drafts)) == ([], ["looks like the deploy"])
+    server.start()
+
+    async def look_then_send(app: BenchApp) -> None:
+        await _until(lambda: app.screen.query(ReasoningCapturePanel))
+        panel = app.screen.query_one(ReasoningCapturePanel)
+        await _until(lambda: panel._cached_case)
+        assert (panel._note_input.value, core.sent) == ("looks like the deploy", [])
+        await panel._note_input.action_submit()
+        await _until(lambda: core.stored and not panel._submit_in_flight)
+
+    _run_and_quit(server, store, look_then_send, drafts)
+    assert [v["judgment"]["reasoning"] for v in core.stored.values()] == ["looks like the deploy"]
+    assert (_on_disk(store), _kept(drafts)) == ([], [])

@@ -415,6 +415,7 @@ class CaseDetailScreen(Screen):
                     self._client, self._case_id,
                     operator=partial(self._app_identity, "identity"),
                     write_queue=write_queue,
+                    drafts=getattr(self.app, "drafts", None),
                 )
             yield CaseBriefPanel(self._client, self._case_id)
         yield Footer()

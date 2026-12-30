@@ -13,7 +13,7 @@ import pytest
 from nthlayer_common.api_client import APIResult, CoreAPIClient
 from nthlayer_common.verdicts.serialise import to_dict
 
-from nthlayer_bench.sre.note_store import LoadedNotes, NoteStore, StoredNote, default_notes_dir
+from nthlayer_bench.sre.note_store import LoadedNotes, NoteStore, StoredNote, default_state_dir
 from nthlayer_bench.sre.reasoning_capture import build_operator_note_verdict
 from nthlayer_bench.sre.write_queue import WriteQueue
 
@@ -227,7 +227,7 @@ def test_a_file_renamed_into_place_meanwhile_is_no_problem(store, monkeypatch):
 ])
 def test_where_notes_are_kept(monkeypatch, environ, expected):
     monkeypatch.setattr(Path, "home", lambda: Path("/home/x"))
-    assert default_notes_dir(environ) == Path(expected) / "nthlayer-bench" / "notes"
+    assert default_state_dir(environ) == Path(expected) / "nthlayer-bench"
 
 
 # ------------------------------------------------------------------ #

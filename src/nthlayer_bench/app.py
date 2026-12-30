@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Callable
 from enum import Enum
+from typing import TypeVar
 
 import httpx
 from textual.app import App, ComposeResult
@@ -23,12 +25,13 @@ from textual.widgets import Footer, Header, Static
 from nthlayer_common.api_client import CoreAPIClient
 
 from nthlayer_bench import __version__
+from nthlayer_bench.sre.drafts import Drafts, DraftStore
 from nthlayer_bench.sre.escalation import (
     EscalationEvent,
     EscalationMonitor,
     escalation_message,
 )
-from nthlayer_bench.sre.note_store import NoteStore
+from nthlayer_bench.sre.note_store import FileStore, LoadedNotes, NoteStore
 from nthlayer_bench.sre.operator_check import OperatorCheck, check_operator
 from nthlayer_bench.sre.operator_identity import (
     DEFAULT_OPERATOR,
@@ -40,6 +43,8 @@ from nthlayer_bench.sre.thresholds import describe_exception, one_line, plain_te
 from nthlayer_bench.sre.write_queue import WriteQueue
 
 logger = logging.getLogger(__name__)
+
+T = TypeVar("T")
 
 # Notification poller cadence — the operator gets a toast within ~5s of
 # a high/critical breach landing on core. Matches the brief/review/bench
@@ -222,6 +227,7 @@ class BenchApp(App):
         initial_case_id: str | None = None,
         identity: OperatorIdentity | None = None,
         note_store: NoteStore | None = None,
+        draft_store: DraftStore | None = None,
         no_store_reason: str = "",
     ) -> None:
         super().__init__()
@@ -263,6 +269,10 @@ class BenchApp(App):
         # is none, shown beside each queued note.
         self._note_store = note_store
         self._write_queue = WriteQueue(note_store, no_store_reason=no_store_reason)
+        # Notes core refused, for the operator to send again or discard. Shared,
+        # so that one outlives the case it was written on being closed.
+        self._draft_store = draft_store
+        self.drafts = Drafts(draft_store, no_store_reason=no_store_reason)
 
     @property
     def write_queue(self) -> WriteQueue:
@@ -464,28 +474,45 @@ class BenchApp(App):
                     self.notify("New breaches are announced again.", title="Breach alerts")
 
     def _restore_notes(self) -> None:
-        """Queue the notes this operator's earlier runs could not send, and say
-        what became of any that will not be sent [opensrm-09d3]."""
+        """Queue the notes this operator's earlier runs could not send, say
+        which cases have a note core refused, and what became of any that is
+        given up [opensrm-09d3, opensrm-2fq3t]."""
         title = "Unsent notes"
+        queued = self._from_an_earlier_run(title, self._note_store, self._write_queue.restore)
+        if queued:
+            self.notify(f"From an earlier run, sent once core answers: {len(queued)}.",
+                        title=title)
+        title = "Notes not saved"
+        drafts = self._from_an_earlier_run(title, self._draft_store, self.drafts.restore)
+        if drafts:
+            cases = list(dict.fromkeys(draft.case_id for draft in drafts))
+            more = f" and {len(cases) - 3} more" if len(cases) > 3 else ""
+            self.notify(
+                f"Kept from an earlier run. Open the case to send or discard them:"
+                f" {', '.join(cases[:3])}{more}",
+                title=title, severity="warning", timeout=LAST_WORD_SECONDS,
+            )
+
+    def _from_an_earlier_run(
+        self, title: str, store: FileStore[T] | None, load: Callable[[str], LoadedNotes[T]]
+    ) -> list[T]:
+        """What ``load`` finds of this operator's, once they have been told
+        what it gave up or could not read."""
         try:
-            found = self._write_queue.restore(self.identity.recorded)
+            found = load(self.identity.recorded)
         except Exception as exc:
             logger.exception("notes_not_restored")
             self.notify(
                 f"Notes from an earlier run could not be read ({describe_exception(exc)}).",
                 title=title, severity="error",
             )
-            return
-        if found.notes:
-            self.notify(f"From an earlier run, sent once core answers: {len(found.notes)}.",
-                        title=title)
+            return []
         if found.expired:
-            lines = [f"{note.case_id}: {summarise(note.verdict.judgment.reasoning)}"
-                     for note in found.expired[:3]]
+            lines = [f"{note.case_id}: {summarise(note.text)}" for note in found.expired[:3]]
             if len(found.expired) > 3:
                 lines.append(f"and {len(found.expired) - 3} more")
             self.notify(
-                f"Not sent in {self._note_store.keep_days} days, and will not be:\n" + "\n".join(lines),
+                f"Not sent in {store.keep_days} days, and will not be:\n" + "\n".join(lines),
                 title=title, severity="warning", timeout=LAST_WORD_SECONDS,
             )
         if found.unreadable:
@@ -494,6 +521,7 @@ class BenchApp(App):
                 f" need from it, then delete it: {found.unreadable[0]}",
                 title=title, severity="error", timeout=LAST_WORD_SECONDS,
             )
+        return found.notes
 
     async def _drain_write_queue(self) -> None:
         """Try to replay any queued operator-note submissions.
