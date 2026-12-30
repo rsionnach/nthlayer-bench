@@ -37,7 +37,7 @@ class Draft:
     written_at: datetime = field(default_factory=_now)
     id: str = field(default_factory=lambda: uuid.uuid4().hex)
     # Why it is not on disk; "" when it is.
-    store_error: str = field(default="", compare=False)
+    store_error: str = ""
 
 
 class DraftStore(FileStore[Draft]):
@@ -90,26 +90,24 @@ class Drafts:
     def keep(self, draft: Draft) -> None:
         """Keep ``draft`` as it is now."""
         self._gone.discard(draft.id)
-        error = self._no_store_reason
-        if self._store is not None:
-            error = ""
-            try:
-                self._store.save(draft)
-            except Exception as exc:  # noqa: BLE001 — it is still kept here
-                # Without the path: a temporary file's is another each time.
-                error = getattr(exc, "strerror", None) or describe_exception(exc)
-                if error != draft.store_error:
-                    logger.warning(
-                        "draft_not_stored id=%s error=%s", draft.id, describe_exception(exc))
-        draft.store_error = error
-        if self._store is None or error:
-            self._unstored[draft.id] = draft
+        self._unstored[draft.id] = draft
+        if self._store is None:
+            draft.store_error = self._no_store_reason
+            return
+        try:
+            self._store.save(draft)
+        except Exception as exc:  # noqa: BLE001 — it is still kept here
+            # Without the path: a temporary file's is another each time.
+            error = getattr(exc, "strerror", None) or describe_exception(exc)
+            if error != draft.store_error:
+                logger.warning("draft_not_stored id=%s error=%s", draft.id, describe_exception(exc))
+            draft.store_error = error
         else:
-            self._unstored.pop(draft.id, None)
+            draft.store_error = ""
+            del self._unstored[draft.id]
 
     def discard(self, draft: Draft) -> None:
         """Core has the note, or the operator does not want it."""
-        self._unstored.pop(draft.id, None)
         self._gone.add(draft.id)
         if self._store is None:
             return

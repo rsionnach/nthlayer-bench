@@ -242,7 +242,8 @@ async def test_a_note_left_by_an_earlier_run_is_queued_and_announced(store):
     async with (app := _app(Core(), store)).run_test() as pilot:
         await pilot.pause()
         assert len(app.write_queue) == 1
-        assert [severity for severity, _ in _toasts(app)] == ["information"]
+        ((severity, message),) = _toasts(app)
+        assert (severity, message.endswith(": 1.")) == ("information", True)
 
 
 @pytest.mark.parametrize(("answer", "input_left"), [("stores", ""), ("refuses", "a note")])

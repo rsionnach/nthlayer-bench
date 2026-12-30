@@ -85,7 +85,7 @@ def test_only_the_owner_can_read_a_draft(store, tmp_path):
 
 
 @pytest.mark.parametrize("given", [None, "no home directory"])
-def test_without_a_store_drafts_last_as_long_as_the_run(given):
+def test_without_a_store_drafts_last_as_long_as_the_run(given, caplog):
     drafts = Drafts(no_store_reason=given) if given else Drafts()
     draft = _draft()
     drafts.keep(draft)
@@ -94,6 +94,7 @@ def test_without_a_store_drafts_last_as_long_as_the_run(given):
     assert drafts.restore("alice").notes == []
     drafts.discard(draft)
     assert drafts.of_case("case-1", "alice") == []
+    assert caplog.records == []
 
 
 def test_a_draft_the_disk_refused_lasts_as_long_as_the_run(store, tmp_path, caplog):
@@ -103,9 +104,9 @@ def test_a_draft_the_disk_refused_lasts_as_long_as_the_run(store, tmp_path, capl
     root.rename(tmp_path / "away")
     root.write_text("a file where the directory goes")
     draft.text = "after"
-    for _ in range(2):  # each key the operator types
+    for _ in range(3):  # each key the operator types
         drafts.keep(draft)
-    assert draft.store_error
+    assert draft.store_error in ("Not a directory", "File exists")  # and no path
     assert [r.getMessage().split()[0] for r in caplog.records] == ["draft_not_stored"]
 
     root.unlink()
@@ -116,6 +117,19 @@ def test_a_draft_the_disk_refused_lasts_as_long_as_the_run(store, tmp_path, capl
     assert draft.store_error == ""
     assert [d.text for d in drafts.of_case("case-1", "alice")] == ["after"]
     assert [d.text for d in _next_run(store)] == ["after"]
+    Drafts(store).discard(draft)  # by another Bench
+    assert drafts.of_case("case-1", "alice") == []
+
+
+def test_any_failure_to_store_keeps_the_draft(store, monkeypatch):
+    def no(_draft):
+        raise ValueError("no")
+
+    monkeypatch.setattr(store, "save", no)
+    drafts, draft = Drafts(store), _draft()
+    drafts.keep(draft)
+    assert drafts.of_case("case-1", "alice") == [draft]
+    assert "ValueError" in draft.store_error
 
 
 def test_a_draft_whose_file_stays_is_not_offered_again_in_this_run(store, monkeypatch):
@@ -135,13 +149,14 @@ def test_a_draft_whose_file_stays_is_not_offered_again_in_this_run(store, monkey
 def test_opening_a_case_gives_up_no_draft_but_a_start_does(tmp_path):
     """Only a start tells the operator what it gave up."""
     store = DraftStore(tmp_path, "http://core:8000", keep_days=3)
-    old, new = _draft("old", days=3.1), _draft("new", days=2.9)
-    for draft in (old, new):
+    old = [_draft("oldest", days=5), _draft("old", days=3.1)]
+    new = [_draft("new", days=2.9), _draft("newest")]
+    for draft in old + new:
         Drafts(store).keep(draft)
-    assert _next_run(store) == [old, new]
+    assert _next_run(store) == old + new
     found = Drafts(store).restore("alice")
-    assert (found.notes, found.expired) == ([new], [old])
-    assert _next_run(store) == [new]
+    assert (found.notes, found.expired) == (new, old)
+    assert _next_run(store) == new
 
 
 @pytest.mark.parametrize("spoil", [
