@@ -63,6 +63,12 @@ def test_a_note_is_for_its_own_core_and_author(store, tmp_path):
     assert len(same_core.load("alice", NOW).notes) == 1
 
 
+def test_the_first_note_on_a_machine_makes_its_directories(tmp_path):
+    store = NoteStore(tmp_path / "state" / "nthlayer-bench" / "notes", "http://core:8000")
+    store.save(_note())
+    assert len(store.load("alice", NOW).notes) == 1
+
+
 @pytest.mark.parametrize("author", ["../../etc", "a/b", "x" * 300, "ünï", "."])
 def test_any_author_is_a_usable_directory(store, tmp_path, author):
     store.save(_note(author=author))
@@ -92,6 +98,18 @@ def test_a_removed_note_is_gone_and_may_be_removed_again(store, tmp_path):
     store.remove(note.verdict)
     store.remove(note.verdict)
     assert [n.verdict.id for n in store.load("alice", NOW).notes] == [other.verdict.id]
+
+
+def test_a_note_appears_under_its_name_only_when_whole(store, monkeypatch):
+    note = _note()
+    whole = []
+
+    def rename(source, target):
+        whole.append((json.loads(Path(source).read_text())["verdict"], Path(target).name))
+
+    monkeypatch.setattr("os.replace", rename)
+    store.save(note)
+    assert whole == [(to_dict(note.verdict), f"{note.verdict.id}.json")]
 
 
 def test_a_failed_write_leaves_nothing_behind(store, tmp_path, monkeypatch):
@@ -258,9 +276,10 @@ async def test_each_note_leaves_the_disk_as_soon_as_core_has_it(store):
 
 def test_restoring_twice_queues_a_note_once(store):
     queue = WriteQueue(store)
-    queue.enqueue(_verdict(), "case-1")
+    for text in ("first", "second", "third"):
+        queue.enqueue(_verdict(text), "case-1")
     assert queue.restore("alice").notes == []
-    assert len(queue) == 1
+    assert len(queue) == 3
 
 
 def test_a_held_note_is_on_disk_but_not_queued(store):

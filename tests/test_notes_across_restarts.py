@@ -202,7 +202,7 @@ async def test_a_principals_notes_come_back_once_core_names_them(store):
 
 
 async def test_the_operator_is_told_what_will_not_be_sent(store):
-    for number in range(5):
+    for number in range(4):
         _leave(store, f"old {number}", ALICE.recorded, days=8 + number)
     (store.directory(ALICE.recorded) / "vrd-x.json").write_text("{")
     async with (app := _app(Core(), store)).run_test() as pilot:
@@ -211,7 +211,7 @@ async def test_the_operator_is_told_what_will_not_be_sent(store):
         (dropped, unread) = _toasts(app)
         assert (dropped[0], unread[0]) == ("warning", "error")
         assert dropped[1].count("case-1: old") == 3
-        assert "2 more" in dropped[1]
+        assert "1 more" in dropped[1]
         assert "7 days" in dropped[1]
         assert str(store.directory(ALICE.recorded)) in unread[1]
 
