@@ -6,6 +6,26 @@ across the ecosystem under the v1.5 epic plan; we did not reconstruct phase-by-p
 git history because that history did not exist as commits at the time the work
 was being done. This narrative is the honest substitute.
 
+## [1.17.0](https://github.com/rsionnach/nthlayer-bench/compare/v1.16.2...v1.17.0) (2026-12-30)
+
+
+### Features
+
+* keep unsent notes across a restart, opensrm-09d3 ([fc596cc](https://github.com/rsionnach/nthlayer-bench/commit/fc596ccd77ea60f67f971c5c9cf990900dfa7525))
+
+
+### Bug Fixes
+
+* a core that is down no longer holds up the start, opensrm-09d3 ([51c569a](https://github.com/rsionnach/nthlayer-bench/commit/51c569a29d242de2ec0db02ce38955209d7d5d63))
+* three rare failures of the note store, opensrm-09d3 ([bfcb549](https://github.com/rsionnach/nthlayer-bench/commit/bfcb549fb5f0f1f5120c7389af16a2c2ee19c695))
+* what a note's age and author mean, opensrm-09d3 ([d4080a1](https://github.com/rsionnach/nthlayer-bench/commit/d4080a1869a3d4bca2546b2ecfb322273fe6be5b))
+
+
+### Documentation
+
+* advisory fold-ins for the note store, opensrm-09d3 ([6ded4fd](https://github.com/rsionnach/nthlayer-bench/commit/6ded4fd4f0601e7c63fcbf5ba627dca5669e2cda))
+* name where core's 409 comes from, opensrm-09d3 ([a6abd12](https://github.com/rsionnach/nthlayer-bench/commit/a6abd12937094147a8acf598fe62ca5dede0a032))
+
 ## [1.16.2](https://github.com/rsionnach/nthlayer-bench/compare/v1.16.1...v1.16.2) (2026-12-30)
 
 
