@@ -6,6 +6,23 @@ across the ecosystem under the v1.5 epic plan; we did not reconstruct phase-by-p
 git history because that history did not exist as commits at the time the work
 was being done. This narrative is the honest substitute.
 
+## [1.16.2](https://github.com/rsionnach/nthlayer-bench/compare/v1.16.1...v1.16.2) (2026-12-30)
+
+
+### Bug Fixes
+
+* a lock edited in a merge is someone's work too, opensrm-qr1w ([f96a8a1](https://github.com/rsionnach/nthlayer-bench/commit/f96a8a103bc36e7d010342a2e3047d3c08d29cab))
+* judge the lock's branch by who committed, opensrm-qr1w ([cc9f3aa](https://github.com/rsionnach/nthlayer-bench/commit/cc9f3aa9320a7079c4d1124ffaf971e2567a6394))
+* keep every fix pushed to the lock's pull request, opensrm-qr1w ([f627be0](https://github.com/rsionnach/nthlayer-bench/commit/f627be0141a57211c2f6eea1a3f1c5e14b3761e8))
+* propose a reverted upgrade again, opensrm-qr1w ([a504e48](https://github.com/rsionnach/nthlayer-bench/commit/a504e484d71c5e343a9690aaac9c4e63af997b44))
+* refresh the Python dependencies each week, opensrm-qr1w ([e81203c](https://github.com/rsionnach/nthlayer-bench/commit/e81203c12095183738082ecfe514d72a1749708e))
+* the lock refresh leaves nothing behind unsaid, opensrm-qr1w ([bfd7964](https://github.com/rsionnach/nthlayer-bench/commit/bfd7964be5ef1a2848123a5c21a33254bdd68bdf))
+
+
+### Documentation
+
+* advisory fold-ins for the lock refresh, opensrm-qr1w ([a14c6c2](https://github.com/rsionnach/nthlayer-bench/commit/a14c6c264ea609c92349f4346a61d9fa28558fe3))
+
 ## [1.16.1](https://github.com/rsionnach/nthlayer-bench/compare/v1.16.0...v1.16.1) (2026-12-29)
 
 
