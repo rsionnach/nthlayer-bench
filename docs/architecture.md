@@ -339,8 +339,8 @@ src/nthlayer_bench/
   producers (run from nthlayer-workers).
 - `note_store.py` — unsent notes on disk [opensrm-09d3].
   `NoteStore(root, core_url, keep_days=7)`: `save(StoredNote)`,
-  `remove(verdict)`, `load(author, now) -> LoadedNotes(notes, expired,
-  unreadable)`. A JSON file per note in a directory per core URL and
+  `remove(verdict)`, `load(author, now, known) -> LoadedNotes(notes, expired,
+  unreadable)`, which leaves the ids in `known` alone. A JSON file per note in a directory per core URL and
   author (hashed), files 0600 in directories 0700, written whole (a
   temporary file, then a rename). One file per note rather than one for the
   queue, so that Benches running at once need no lock: none rewrites

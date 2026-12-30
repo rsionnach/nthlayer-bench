@@ -18,7 +18,7 @@ import json
 import logging
 import os
 import tempfile
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -48,7 +48,7 @@ class LoadedNotes:
 
     # To be sent, oldest first.
     notes: list[StoredNote] = field(default_factory=list)
-    # Older than the store keeps them, and deleted by this load.
+    # Older than the store keeps them: this load gave them up.
     expired: list[StoredNote] = field(default_factory=list)
     # Files that hold no note this Bench can read. They are left where they are.
     unreadable: list[Path] = field(default_factory=list)
@@ -77,8 +77,8 @@ class NoteStore:
 
     def directory(self, author: str) -> Path:
         """``author``'s notes for this core. Hashed: neither a URL nor a name
-        is a safe directory name."""
-        key = json.dumps([self._core_url, author])
+        is a safe directory name. Stripped, as a note's author is."""
+        key = json.dumps([self._core_url, author.strip()])
         return self._root / hashlib.sha256(key.encode()).hexdigest()[:32]
 
     def _path(self, verdict: Verdict) -> Path:
@@ -108,16 +108,17 @@ class NoteStore:
         """Forget a note; one that is not there is no error. Raises ``OSError``."""
         self._path(verdict).unlink(missing_ok=True)
 
-    def load(self, author: str, now: datetime) -> LoadedNotes:
-        """``author``'s notes for this core. Deletes those older than
-        ``keep_days``. Raises ``OSError`` when the directory cannot be read."""
+    def load(self, author: str, now: datetime, known: Collection[str] = ()) -> LoadedNotes:
+        """``author``'s notes for this core, but for the ids in ``known``.
+        Deletes those older than ``keep_days``. Raises ``OSError`` when the
+        directory cannot be read."""
         loaded = LoadedNotes()
         try:
             names = sorted(os.listdir(self.directory(author)))
         except FileNotFoundError:
             return loaded
         for name in names:
-            if not name.endswith(".json"):
+            if not name.endswith(".json") or name.removesuffix(".json") in known:
                 continue
             path = self.directory(author) / name
             try:

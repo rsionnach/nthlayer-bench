@@ -479,7 +479,7 @@ class BenchApp(App):
             if len(found.expired) > 3:
                 lines.append(f"and {len(found.expired) - 3} more")
             self.notify(
-                f"Not sent in {self._note_store.keep_days} days, so deleted:\n" + "\n".join(lines),
+                f"Not sent in {self._note_store.keep_days} days, and will not be:\n" + "\n".join(lines),
                 title=title, severity="warning",
             )
         if found.unreadable:

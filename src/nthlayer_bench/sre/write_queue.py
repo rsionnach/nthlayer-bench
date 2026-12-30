@@ -83,8 +83,8 @@ class WriteQueue:
     def __init__(self, store: NoteStore | None = None) -> None:
         self._pending: list[PendingNote] = []
         self._store = store
-        # Ids of notes on disk that a panel is sending.
-        self._held: set[str] = set()
+        # By id, the notes that a panel is sending: on disk, not yet queued.
+        self._held: dict[str, PendingNote] = {}
         # Lock against concurrent drains (the 5s app-level interval
         # could fire while a previous drain is still in flight on a
         # slow core). Same skip-if-locked pattern as the bench panels.
@@ -97,38 +97,32 @@ class WriteQueue:
         """Append a pre-built verdict to the queue. Caller has already
         constructed the verdict (giving it a stable ID), so a queued
         retry submits the same ID core saw on any prior attempt."""
-        item = PendingNote(
-            verdict=verdict,
-            case_id=case_id,
-            enqueued_at=datetime.now(timezone.utc),
-        )
-        self._pending.append(item)
-        self._held.discard(verdict.id)
-        self._save(item)
+        if verdict.id not in self._held:
+            self.hold(verdict, case_id)
+        self._pending.append(self._held.pop(verdict.id))
 
     def hold(self, verdict: Verdict, case_id: str) -> None:
         """Keep a note on disk while the caller sends it, which can take
         minutes when core hangs: the operator may quit meanwhile. End it with
         :meth:`enqueue` or :meth:`release`."""
-        self._held.add(verdict.id)
-        self._save(PendingNote(verdict, case_id, datetime.now(timezone.utc)))
+        item = PendingNote(verdict, case_id, datetime.now(timezone.utc))
+        self._held[verdict.id] = item
+        self._save(item)
 
     def release(self, verdict: Verdict) -> None:
         """Core has a held note, or refused it: forget it. Does nothing to one
         that was queued meanwhile."""
-        if verdict.id in self._held:
-            self._held.remove(verdict.id)
+        if self._held.pop(verdict.id, None) is not None:
             self._forget(verdict)
 
     def restore(self, author: str) -> LoadedNotes:
         """Queue the notes by ``author`` that an earlier run left on disk.
-        Returns what was found, without the notes already queued or held.
+        Returns what was found, leaving alone those already queued or held.
         Raises ``OSError`` when the store cannot be read."""
         if self._store is None:
             return LoadedNotes()
-        loaded = self._store.load(author, datetime.now(timezone.utc))
-        known = self._held | {item.verdict.id for item in self._pending}
-        loaded.notes = [note for note in loaded.notes if note.verdict.id not in known]
+        known = {*self._held, *(item.verdict.id for item in self._pending)}
+        loaded = self._store.load(author, datetime.now(timezone.utc), known)
         self._pending.extend(
             PendingNote(note.verdict, note.case_id, note.enqueued_at) for note in loaded.notes
         )

@@ -69,7 +69,8 @@ def test_the_first_note_on_a_machine_makes_its_directories(tmp_path):
     assert len(store.load("alice", NOW).notes) == 1
 
 
-@pytest.mark.parametrize("author", ["../../etc", "a/b", "x" * 300, "ünï", "."])
+# The last two: a note's author is stripped when the note is built.
+@pytest.mark.parametrize("author", ["../../etc", "a/b", "x" * 300, "ünï", ".", " alice", "alice "])
 def test_any_author_is_a_usable_directory(store, tmp_path, author):
     store.save(_note(author=author))
     (path,) = _files(tmp_path)
@@ -280,6 +281,33 @@ def test_restoring_twice_queues_a_note_once(store):
         queue.enqueue(_verdict(text), "case-1")
     assert queue.restore("alice").notes == []
     assert len(queue) == 3
+
+
+def test_a_queued_note_is_not_given_up_for_its_age(store):
+    """The operator may be renamed, and named back, a week into an outage."""
+    queue = WriteQueue(store)
+    queued, held = _verdict("queued"), _verdict("held")
+    queue.enqueue(queued, "case-1")
+    queue.hold(held, "case-1")
+    store.keep_days = -1  # both are too old
+    assert queue.restore("alice") == LoadedNotes()
+    store.keep_days = 7
+    assert _restored(store) == [queued.id, held.id]
+
+
+def test_a_held_note_on_disk_is_not_written_again(store, monkeypatch):
+    """Were that to fail, the panel would call a note on disk lost."""
+    queue = WriteQueue(store)
+    verdict = _verdict()
+    queue.hold(verdict, "case-1")
+
+    def full(_self, _note):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(NoteStore, "save", full)
+    queue.enqueue(verdict, "case-1")
+    assert (len(queue), queue.store_error) == (1, "")
+    assert _restored(store) == [verdict.id]
 
 
 def test_a_held_note_is_on_disk_but_not_queued(store):
