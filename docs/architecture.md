@@ -347,7 +347,8 @@ src/nthlayer_bench/
   another's file, and a note two of them send has one id, kept once by core.
   Per author, because core records who sent a note beside its author. Old
   notes are deleted by their own operator's Bench only, which can say so; a
-  file that holds no note is reported and never deleted.
+  file that holds no note is reported and never deleted; a temporary file
+  over a day old is what a killed Bench left, and is deleted.
   `default_notes_dir(environ)` is `$XDG_STATE_HOME` or `~/.local/state`,
   then `nthlayer-bench/notes`.
 - `write_queue.py` — FIFO for operator-note submissions
@@ -365,7 +366,8 @@ src/nthlayer_bench/
   panel sends it, since the client may retry for minutes and the operator
   may quit meanwhile; `enqueue` or `release` ends it. `restore(author)`
   queues what earlier runs left. A disk that fails leaves the note queued in
-  memory, `store_error` says why, and each drain tries again.
+  memory, `store_error` says why, and each drain tries again. With no store at all
+  (no home directory) it is `no_store`, the reason the CLI gives.
   `PendingNote(verdict, case_id, enqueued_at, last_error, store_error)`,
   `DrainResult(submitted, duplicates, remaining)`. Spec:
   opensrm-81rn.1 acceptance gap.

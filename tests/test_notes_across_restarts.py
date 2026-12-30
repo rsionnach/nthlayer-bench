@@ -57,8 +57,9 @@ def store(tmp_path) -> NoteStore:
     return NoteStore(tmp_path / "notes", "http://core:8000")
 
 
-def _app(core: Core, store: NoteStore | None, identity=ALICE) -> BenchApp:
-    app = BenchApp(core_url="http://core:8000", identity=identity, note_store=store)
+def _app(core: Core, store: NoteStore | None, identity=ALICE, **options) -> BenchApp:
+    app = BenchApp(
+        core_url="http://core:8000", identity=identity, note_store=store, **options)
     app._client = CoreAPIClient(base_url="http://core:8000", max_retries=0)
     app._client._client = httpx.AsyncClient(
         transport=httpx.MockTransport(core), base_url="http://core:8000")
@@ -162,6 +163,17 @@ async def test_a_note_the_disk_refused_is_shown_as_such(store, tmp_path):
         await pilot.pause()
         assert len(app.write_queue) == 1
         assert app.write_queue.store_error in str(panel.query_one("#status").content)
+
+
+async def test_a_note_with_no_store_is_shown_as_such():
+    core = Core()
+    core.note = "down"
+    app = _app(core, None, no_note_store="no home directory")
+    async with _case_open(app) as (pilot, panel):
+        await _send(pilot, panel, "a note")
+        await pilot.pause()
+        assert len(app.write_queue) == 1
+        assert "no home directory" in str(panel.query_one("#status").content)
 
 
 async def test_a_case_no_note_can_be_built_from_leaves_the_input_free(store):

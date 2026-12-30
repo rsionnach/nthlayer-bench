@@ -62,7 +62,7 @@ class PendingNote:
     enqueued_at: datetime
     # Why the last replay did not store it; "" before the first.
     last_error: str = ""
-    # Why it is not on disk; "" when it is, or when there is no store.
+    # Why it is not on disk; "" when it is.
     store_error: str = ""
 
 
@@ -78,11 +78,12 @@ class DrainResult:
 
 class WriteQueue:
     """FIFO of pending operator-note submissions, kept on disk too when there
-    is a ``store``."""
+    is a ``store``. ``no_store`` is why there is none, for the operator."""
 
-    def __init__(self, store: NoteStore | None = None) -> None:
+    def __init__(self, store: NoteStore | None = None, *, no_store: str = "") -> None:
         self._pending: list[PendingNote] = []
         self._store = store
+        self._no_store = no_store
         # By id, the notes that a panel is sending: on disk, not yet queued.
         self._held: dict[str, PendingNote] = {}
         # Lock against concurrent drains (the 5s app-level interval
@@ -130,13 +131,17 @@ class WriteQueue:
 
     def _save(self, item: PendingNote) -> None:
         if self._store is None:
+            item.store_error = self._no_store
             return
         try:
             self._store.save(StoredNote(item.verdict, item.case_id, item.enqueued_at))
         except Exception as exc:  # noqa: BLE001 — it is still queued in memory
-            error = describe_exception(exc)
+            # Without the path: a temporary file's is another each time.
+            error = getattr(exc, "strerror", None) or describe_exception(exc)
             if error != item.store_error:
-                logger.warning("note_not_stored verdict_id=%s error=%s", item.verdict.id, error)
+                logger.warning(
+                    "note_not_stored verdict_id=%s error=%s", item.verdict.id, describe_exception(exc)
+                )
             item.store_error = error
         else:
             item.store_error = ""

@@ -75,6 +75,7 @@ class TestOperatorFlag:
         root = tmp_path / "nthlayer-bench" / "notes"
         assert store.directory("alice") == NoteStore(root, "http://core:1").directory("alice")
         assert store.keep_days == 7
+        assert bench_app.call_args.kwargs["no_note_store"] == ""
 
     def test_how_long_notes_are_kept_is_the_operators_choice(self, monkeypatch):
         for days in ("1", "3650"):
@@ -87,7 +88,7 @@ class TestOperatorFlag:
             self._main(monkeypatch, ["--keep-notes", days])
         assert exc.value.code == 2
 
-    def test_without_a_home_directory_the_bench_still_starts(self, monkeypatch, capsys):
+    def test_without_a_home_directory_the_bench_still_starts(self, monkeypatch):
         def no_home():
             raise RuntimeError("Could not determine home directory.")
 
@@ -95,7 +96,7 @@ class TestOperatorFlag:
         monkeypatch.setattr("pathlib.Path.home", no_home)
         bench_app = self._main(monkeypatch, [])
         assert bench_app.call_args.kwargs["note_store"] is None
-        assert capsys.readouterr().err
+        assert bench_app.call_args.kwargs["no_note_store"]
 
     def test_flag_is_passed_to_the_app(self, monkeypatch):
         bench_app = self._main(monkeypatch, ["--operator", " alice "])

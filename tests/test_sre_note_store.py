@@ -3,6 +3,7 @@ that uses it."""
 from __future__ import annotations
 
 import json
+import os
 import stat
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -192,11 +193,22 @@ def test_a_file_another_bench_removes_meanwhile_is_no_problem(store, monkeypatch
     assert store.load("alice", NOW) == LoadedNotes()
 
 
-def test_a_half_written_file_is_not_read(store):
+@pytest.mark.parametrize(("age", "left"), [(0, True), (86_400, True), (86_401, False)])
+def test_a_half_written_file_is_no_note_and_goes_once_abandoned(store, age, left):
+    """Another Bench may be writing it now; one over a day old was cut short."""
     store.save(_note())
-    (store.directory("alice") / "tmpabc.tmp").write_text("{")
+    half = store.directory("alice") / "tmpabc.tmp"
+    half.write_text("{")
+    written = NOW.timestamp() - age
+    os.utime(half, (written, written))
     loaded = store.load("alice", NOW)
     assert (len(loaded.notes), loaded.unreadable) == (1, [])
+    assert half.exists() is left
+
+
+def test_a_file_renamed_into_place_meanwhile_is_no_problem(store, monkeypatch):
+    monkeypatch.setattr("os.listdir", lambda _path: ["tmpgone.tmp"])
+    assert store.load("alice", NOW) == LoadedNotes()
 
 
 @pytest.mark.parametrize(("environ", "expected"), [
@@ -347,16 +359,41 @@ async def test_a_note_the_disk_refused_is_queued_and_says_so(store, tmp_path, ca
     queue.hold(verdict, "case-1")
     queue.enqueue(verdict, "case-1")
     assert len(queue) == 1
-    assert "FileExistsError" in queue.store_error
+    assert queue.store_error == "File exists"
     caplog.clear()
     await queue.drain(_core((0, False)))
-    assert "FileExistsError" in queue.store_error
+    assert queue.store_error == "File exists"
     assert not [r for r in caplog.records if "note_not_stored" in r.message]  # said once
 
     (tmp_path / "notes").unlink()
     await queue.drain(_core((0, False)))
     assert queue.store_error == ""
     assert _restored(store) == [verdict.id]
+
+
+async def test_a_directory_that_cannot_be_written_is_logged_once(store, monkeypatch, caplog):
+    """The error names the temporary file, which has another name each time."""
+    names = iter("abc")
+
+    def denied(**_kwargs):
+        raise PermissionError(13, "Permission denied", f"/notes/tmp{next(names)}.tmp")
+
+    monkeypatch.setattr("tempfile.mkstemp", denied)
+    queue = WriteQueue(store)
+    queue.enqueue(_verdict(), "case-1")
+    await queue.drain(_core((0, False)))
+    await queue.drain(_core((0, False)))
+    assert next(names, None) is None  # it did try each time
+    logged = [r.getMessage() for r in caplog.records if "note_not_stored" in r.message]
+    assert len(logged) == 1
+    assert "/notes/tmpa.tmp" in logged[0]
+    assert queue.store_error == "Permission denied"
+
+
+def test_a_note_with_nowhere_to_go_says_so():
+    queue = WriteQueue(no_store="no home directory")
+    queue.enqueue(_verdict(), "case-1")
+    assert queue.store_error == "no home directory"
 
 
 async def test_every_note_the_disk_refused_is_stored_when_it_can_be(store, tmp_path):
@@ -379,7 +416,7 @@ def test_the_note_not_on_disk_may_be_any(store, tmp_path):
     (tmp_path / "notes").rename(tmp_path / "away")
     (tmp_path / "notes").write_text("")
     queue.enqueue(_verdict("not stored"), "case-1")
-    assert "FileExistsError" in queue.store_error
+    assert queue.store_error == "File exists"
 
 
 async def test_a_file_that_cannot_be_removed_does_not_keep_the_note(store, monkeypatch):

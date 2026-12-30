@@ -95,16 +95,16 @@ def main():
         # there it would end in a traceback [opensrm-hz6y].
         sys.exit(str(exc))
 
+    store, no_store = None, ""
     try:
         store = NoteStore(default_notes_dir(os.environ), args.core_url, keep_days=args.keep_notes)
-    except RuntimeError as exc:
-        store = None
-        print(f"Unsent notes will not outlive this Bench: {exc}", file=sys.stderr)
+    except RuntimeError:
+        no_store = "you have no home directory"
 
     from nthlayer_bench.app import BenchApp
 
     app = BenchApp(core_url=args.core_url, initial_case_id=initial_case_id,
-                   identity=operator, note_store=store)
+                   identity=operator, note_store=store, no_note_store=no_store)
     app.run()
 
 

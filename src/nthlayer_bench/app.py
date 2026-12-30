@@ -218,6 +218,7 @@ class BenchApp(App):
         initial_case_id: str | None = None,
         identity: OperatorIdentity | None = None,
         note_store: NoteStore | None = None,
+        no_note_store: str = "",
     ) -> None:
         super().__init__()
         self.core_url = core_url
@@ -254,9 +255,10 @@ class BenchApp(App):
         # Write queue for operator notes that couldn't be submitted
         # because core was unreachable. The drain timer below replays
         # them; 409 conflict detection drops duplicates cleanly. Without a
-        # note_store they do not outlive the app.
+        # note_store they do not outlive the app; no_note_store is why there is
+        # none, shown beside each queued note.
         self._note_store = note_store
-        self._write_queue = WriteQueue(note_store)
+        self._write_queue = WriteQueue(note_store, no_store=no_note_store)
 
     @property
     def write_queue(self) -> WriteQueue:

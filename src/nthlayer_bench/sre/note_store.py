@@ -31,6 +31,8 @@ from nthlayer_bench.sre.thresholds import describe_exception
 logger = logging.getLogger(__name__)
 
 DEFAULT_KEEP_DAYS = 7
+# How old a temporary file must be to be no write in progress.
+_ABANDONED_SECONDS = 24 * 60 * 60
 
 
 @dataclass(frozen=True)
@@ -118,9 +120,11 @@ class NoteStore:
         except FileNotFoundError:
             return loaded
         for name in names:
+            path = self.directory(author) / name
+            if name.endswith(".tmp"):
+                self._remove_abandoned(path, now)
             if not name.endswith(".json") or name.removesuffix(".json") in known:
                 continue
-            path = self.directory(author) / name
             try:
                 note = self._read(path)
             except FileNotFoundError:
@@ -134,12 +138,24 @@ class NoteStore:
                 continue
             logger.warning("note_expired verdict_id=%s case_id=%s", note.verdict.id, note.case_id)
             loaded.expired.append(note)
-            try:
-                path.unlink(missing_ok=True)
-            except OSError as exc:
-                logger.warning("note_file_not_removed path=%s error=%s", path, describe_exception(exc))
+            self._unlink(path)
         loaded.notes.sort(key=lambda note: note.enqueued_at)
         return loaded
+
+    def _unlink(self, path: Path) -> None:
+        try:
+            path.unlink(missing_ok=True)
+        except OSError as exc:
+            logger.warning("note_file_not_removed path=%s error=%s", path, describe_exception(exc))
+
+    def _remove_abandoned(self, path: Path, now: datetime) -> None:
+        """Delete what a Bench killed while writing a note left behind."""
+        try:
+            age = now.timestamp() - path.stat().st_mtime
+        except FileNotFoundError:
+            return  # renamed meanwhile: it was a write in progress
+        if age > _ABANDONED_SECONDS:
+            self._unlink(path)
 
     def _read(self, path: Path) -> StoredNote:
         data = json.loads(path.read_text(encoding="utf-8"))
