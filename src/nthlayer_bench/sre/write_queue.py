@@ -21,9 +21,11 @@ This module backs a write queue on :class:`BenchApp`:
   across replays — letting core return 409 cleanly on the duplicate
   rather than a queued note appearing twice in the audit trail.
 
-In-memory only: the queue does not survive an app restart. Persistent
-queueing is deferred to v2 (would require local storage + replay-on-
-startup that's out of scope for the Tier 3 TUI).
+With a :class:`NoteStore` the queue outlives the Bench [opensrm-09d3]: each
+note is on disk from before it is first sent (:meth:`WriteQueue.hold`) until
+core has it or refuses it, and :meth:`WriteQueue.restore` takes back what an
+earlier run left. A disk that fails costs only that: the note stays queued in
+memory, and :attr:`WriteQueue.store_error` says so.
 
 Spec: opensrm-81rn.1 acceptance gap — write queue with 409 conflict
 detection.
@@ -38,6 +40,7 @@ from datetime import datetime, timezone
 from nthlayer_common.api_client import CoreAPIClient
 from nthlayer_common.verdicts import Verdict
 
+from nthlayer_bench.sre.note_store import LoadedNotes, NoteStore, StoredNote
 from nthlayer_bench.sre.reasoning_capture import submit_operator_note_verdict
 from nthlayer_bench.sre.thresholds import describe_exception, short_reason
 
@@ -55,12 +58,12 @@ class PendingNote:
 
     verdict: Verdict
     case_id: str
-    # Captured for v2 persistence/audit when the queue gains a
-    # disk-backed store. Unused in v1.5 — flagged here so a future
-    # reader doesn't drop it as dead weight.
+    # Its age decides when the note store gives it up.
     enqueued_at: datetime
     # Why the last replay did not store it; "" before the first.
     last_error: str = ""
+    # Why it is not on disk; "" when it is, or when there is no store.
+    store_error: str = ""
 
 
 @dataclass
@@ -74,10 +77,14 @@ class DrainResult:
 
 
 class WriteQueue:
-    """In-memory FIFO of pending operator-note submissions."""
+    """FIFO of pending operator-note submissions, kept on disk too when there
+    is a ``store``."""
 
-    def __init__(self) -> None:
+    def __init__(self, store: NoteStore | None = None) -> None:
         self._pending: list[PendingNote] = []
+        self._store = store
+        # Ids of notes on disk that a panel is sending.
+        self._held: set[str] = set()
         # Lock against concurrent drains (the 5s app-level interval
         # could fire while a previous drain is still in flight on a
         # slow core). Same skip-if-locked pattern as the bench panels.
@@ -90,18 +97,75 @@ class WriteQueue:
         """Append a pre-built verdict to the queue. Caller has already
         constructed the verdict (giving it a stable ID), so a queued
         retry submits the same ID core saw on any prior attempt."""
-        self._pending.append(
-            PendingNote(
-                verdict=verdict,
-                case_id=case_id,
-                enqueued_at=datetime.now(timezone.utc),
-            )
+        item = PendingNote(
+            verdict=verdict,
+            case_id=case_id,
+            enqueued_at=datetime.now(timezone.utc),
         )
+        self._pending.append(item)
+        self._held.discard(verdict.id)
+        self._save(item)
+
+    def hold(self, verdict: Verdict, case_id: str) -> None:
+        """Keep a note on disk while the caller sends it, which can take
+        minutes when core hangs: the operator may quit meanwhile. End it with
+        :meth:`enqueue` or :meth:`release`."""
+        self._held.add(verdict.id)
+        self._save(PendingNote(verdict, case_id, datetime.now(timezone.utc)))
+
+    def release(self, verdict: Verdict) -> None:
+        """Core has a held note, or refused it: forget it. Does nothing to one
+        that was queued meanwhile."""
+        if verdict.id in self._held:
+            self._held.remove(verdict.id)
+            self._forget(verdict)
+
+    def restore(self, author: str) -> LoadedNotes:
+        """Queue the notes by ``author`` that an earlier run left on disk.
+        Returns what was found, without the notes already queued or held.
+        Raises ``OSError`` when the store cannot be read."""
+        if self._store is None:
+            return LoadedNotes()
+        loaded = self._store.load(author, datetime.now(timezone.utc))
+        known = self._held | {item.verdict.id for item in self._pending}
+        loaded.notes = [note for note in loaded.notes if note.verdict.id not in known]
+        self._pending.extend(
+            PendingNote(note.verdict, note.case_id, note.enqueued_at) for note in loaded.notes
+        )
+        return loaded
+
+    def _save(self, item: PendingNote) -> None:
+        if self._store is None:
+            return
+        try:
+            self._store.save(StoredNote(item.verdict, item.case_id, item.enqueued_at))
+        except Exception as exc:  # noqa: BLE001 — it is still queued in memory
+            error = describe_exception(exc)
+            if error != item.store_error:
+                logger.warning("note_not_stored verdict_id=%s error=%s", item.verdict.id, error)
+            item.store_error = error
+        else:
+            item.store_error = ""
+
+    def _forget(self, verdict: Verdict) -> None:
+        if self._store is None:
+            return
+        try:
+            self._store.remove(verdict)
+        except Exception as exc:  # noqa: BLE001 — sent again, it is a duplicate
+            logger.warning(
+                "note_file_not_removed verdict_id=%s error=%s", verdict.id, describe_exception(exc)
+            )
 
     @property
     def last_error(self) -> str:
         """Why the oldest queued note is still here; "" if not yet known."""
         return self._pending[0].last_error if self._pending else ""
+
+    @property
+    def store_error(self) -> str:
+        """Why some queued note would not outlive the Bench; "" if all would."""
+        return next((item.store_error for item in self._pending if item.store_error), "")
 
     def _kept(self, item: PendingNote, error: str) -> None:
         # A drain runs every few seconds: log a failure once, not each time.
@@ -134,6 +198,10 @@ class WriteQueue:
             if not self._pending:
                 return DrainResult()
 
+            for item in self._pending:
+                if item.store_error:
+                    self._save(item)  # the disk may take it now
+
             submitted = 0
             duplicates = 0
             still_pending: list[PendingNote] = []
@@ -151,12 +219,14 @@ class WriteQueue:
 
                 if result.ok:
                     submitted += 1
+                    self._forget(item.verdict)
                     continue
                 if result.status_code == 409:
                     # Already accepted on a prior attempt — drop from
                     # the queue cleanly. This is the load-bearing case
                     # for stable verdict IDs at enqueue time.
                     duplicates += 1
+                    self._forget(item.verdict)
                     continue
                 # Anything else (status=0 / 5xx / 4xx other than 409):
                 # keep queued for the next drain. v1.5 doesn't try to

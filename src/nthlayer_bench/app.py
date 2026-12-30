@@ -28,12 +28,14 @@ from nthlayer_bench.sre.escalation import (
     EscalationMonitor,
     escalation_message,
 )
+from nthlayer_bench.sre.note_store import NoteStore
 from nthlayer_bench.sre.operator_check import OperatorCheck, check_operator
 from nthlayer_bench.sre.operator_identity import (
     DEFAULT_OPERATOR,
     OperatorIdentity,
     operator_identity,
 )
+from nthlayer_bench.sre.reasoning_capture import summarise
 from nthlayer_bench.sre.thresholds import describe_exception, one_line, plain_text
 from nthlayer_bench.sre.write_queue import WriteQueue
 
@@ -215,6 +217,7 @@ class BenchApp(App):
         *,
         initial_case_id: str | None = None,
         identity: OperatorIdentity | None = None,
+        note_store: NoteStore | None = None,
     ) -> None:
         super().__init__()
         self.core_url = core_url
@@ -250,8 +253,10 @@ class BenchApp(App):
         self._escalations_failing = False
         # Write queue for operator notes that couldn't be submitted
         # because core was unreachable. The drain timer below replays
-        # them; 409 conflict detection drops duplicates cleanly.
-        self._write_queue = WriteQueue()
+        # them; 409 conflict detection drops duplicates cleanly. Without a
+        # note_store they do not outlive the app.
+        self._note_store = note_store
+        self._write_queue = WriteQueue(note_store)
 
     @property
     def write_queue(self) -> WriteQueue:
@@ -331,7 +336,8 @@ class BenchApp(App):
 
         # Start the write-queue drainer. Operator notes that couldn't
         # be submitted live (core unreachable) replay automatically
-        # within one tick of core recovering.
+        # within one tick of core recovering, those of an earlier run too.
+        self._restore_notes()
         self.set_interval(WRITE_QUEUE_DRAIN_SECONDS, self._drain_write_queue)
 
         if self._initial_case_id is not None:
@@ -403,7 +409,9 @@ class BenchApp(App):
         not say, whoever it was before stands."""
         self._operator_answers += 1
         if not check.problem:
-            self.identity = check.identity
+            before, self.identity = self.identity, check.identity
+            if self.identity.recorded != before.recorded:
+                self._restore_notes()
             self._operator_label = _operator_label(check.identity)
         elif check.unauthorized:
             self._operator_label = "operator: not accepted by core"
@@ -446,6 +454,38 @@ class BenchApp(App):
                 if self._escalations_failing and self._escalation_monitor.last_poll_ok:
                     self._escalations_failing = False
                     self.notify("New breaches are announced again.", title="Breach alerts")
+
+    def _restore_notes(self) -> None:
+        """Queue the notes this operator's earlier runs could not send, and say
+        what became of any that will not be sent [opensrm-09d3]."""
+        title = "Unsent notes"
+        try:
+            found = self._write_queue.restore(self.identity.recorded)
+        except Exception as exc:
+            logger.exception("notes_not_restored")
+            self.notify(
+                f"Notes from an earlier run could not be read ({describe_exception(exc)}).",
+                title=title, severity="error",
+            )
+            return
+        if found.notes:
+            self.notify(f"From an earlier run, sent once core answers: {len(found.notes)}.",
+                        title=title)
+        if found.expired:
+            lines = [f"{note.case_id}: {summarise(note.verdict.judgment.reasoning)}"
+                     for note in found.expired[:3]]
+            if len(found.expired) > 3:
+                lines.append(f"and {len(found.expired) - 3} more")
+            self.notify(
+                f"Not sent in {self._note_store.keep_days} days, so deleted:\n" + "\n".join(lines),
+                title=title, severity="warning",
+            )
+        if found.unreadable:
+            self.notify(
+                f"{len(found.unreadable)} could not be read, and will not be sent. See"
+                f" {found.unreadable[0].parent}",
+                title=title, severity="error",
+            )
 
     async def _drain_write_queue(self) -> None:
         """Try to replay any queued operator-note submissions.

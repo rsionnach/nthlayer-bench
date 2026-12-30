@@ -76,6 +76,7 @@ from nthlayer_bench.sre.remediation_reject import (
     reject_and_close,
     reject_target,
 )
+from nthlayer_bench.sre.note_store import NoteStore, default_notes_dir
 from nthlayer_bench.sre.write_queue import (
     DrainResult,
     PendingNote,
@@ -169,6 +170,8 @@ __all__ = [
     "DrainResult",
     "PendingNote",
     "WriteQueue",
+    "NoteStore",
+    "default_notes_dir",
     # escalation
     "DEFAULT_POLL_LIMIT",
     "ESCALATION_SEVERITIES",

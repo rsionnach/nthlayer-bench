@@ -269,7 +269,7 @@ async def test_widget_double_submit_suppressed_while_in_flight():
     gate = asyncio.Event()
     call_count = {"n": 0}
 
-    async def slow_submit(client, case_id, text, *, author):
+    async def slow_submit(client, case_id, text, *, author, verdict):
         call_count["n"] += 1
         await gate.wait()
         return _note("vrd-1", text)

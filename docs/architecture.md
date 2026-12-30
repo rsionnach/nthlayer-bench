@@ -56,10 +56,15 @@ src/nthlayer_bench/
                 # - _escalation_monitor (EscalationMonitor, one-per-session).
                 # - _escalation_lock (asyncio.Lock, skip-if-locked guard
                 #   against duplicate toasts).
-                # - _write_queue (WriteQueue, in-memory FIFO);
+                # - _write_queue (WriteQueue, FIFO, on disk too with a
+                #   note_store, which the CLI passes);
                 #   write_queue property (public accessor for screens).
                 # - _poll_escalations() dispatches toasts via
                 #   _notify_escalation.
+                # - _restore_notes() queues what the operator's earlier runs
+                #   left on disk, on mount and when core names someone
+                #   else, and says which notes were dropped as too old
+                #   or could not be read.
                 # - _drain_write_queue() replays pending notes, notifies
                 #   operator on recovery.
                 # - _notify_escalation() maps severity via
@@ -186,8 +191,9 @@ src/nthlayer_bench/
 - `reasoning_capture.py` — `fetch_case(client, case_id) -> dict`
   (public case fetch, used to prime write-queue cache);
   `fetch_operator_notes(client, case_id) -> list[OperatorNote]`;
-  `submit_operator_note(client, case_id, text, *, author) ->
-  OperatorNote` (a 409 is a stored note: the id is new, so core holds it
+  `submit_operator_note(client, case_id, text, *, author, verdict=None) ->
+  OperatorNote` (`verdict`: the note already built, sent without reading the
+  case again; a 409 is a stored note: the id is new, so core holds it
   from an attempt whose answer was lost; `NoteNotConfirmedError`, with the
   verdict sent, when core did not confirm it); `build_operator_note_verdict(case, text, *, author)
   -> Verdict` (pure factory, no I/O, stable ID at build time for
@@ -329,8 +335,21 @@ src/nthlayer_bench/
   Test fixtures: `tests/fixtures/threshold_producer_outputs.json`,
   written by `tests/fixtures/generate_threshold_fixtures.py` from the
   producers (run from nthlayer-workers).
-- `write_queue.py` — In-memory FIFO for operator-note submissions
-  during core outages. `WriteQueue` class: `enqueue(verdict, case_id)`
+- `note_store.py` — unsent notes on disk [opensrm-09d3].
+  `NoteStore(root, core_url, keep_days=7)`: `save(StoredNote)`,
+  `remove(verdict)`, `load(author, now) -> LoadedNotes(notes, expired,
+  unreadable)`. A JSON file per note in a directory per core URL and
+  author (hashed), files 0600 in directories 0700, written whole (a
+  temporary file, then a rename). One file per note rather than one for the
+  queue, so that Benches running at once need no lock: none rewrites
+  another's file, and a note two of them send has one id, kept once by core.
+  Per author, because core records who sent a note beside its author. Old
+  notes are deleted by their own operator's Bench only, which can say so; a
+  file that holds no note is reported and never deleted.
+  `default_notes_dir(environ)` is `$XDG_STATE_HOME` or `~/.local/state`,
+  then `nthlayer-bench/notes`.
+- `write_queue.py` — FIFO for operator-note submissions
+  during core outages, on disk too when given a `NoteStore`. `WriteQueue` class: `enqueue(verdict, case_id)`
   appends `PendingNote`; `pending()` returns defensive copy;
   `drain(client)` skip-if-locked (`_drain_lock`), replays all pending up
   to the first answer that says core cannot take any now (no connection,
@@ -340,9 +359,12 @@ src/nthlayer_bench/
   holds why (`last_error`, logged when it changes); the notes panel shows
   the oldest note's beside the pending count. Stable verdict IDs at enqueue time
   (build_operator_note_verdict called once before queuing) make 409
-  reply idempotent. In-memory only — no persistence across restarts
-  (v2 deferred). `PendingNote(verdict, case_id, enqueued_at,
-  last_error)`,
+  reply idempotent. `hold(verdict, case_id)` puts a note on disk while the
+  panel sends it, since the client may retry for minutes and the operator
+  may quit meanwhile; `enqueue` or `release` ends it. `restore(author)`
+  queues what earlier runs left. A disk that fails leaves the note queued in
+  memory, `store_error` says why, and each drain tries again.
+  `PendingNote(verdict, case_id, enqueued_at, last_error, store_error)`,
   `DrainResult(submitted, duplicates, remaining)`. Spec:
   opensrm-81rn.1 acceptance gap.
 

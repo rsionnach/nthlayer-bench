@@ -22,7 +22,9 @@ operator work.
    SQLite store, verdict store, or any direct-DB primitive in this
    repo. The architectural separation is the point of Tier 3: the
    TUI is observable, replaceable, and decouplable. If you need data
-   not exposed by the core API, add a core endpoint first.
+   not exposed by the core API, add a core endpoint first. The one thing
+   the Bench keeps itself is notes core has not taken yet
+   (`sre/note_store.py`), in plain files.
 
 2. **Logic modules in `sre/` are Textual-free.** Each `sre/<feature>.py`
    is pure async logic returning dataclasses or strings. No `from
@@ -71,6 +73,9 @@ operator work.
    every replay submits the same ID → core returns 409 on duplicate →
    `WriteQueue.drain()` drops it cleanly. **Do not** regenerate IDs
    at drain-time; that would create a duplicate audit-trail entry.
+   A note is on disk (`sre/note_store.py`) from before it is first sent
+   until core has it or refuses it, and belongs to its author: a Bench
+   takes back only its own operator's, for its own core [opensrm-09d3].
 
 9. **Cold-start semantics for the escalation poller and situation
    dashboard.** First successful poll establishes baseline and

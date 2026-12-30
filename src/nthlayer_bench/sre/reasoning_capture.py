@@ -260,9 +260,13 @@ async def submit_operator_note(
     text: str,
     *,
     author: str = DEFAULT_AUTHOR,
+    verdict: Verdict | None = None,
 ) -> OperatorNote:
     """High-level write path: fetch the case, build the verdict,
     submit it, and project the result into an :class:`OperatorNote`.
+
+    ``verdict`` is the note already built, by a caller that had read the case
+    and stored the note before sending it; the case is not fetched again.
 
     Empty or whitespace-only ``text`` raises :class:`ValueError` —
     callers should guard at the input layer. Raises
@@ -276,8 +280,9 @@ async def submit_operator_note(
     eagerly, submit later), use :func:`build_operator_note_verdict`
     + :func:`submit_operator_note_verdict` directly.
     """
-    case = await _get_case(client, case_id)
-    verdict = build_operator_note_verdict(case, text, author=author)
+    if verdict is None:
+        case = await _get_case(client, case_id)
+        verdict = build_operator_note_verdict(case, text, author=author)
     try:
         result = await submit_operator_note_verdict(client, verdict)
     except Exception as exc:
@@ -285,8 +290,8 @@ async def submit_operator_note(
         # as a connection dropped mid-answer (httpx.ReadError).
         raise NoteNotConfirmedError(f"{type(exc).__name__}: {exc}", verdict) from exc
 
-    # 409: the id was made above, so core holds this note from an attempt of
-    # the client's whose answer was lost.
+    # 409: the id was made for this note, so core holds it from an attempt whose
+    # answer was lost, or from another Bench that found it on disk.
     if result.ok or result.status_code == 409:
         return operator_note_from_verdict(verdict, case_id)
     # A 5xx may come from a gateway that gave up on a core that stored it. So
