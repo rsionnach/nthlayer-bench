@@ -21,7 +21,7 @@ from deciding_core import LEASE, LEASE_NAME, DecidingCore, a_reject, an_approval
 from nthlayer_common.api_client import APIResult, CoreAPIClient
 from remediation_fixtures import CASE_ID, produced
 
-from nthlayer_bench.sre import decision_lease
+from nthlayer_bench.sre import decision_lease, remediation_approve, remediation_reject
 from nthlayer_bench.sre.brief import CoreUnreachableError
 from nthlayer_bench.sre.decision_lease import NotSent, NotSentReason, decide_once, lease_name
 from nthlayer_bench.sre.remediation_approve import (
@@ -486,8 +486,21 @@ def test_what_was_not_sent_is_never_shown_as_done(message, result, outcome):
 ], ids=["approve", "reject"])
 def test_only_what_was_not_sent_is_said_not_to_be(message, result, outcome):
     """An unconfirmed write may have landed: it must not claim otherwise."""
-    assert {o for o in outcome if "sent" in message(result(o))[1]} == {
+    said = {o: message(result(o))[1] for o in outcome}
+    assert {o for o, text in said.items() if re.search("nothing was sent|yours was not sent", text)} == {
         outcome.CASE_BUSY, outcome.CASE_CHANGED, outcome.CASE_UNREAD, outcome.LEASE_UNANSWERED}
+    # An earlier try may have been.
+    assert "nothing was sent this time" in said[outcome.LEASE_UNANSWERED]
+
+
+@pytest.mark.parametrize("message, result, outcome, retryable, key", [
+    (approve_message, ApproveResult, ApproveOutcome, remediation_approve.RETRYABLE, "a"),
+    (reject_message, RejectResult, RejectOutcome, remediation_reject.RETRYABLE, "x"),
+], ids=["approve", "reject"])
+def test_the_key_to_press_again_is_the_one_that_was_pressed(message, result, outcome, retryable, key):
+    """The other key decides the opposite."""
+    assert {o: re.findall(r"Press (\w+)", message(result(o))[1]) for o in outcome} == {
+        o: [key] if o in retryable else [] for o in outcome}
 
 
 @pytest.fixture
