@@ -137,6 +137,31 @@ async def test_what_comes_with_the_escape_that_cancels_does_nothing(bench, key, 
     assert screen.app.screen is screen
 
 
+@pytest.mark.parametrize(("keys", "decided", "left"), [
+    (["enter", "enter"], True, False),
+    (["o", "k", "enter", "enter", "enter"], True, False),
+    (["enter", "escape"], True, True),
+    (["escape", "enter"], False, False),
+    (["escape", "escape"], False, True),
+], ids=str)
+@pytest.mark.parametrize(("key", "written"), [("a", "approval"), ("x", "override")])
+@pytest.mark.parametrize("together", [False, True], ids=["one-by-one", "at-once"])
+async def test_only_the_first_key_acts_on_the_dialog(
+        bench, together, key, written, keys, decided, left):
+    """The next one acts on the case: Escape leaves it, Enter does nothing
+    there [opensrm-px6si]."""
+    core, screen, press = bench
+    await press(key)
+    home, case, _dialog = screen.app.screen_stack
+    if together:
+        at_once(screen.app, *keys)
+        await settle(Pilot(screen.app))
+    else:
+        await press(*keys)
+    assert core.written() == ([written] if decided else [])
+    assert screen.app.screen_stack == ([home] if left else [home, case])
+
+
 async def test_a_reject_held_up_by_an_approval_is_not_replayed_over_it(bench):
     core, screen, press = bench
     theirs = core.bench("theirs")

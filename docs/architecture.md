@@ -402,6 +402,8 @@ src/nthlayer_bench/
 - `ordered_input.py` — `OrderedInput`, for every input: its keys take effect in
   the order they were pressed, also when several arrive in one read. In
   Textual's own, text overtakes Enter, Backspace and Escape [opensrm-fwpka].
+  `ReasonInput`, for the approve and reject dialogs: Enter closes the dialog
+  at its own turn, not by a message that later keys overtake [opensrm-px6si].
 - `core_text.py` — `CoreText`, the Static for text from core: no markup,
   control characters escaped, line breaks kept [opensrm-hqe8].
 - `case_bench.py` — CaseBenchPanel (Vertical): mounts in
