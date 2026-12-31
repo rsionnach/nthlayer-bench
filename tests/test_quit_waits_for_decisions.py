@@ -349,7 +349,8 @@ async def test_the_case_is_free_again_after_a_retry_that_outlived_it(bench, key)
     await bench.reached("get_case", before + 1)
     bench.press("escape")
     await until(lambda: isinstance(bench.app.screen, CaseBenchScreen))
-    await until(lambda: not case.is_running)  # and unmounted
+    await bench.stays_open(0.1)  # the screen is unmounted by now
+    assert not case.is_running
     assert _decisions_in_flight(bench.app) == {CASE_ID}
     read.set()
     await until(lambda: bench.decided(key))
