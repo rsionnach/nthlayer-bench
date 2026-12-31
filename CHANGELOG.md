@@ -6,6 +6,20 @@ across the ecosystem under the v1.5 epic plan; we did not reconstruct phase-by-p
 git history because that history did not exist as commits at the time the work
 was being done. This narrative is the honest substitute.
 
+## [1.19.0](https://github.com/rsionnach/nthlayer-bench/compare/v1.18.0...v1.19.0) (2026-12-31)
+
+
+### Features
+
+* say more when a decision is held up, opensrm-cmncy ([f46b55a](https://github.com/rsionnach/nthlayer-bench/commit/f46b55ab6a3a4da405e28bc6548edffaac7d0663))
+
+
+### Bug Fixes
+
+* a key that comes with Enter is not sent, opensrm-fwpka ([8724f58](https://github.com/rsionnach/nthlayer-bench/commit/8724f58689dc6d179ee9fdbc9adeecfa5f921fc5))
+* keep the order of keys that come at once, opensrm-fwpka ([43b491d](https://github.com/rsionnach/nthlayer-bench/commit/43b491db1106c8641f4a574d9a45d61e5f214ce9))
+* log what held a decision up, opensrm-cmncy ([04f6b4a](https://github.com/rsionnach/nthlayer-bench/commit/04f6b4a52a90d6ae07cc2d8bf558cb5eef08ed2e))
+
 ## [1.18.0](https://github.com/rsionnach/nthlayer-bench/compare/v1.17.0...v1.18.0) (2026-12-30)
 
 
