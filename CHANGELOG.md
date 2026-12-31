@@ -6,6 +6,21 @@ across the ecosystem under the v1.5 epic plan; we did not reconstruct phase-by-p
 git history because that history did not exist as commits at the time the work
 was being done. This narrative is the honest substitute.
 
+## [1.18.0](https://github.com/rsionnach/nthlayer-bench/compare/v1.17.0...v1.18.0) (2026-12-30)
+
+
+### Features
+
+* keep a refused note when its case is closed, opensrm-2fq3t ([83f537b](https://github.com/rsionnach/nthlayer-bench/commit/83f537ba82fa4b88d67deac53db5ddc72830aa2b))
+
+
+### Bug Fixes
+
+* a broken folder fills no input by itself, opensrm-2fq3t ([82f257b](https://github.com/rsionnach/nthlayer-bench/commit/82f257be08b027fe4ccc0351b3bc80a6e2206371))
+* a failing disk hides no draft, opensrm-2fq3t ([2b54a92](https://github.com/rsionnach/nthlayer-bench/commit/2b54a926616566c5986b74a9974686e2d5f16abd))
+* find a draft written before core named you, opensrm-2fq3t ([5b06525](https://github.com/rsionnach/nthlayer-bench/commit/5b065257cb5be76a740ef267b4f40597c74941ed))
+* the first key no longer replaces a kept note, opensrm-2fq3t ([03d1d69](https://github.com/rsionnach/nthlayer-bench/commit/03d1d690f5a11e55ce50e3a943edfab3810302de))
+
 ## [1.17.0](https://github.com/rsionnach/nthlayer-bench/compare/v1.16.2...v1.17.0) (2026-12-30)
 
 
