@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
+import time
 from collections.abc import Callable
 from enum import Enum
 from typing import TypeVar
@@ -66,8 +68,13 @@ LAST_WORD_SECONDS = 60.0
 OPERATOR_CHECK_SECONDS = 30.0
 
 # How long a quit waits for a decision before it says so. Until then more quits
-# change nothing: a key held down must not cut the decision off.
+# change nothing.
 QUIT_NOTICE_SECONDS = 1.0
+
+# A quit that comes sooner after the last one is the same key, held down: it must
+# not cut off a decision the operator has only just been told about. Longer than
+# keyboards wait before they repeat (0.66 s under X11, the longest default).
+QUIT_REPEAT_SECONDS = 0.7
 
 # How long that toast stays, and so how often it is shown while the wait lasts.
 QUIT_REMINDER_SECONDS = 10.0
@@ -284,6 +291,8 @@ class BenchApp(App):
         self.drafts = Drafts(draft_store, no_store_reason=no_store_reason)
         # True while a quit waits (_quit), so that another starts no second wait.
         self._quitting = False
+        # When the last quit came, held keys included.
+        self._last_quit = -math.inf
         # True once the operator was told what it waits for: the next quit
         # leaves without it.
         self._may_leave = False
@@ -319,6 +328,11 @@ class BenchApp(App):
 
     async def action_quit(self) -> None:
         """Quit, once core has what the operator decided [opensrm-5b6eg]."""
+        now = time.monotonic()
+        held_down = now - self._last_quit < QUIT_REPEAT_SECONDS
+        self._last_quit = now
+        if held_down:
+            return
         if self._may_leave:
             logger.warning("quit_before_decision_confirmed")
             self.exit()

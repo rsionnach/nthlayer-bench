@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import logging
 
 from textual.app import App
 from textual.message_pump import MessagePump
 from textual.worker import Worker, WorkerError
+
+logger = logging.getLogger(__name__)
 
 # The group of every worker that takes a decision of the operator's to core.
 DECISION_WORK = "decision"
@@ -40,7 +43,8 @@ async def earlier_keys(app: App) -> None:
                 for node in list((app.focused or app.screen).ancestors_with_self):
                     await _caught_up(node)
     except TimeoutError:
-        pass  # a widget that is stuck must not keep the Bench open
+        # A widget that is stuck must not keep the Bench open.
+        logger.warning("quit_did_not_wait_for_every_key")
 
 
 async def _caught_up(node: MessagePump) -> None:

@@ -186,8 +186,7 @@ class CaseDetailScreen(Screen):
         self.last_refusal = decision_refusal(check, approving=approving)
         if self.last_refusal is None:
             return check.identity
-        self.app.notify(refusal_message(self.last_refusal, check, approving=approving),
-                        severity="warning", markup=False)
+        self._say(refusal_message(self.last_refusal, check, approving=approving), "warning")
         return None
 
     def _tell_app(self, check: OperatorCheck) -> None:
@@ -240,10 +239,16 @@ class CaseDetailScreen(Screen):
         if self in self.app.screen_stack:
             return False
         if retry:
-            self.app.notify(f"{INELIGIBLE_MESSAGES[Ineligible.NEW_PROPOSAL]} Your decision on the"
-                            f" earlier one was not sent (case {self._case_id}).",
-                            severity="warning", markup=False)
+            self._say(f"{INELIGIBLE_MESSAGES[Ineligible.NEW_PROPOSAL]} Your decision on the"
+                      " earlier one was not sent.", "warning")
         return True
+
+    def _say(self, message: str, severity: str) -> None:
+        """A toast about this case, which it names once the operator has left:
+        what is on the screen then is something else."""
+        if self not in self.app.screen_stack:
+            message = f"Case {self._case_id}: {message}"
+        self.app.notify(message, severity=severity, markup=False)
 
     @staticmethod
     def _tell_not_taken(app: object) -> None:
@@ -257,7 +262,7 @@ class CaseDetailScreen(Screen):
         """Show how a decision ended. The message tables give "information" to
         the outcomes in which core has it as the operator meant it, and to no
         other."""
-        app.notify(message, severity=severity, markup=False)
+        self._say(message, severity)
         if severity != "information":
             self._tell_not_taken(app)
 
@@ -287,7 +292,7 @@ class CaseDetailScreen(Screen):
             if isinstance(target, Ineligible):
                 # Closed or overridden elsewhere since: a stored retry is stale.
                 self._pending_reject = None
-                self.app.notify(INELIGIBLE_MESSAGES[target], severity="warning", markup=False)
+                self._say(INELIGIBLE_MESSAGES[target], "warning")
                 return
             if target.override_recorded:
                 # The reject was confirmed before and its override landed;
@@ -340,7 +345,7 @@ class CaseDetailScreen(Screen):
         else:
             logger.error("decision_read_failed", exc_info=exc)
             reason = describe_exception(exc)
-        self.app.notify(f"Could not read the case: {reason}", severity="error", markup=False)
+        self._say(f"Could not read the case: {reason}", "error")
 
     def _start_write(self, target: RejectTarget, body: dict | None) -> None:
         """Hand the writes to an app worker; it releases the case's claim."""
@@ -391,8 +396,7 @@ class CaseDetailScreen(Screen):
             if isinstance(target, Ineligible):
                 # Approved, rejected or closed since: a stored retry is stale.
                 self._pending_approval = None
-                self.app.notify(APPROVE_INELIGIBLE_MESSAGES[target], severity="warning",
-                                markup=False)
+                self._say(APPROVE_INELIGIBLE_MESSAGES[target], "warning")
                 return
             pending = self._pending_approval
             if pending is not None and pending[0].remediation_id == target.remediation_id:

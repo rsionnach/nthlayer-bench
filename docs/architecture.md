@@ -61,8 +61,9 @@ src/nthlayer_bench/
                 #   pressed before it, then for the decisions being sent
                 #   (quitting.py). If core has not confirmed one, the Bench
                 #   stays open. After QUIT_NOTICE_SECONDS=1 it says what it
-                #   waits for, and a second quit leaves at once
-                #   (opensrm-5b6eg).
+                #   waits for, and a second quit leaves at once. One within
+                #   QUIT_REPEAT_SECONDS=0.7 of the last is a key held down
+                #   and does nothing (opensrm-5b6eg).
                 # - _escalation_monitor (EscalationMonitor, one-per-session).
                 # - _escalation_lock (asyncio.Lock, skip-if-locked guard
                 #   against duplicate toasts).
