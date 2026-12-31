@@ -11,6 +11,7 @@ import logging
 import re
 import subprocess
 import sys
+import time
 from dataclasses import replace
 from datetime import datetime, timezone
 
@@ -317,6 +318,15 @@ class TestCoreDoesNotGrantIt:
         (warned,) = caplog.records  # that it decided without one
         assert warned.args == (CASE_ID,)
 
+    async def test_the_case_decided_without_one_is_logged_on_one_line(self, caplog):
+        bench = DecidingCore().bench("1")
+        bench.acquire_named_lease = bench.release_named_lease = answering(LEASE["absent"])
+        with caplog.at_level(logging.WARNING, logger=decision_lease.__name__):
+            assert await decide_once(bench, "case\nforged", write=answering("w"),
+                                     changed=answering(None)) == "w"
+        (warned,) = caplog.records
+        assert warned.args == ("case\\nforged",)
+
     async def test_and_still_looks_at_the_case_again(self):
         core = DecidingCore()
         one, two = core.bench("1"), core.bench("2")
@@ -474,14 +484,38 @@ def test_what_was_not_sent_is_never_shown_as_done(message, result, outcome):
     (approve_message, ApproveResult, ApproveOutcome),
     (reject_message, RejectResult, RejectOutcome),
 ], ids=["approve", "reject"])
+def test_only_what_was_not_sent_is_said_not_to_be(message, result, outcome):
+    """An unconfirmed write may have landed: it must not claim otherwise."""
+    assert {o for o in outcome if "sent" in message(result(o))[1]} == {
+        outcome.CASE_BUSY, outcome.CASE_CHANGED, outcome.CASE_UNREAD, outcome.LEASE_UNANSWERED}
+
+
+@pytest.fixture
+def far_from_utc(monkeypatch):
+    with monkeypatch.context() as patched:
+        patched.setenv("TZ", "Asia/Tokyo")
+        time.tzset()
+        yield
+    time.tzset()
+
+
+@pytest.mark.usefixtures("far_from_utc")
+@pytest.mark.parametrize("message, result, outcome", [
+    (approve_message, ApproveResult, ApproveOutcome),
+    (reject_message, RejectResult, RejectOutcome),
+], ids=["approve", "reject"])
 def test_the_operator_is_told_when_the_case_is_free_again(message, result, outcome):
     plain = message(result(outcome.CASE_BUSY))
     at = datetime(2026, 12, 31, 1, 2, 3, 4, tzinfo=timezone.utc)
     severity, text = message(result(outcome.CASE_BUSY, free_at=at))
     assert severity == plain[0] and text.startswith(plain[1])
     assert re.findall(r"\d+", text) == ["01", "02", "03"]
+    # Else it reads as the wait for a Bench that is about to be done, or as
+    # this machine's time.
+    assert "stopped" in text and "core's clock" in text
 
 
+@pytest.mark.usefixtures("far_from_utc")
 @pytest.mark.parametrize("stamp", ["2026-12-31T01:02:03+00:00", "2026-12-31T03:02:03+02:00"])
 def test_the_end_of_the_others_lease_is_read_in_utc(stamp):
     """Whatever zone core's stamp is in."""

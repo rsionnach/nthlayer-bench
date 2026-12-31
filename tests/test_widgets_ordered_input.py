@@ -32,7 +32,7 @@ class _Form(App):
         self.sent.append(event.value)
 
     def action_leave(self) -> None:
-        self.sent.append("left")
+        self.sent.append(f"left at {self.query_one(OrderedInput).value}")
 
 
 @asynccontextmanager
@@ -61,6 +61,7 @@ KEYS = [
     ["left", "left", "x", "y", "end", "z", "enter", "space"],
     ["ctrl+u", "n", "e", "w", "enter"],
     ["shift+home", "x", "enter"],
+    ["escape", "x"],
     ["escape", "enter", "x"],
     ["f1", "x", "enter"],  # bound to nothing
 ]
@@ -83,7 +84,7 @@ async def test_at_once_is_the_same_as_one_by_one(keys):
     (["enter", "x"], ["a note"], "a notex"),
     (["x", "y", "backspace", "enter"], ["a notex"], "a notex"),
     (["enter", "x", "enter"], ["a note", "a notex"], "a notex"),
-    (["escape", "enter"], ["left", "a note"], "a note"),
+    (["x", "escape", "y"], ["left at a notex"], "a notexy"),
 ], ids=str)
 async def test_what_that_is(keys, sent, left):
     async with _form() as (app, note, pilot):
