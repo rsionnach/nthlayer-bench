@@ -6,6 +6,13 @@ across the ecosystem under the v1.5 epic plan; we did not reconstruct phase-by-p
 git history because that history did not exist as commits at the time the work
 was being done. This narrative is the honest substitute.
 
+## [1.19.1](https://github.com/rsionnach/nthlayer-bench/compare/v1.19.0...v1.19.1) (2026-12-31)
+
+
+### Bug Fixes
+
+* Enter acts once, in its turn, in a decision dialog (opensrm-px6si) ([b67c34f](https://github.com/rsionnach/nthlayer-bench/commit/b67c34fb3ecb90152f3c2965f2380b8ea653d6de))
+
 ## [1.19.0](https://github.com/rsionnach/nthlayer-bench/compare/v1.18.0...v1.19.0) (2026-12-31)
 
 
