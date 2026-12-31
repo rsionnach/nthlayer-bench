@@ -73,9 +73,14 @@ Ecosystem testing conventions: [../nthlayer/docs/testing.md](../nthlayer/docs/te
   job then fails rather than overwrite it, for as long as the pull
   request is open. It never moves the nthlayer-common floor (CLAUDE.md
   rule 11).
-- **GitHub Actions:** Dependabot (`.github/dependabot.yml`), Mondays.
-  `.github/workflows/dependabot-automerge.yml` enables auto-merge for a
-  patch update; anything more needs a review.
-  It has no Python entry: it cannot read a path source outside this repo
-  [opensrm-qr1w].
+- **GitHub Actions:** an action from outside GitHub is pinned to a commit,
+  with its version in a comment; GitHub's own `actions/*` stay on a major
+  tag. Dependabot (`.github/dependabot.yml`) proposes updates on Mondays,
+  and nothing merges them by itself. Before merging one, read the action's
+  changes and check that its new commit is what the version's tag names
+  (`gh api repos/<owner>/<repo>/commits/<tag> --jq .sha`): no test can.
+  `tests/test_workflow_actions.py` holds the rest, and lists the steps and
+  permissions of each job that can write or is given a secret: a new one is
+  added there [opensrm-8js76]. `dependabot.yml` has no Python entry:
+  Dependabot cannot read a path source outside this repo [opensrm-qr1w].
 - Vulnerability alerts arrive via GitHub native security advisories.

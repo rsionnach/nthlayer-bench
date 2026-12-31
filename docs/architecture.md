@@ -492,6 +492,10 @@ src/nthlayer_bench/
   and `test_screens_approve_proposal.py` drive the reject and approve
   flows through CaseDetailScreen; `test_screens_operator_check.py` drives
   both against each answer core gives about who the operator is).
+- `test_workflow_actions.py` (opensrm-8js76) — every action from outside
+  GitHub is pinned to a commit with its version beside it, nothing merges a
+  pull request by itself, and the jobs that can write or read a secret, with
+  their steps and permissions, are a known list and use no uv cache.
 - `core_read.py`, `threshold_fixtures.py`, `remediation_fixtures.py`,
   `track_record_fixtures.py`, `case_fixtures.py`, `respond_read.py` — fixture helpers traced to core, to respond (its
   `read_decision`, copied from nthlayer-workers 5.4.0) and to the
