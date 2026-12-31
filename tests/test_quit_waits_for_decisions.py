@@ -7,7 +7,7 @@ whether the Bench is still open, never on rendered text.
 from __future__ import annotations
 
 import asyncio
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -30,6 +30,9 @@ from nthlayer_bench.sre.remediation_approve import ApproveOutcome
 from nthlayer_bench.sre.remediation_reject import RejectOutcome
 
 DECISIONS = pytest.mark.parametrize("key", ["a", "x"], ids=["approve", "reject"])
+# On the case, and leaving it first.
+QUITS = pytest.mark.parametrize(
+    "quit_keys", [["ctrl+q"], ["escape", "q"], ["q", "q"]], ids=str)
 # The write that ends each.
 LAST_WRITE = {"a": "submit_verdict", "x": "resolve_case"}
 
@@ -102,6 +105,14 @@ def _bench_client(core: DecidingCore):
         await call(method)
 
     client._call = _call
+    client.whoami_fails = False
+    whoami = client.whoami
+
+    async def _whoami() -> APIResult:
+        answer = await whoami()
+        return await _unreachable() if client.whoami_fails else answer
+
+    client.whoami = _whoami
     client.closed = False
 
     async def close() -> None:
@@ -147,7 +158,7 @@ async def test_a_quit_in_the_same_read_as_the_decision_comes_after_it(bench, key
 
 
 @DECISIONS
-@pytest.mark.parametrize("quit_keys", [["ctrl+q"], ["escape", "q"], ["q", "q"]], ids=str)
+@QUITS
 @pytest.mark.parametrize("held", ["acquire_named_lease", "last write", "release_named_lease"])
 async def test_a_quit_waits_for_a_decision_being_sent(bench, key, quit_keys, held):
     if held == "last write":
@@ -326,7 +337,7 @@ async def test_what_the_operator_was_told_holds_for_that_quit_only(bench, monkey
 
 
 @DECISIONS
-@pytest.mark.parametrize("quit_keys", [["ctrl+q"], ["escape", "q"], ["q", "q"]], ids=str)
+@QUITS
 @pytest.mark.parametrize("together", [False, True], ids=["later", "at-once"])
 @pytest.mark.parametrize("read", ["whoami", "get_case"])
 async def test_a_quit_waits_for_the_read_before_a_retry(bench, key, read, together, quit_keys):
@@ -349,15 +360,95 @@ async def test_a_quit_waits_for_the_read_before_a_retry(bench, key, read, togeth
 
 
 @DECISIONS
-async def test_the_bench_stays_open_when_a_retry_was_not_sent(bench, key):
-    """The case was closed meanwhile, by someone else."""
+@QUITS
+@pytest.mark.parametrize("why", ["closed", "unread", "refused", "another proposal"])
+async def test_the_bench_stays_open_when_a_retry_was_not_sent(bench, monkeypatch, key, why, quit_keys):
+    """The case was closed meanwhile, core no longer answers one of the reads, or
+    respond has made another proposal."""
     await _leave_a_retry(bench, key)
-    bench.core.case.update(state="resolved", resolution_id="vrd-theirs")
-    shown = bench.toasts("warning")
-    bench.press(key, "ctrl+q")
-    await until(lambda: bench.toasts("warning") == shown + 2)
+    if why == "closed":
+        bench.core.case.update(state="resolved", resolution_id="vrd-theirs")
+    elif why == "another proposal":
+        bench.core.rows.append(produced("remediation_proposed", 5) | {"id": "vrd-newer"})
+    read = bench.hold("whoami")
+    before = bench.calls("whoami")
+    bench.press(key)
+    await bench.reached("whoami", before + 1)
+    bench.press(*quit_keys)
+    await until(lambda: bench.app._quitting)
+    shown = len(bench.app._notifications)
+    if why == "unread":
+        monkeypatch.setattr(bench.client, "get_case", _unreachable)
+    elif why == "refused":
+        bench.client.whoami_fails = True
+    read.set()
+    # Why, and that the Bench is open because of it. The dialog on the new
+    # proposal is a why, where it can be shown.
+    asks = why == "another proposal" and quit_keys == ["ctrl+q"]
+    await until(lambda: len(bench.app._notifications) == shown + (1 if asks else 2))
     await bench.stays_open()
+    assert isinstance(bench.app.screen, ModalScreen) is asks
     assert bench.core.written() == []
+
+
+@DECISIONS
+@QUITS
+@pytest.mark.parametrize("fails", ["unreachable", "raises"])
+async def test_the_bench_stays_open_when_a_decision_fails_wherever_the_operator_is(
+        bench, monkeypatch, key, quit_keys, fails):
+    lease = bench.hold("acquire_named_lease")
+    await bench.ask(key)
+    bench.press("enter")
+    await bench.reached("acquire_named_lease")
+    bench.press(*quit_keys)
+    await until(lambda: bench.app._quitting)
+    if fails == "raises":
+        for write in ("submit_verdict", "apply_override"):
+            monkeypatch.setattr(bench.client, write, AsyncMock(side_effect=RuntimeError))
+    with bench.core_unreachable() if fails == "unreachable" else nullcontext():
+        lease.set()
+        await until(lambda: len(bench.app._notifications) == 2)
+        await bench.stays_open()
+    assert bench.core.written() == []
+
+
+@pytest.mark.parametrize(("reopened", "waits_in"), [
+    (False, "whoami"), (False, "get_case"), (False, "resolve_case"), (True, "resolve_case")])
+@QUITS
+async def test_a_reject_left_half_done_is_finished_before_the_quit(
+        bench, quit_keys, reopened, waits_in):
+    """Its override is stored and its case still open: core failed in between."""
+    await bench.ask("x")
+    with patch.object(bench.client, "resolve_case", _unreachable):
+        bench.press("enter", "ctrl+q")
+        await until(lambda: len(bench.app._notifications) == 2)
+        await bench.stays_open()
+    assert bench.core.written() == ["override"] and bench.core.case["state"] != "resolved"
+    if reopened:
+        bench.press("escape")
+        await until(lambda: isinstance(bench.app.screen, CaseBenchScreen))
+        await bench.app.push_screen(CaseDetailScreen(bench.client, CASE_ID))
+    answer = bench.hold(waits_in)
+    before = bench.calls(waits_in)
+    bench.press("x")
+    await bench.reached(waits_in, before + 1)
+    bench.press(*quit_keys)
+    await bench.stays_open()
+    answer.set()
+    await until(lambda: bench.quit)
+    assert bench.decided("x")
+
+
+@pytest.mark.parametrize(("retried", "other"), [("a", "x"), ("x", "a")])
+async def test_a_retry_of_one_decision_is_none_of_the_other(bench, retried, other):
+    """The other one still has a dialog to ask in, so nothing is decided."""
+    await _leave_a_retry(bench, retried)
+    bench.hold("get_case")
+    before = bench.calls("get_case")
+    bench.press(other)
+    await bench.reached("get_case", before + 1)
+    bench.press("ctrl+q")
+    await until(lambda: bench.quit)
 
 
 @DECISIONS
@@ -396,18 +487,10 @@ async def test_what_became_of_a_retry_names_a_case_that_is_not_shown(
     notify = bench.app.notify
     monkeypatch.setattr(bench.app, "notify", lambda message, **kwargs: (
         said.append(message), notify(message, **kwargs)))
-    read = asyncio.Event()
-    asked = asyncio.Event()
-
-    async def whoami() -> APIResult:
-        asked.set()
-        await read.wait()
-        return await (_unreachable() if ends == "refused" else answer())
-
-    answer = bench.client.whoami
-    monkeypatch.setattr(bench.client, "whoami", whoami)
+    read = bench.hold("whoami")
+    before = bench.calls("whoami")
     bench.press(key)
-    await asked.wait()
+    await bench.reached("whoami", before + 1)
     if left:
         bench.press("escape")
         await until(lambda: isinstance(bench.app.screen, CaseBenchScreen))
@@ -415,6 +498,8 @@ async def test_what_became_of_a_retry_names_a_case_that_is_not_shown(
         bench.core.case.update(state="resolved", resolution_id="vrd-theirs")
     elif ends == "unread":
         monkeypatch.setattr(bench.client, "get_case", _unreachable)
+    elif ends == "refused":
+        bench.client.whoami_fails = True
     read.set()
     await until(lambda: said)
     assert said[0].startswith(f"Case {CASE_ID}: ") is left
