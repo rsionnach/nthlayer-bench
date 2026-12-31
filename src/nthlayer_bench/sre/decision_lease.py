@@ -23,6 +23,7 @@ import hashlib
 import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from datetime import datetime
 from typing import TypeVar
 from uuid import uuid4
 
@@ -31,6 +32,7 @@ from nthlayer_common.api_client import APIResult, CoreAPIClient
 
 from nthlayer_bench.sre.brief import BriefError
 from nthlayer_bench.sre.remediation_proposal import Ineligible, core_reason
+from nthlayer_bench.sre.stamps import parse_stamp
 from nthlayer_bench.sre.thresholds import one_line
 
 logger = logging.getLogger(__name__)
@@ -73,6 +75,17 @@ class NotSent:
     why: Ineligible | None = None
     # REFUSED only: core's words.
     core_reason: str | None = None
+    # BUSY only: when the other Bench's lease runs out, by core's clock. None
+    # when core did not say.
+    free_at: datetime | None = None
+
+
+def when_free(free_at: datetime) -> str:
+    """What to tell an operator whose decision another Bench holds up. That
+    Bench is normally done in a moment: the time counts if it stopped halfway.
+    A time of day, not a wait: this machine's clock may not be core's."""
+    return ("If their Bench has stopped, the case is free again at"
+            f" {free_at:%H:%M:%S} UTC by core's clock.")
 
 
 def lease_name(case_id: str) -> str:
@@ -83,17 +96,18 @@ def lease_name(case_id: str) -> str:
     return f"bench-decision-{digest}"
 
 
-def _not_granted(answer: APIResult) -> NotSent | None:
+def _not_granted(answer: APIResult, case_id: str) -> NotSent | None:
     """None when the decision may go on."""
     if answer.ok:
         return None
     code = answer.status_code
     if code == 404:
         # A core before 5.3.0 has no named leases; the check is still made.
-        logger.warning("decision_lease_unavailable")
+        logger.warning("decision_lease_unavailable case_id=%s", one_line(case_id))
         return None
     if code == 409:
-        return NotSent(NotSentReason.BUSY)
+        detail = answer.detail if isinstance(answer.detail, dict) else {}
+        return NotSent(NotSentReason.BUSY, free_at=parse_stamp(detail.get("expires_at")))
     if 400 <= code < 500:
         return NotSent(NotSentReason.REFUSED, core_reason=core_reason(answer))
     return NotSent(NotSentReason.UNANSWERED)
@@ -135,7 +149,8 @@ async def decide_once(
     """
     try:
         unsent = _not_granted(
-            await client.acquire_named_lease(lease_name(case_id), HOLDER, LEASE_SECONDS))
+            await client.acquire_named_lease(lease_name(case_id), HOLDER, LEASE_SECONDS),
+            case_id)
     except httpx.RequestError:
         unsent = NotSent(NotSentReason.UNANSWERED)
     if unsent is None:

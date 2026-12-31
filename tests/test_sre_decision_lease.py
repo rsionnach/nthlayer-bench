@@ -8,9 +8,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import subprocess
 import sys
 from dataclasses import replace
+from datetime import datetime, timezone
 
 import httpx
 import pytest
@@ -229,14 +231,15 @@ def answering(result) -> object:
 
 
 DOWN = APIResult(ok=False, status_code=0, error="connection_failed")
+HELD_UNTIL = datetime.fromisoformat(LEASE["held"].detail["expires_at"])
 
 
 class TestCoreDoesNotGrantIt:
     @pytest.mark.parametrize("answer, approve, reject", [
-        (DOWN, ApproveOutcome.UNREACHABLE, RejectOutcome.UNREACHABLE),
+        (DOWN, ApproveOutcome.NO_ANSWER, RejectOutcome.NO_ANSWER),
         (APIResult(ok=False, status_code=503, error="x"),
-         ApproveOutcome.UNREACHABLE, RejectOutcome.UNREACHABLE),
-        (httpx.ReadError("dropped"), ApproveOutcome.UNREACHABLE, RejectOutcome.UNREACHABLE),
+         ApproveOutcome.NO_ANSWER, RejectOutcome.NO_ANSWER),
+        (httpx.ReadError("dropped"), ApproveOutcome.NO_ANSWER, RejectOutcome.NO_ANSWER),
         (LEASE["refused"], ApproveOutcome.REFUSED, RejectOutcome.REFUSED),
         (LEASE["held"], ApproveOutcome.CASE_BUSY, RejectOutcome.CASE_BUSY),
     ], ids=["down", "503", "dropped", "refused", "held"])
@@ -249,10 +252,24 @@ class TestCoreDoesNotGrantIt:
         approved, rejected = await approve_once(bench, *approval), await reject_once(bench, *rejection)
         assert (approved.outcome, rejected.outcome) == (approve, reject)
         # Released only where core may have granted it all the same.
-        unanswered = approve is ApproveOutcome.UNREACHABLE
+        unanswered = approve is ApproveOutcome.NO_ANSWER
         assert core.calls == [("1", "release_named_lease")] * (2 if unanswered else 0)
         refused = answer is LEASE["refused"]
         assert (approved.core_reason is not None) is (rejected.core_reason is not None) is refused
+        # Core's own words for when the lease in its answer ends.
+        free_at = HELD_UNTIL if answer is LEASE["held"] else None
+        assert approved.free_at == rejected.free_at == free_at
+
+    @pytest.mark.parametrize("detail", [
+        None, {}, {"expires_at": None}, {"expires_at": 1.5}, {"expires_at": "soon"}, "held", ["held"],
+    ], ids=str)
+    async def test_a_held_lease_without_a_readable_end_is_still_busy(self, detail):
+        core = DecidingCore()
+        bench = core.bench("1")
+        approval = await an_approval(bench)
+        bench.acquire_named_lease = answering(
+            APIResult(ok=False, status_code=409, error="lease_held", detail=detail))
+        assert await approve_once(bench, *approval) == ApproveResult(ApproveOutcome.CASE_BUSY)
 
     @pytest.mark.parametrize("lost", [DOWN, httpx.ReadError("dropped")], ids=["timed-out", "dropped"])
     async def test_one_core_granted_without_an_answer_blocks_no_one(self, lost):
@@ -266,7 +283,7 @@ class TestCoreDoesNotGrantIt:
             return await answering(lost)()
 
         one.acquire_named_lease = answer_lost
-        assert (await approve_once(one, *approval)).outcome is ApproveOutcome.UNREACHABLE
+        assert (await approve_once(one, *approval)).outcome is ApproveOutcome.NO_ANSWER
         assert (await reject_once(two, *reject)).outcome is RejectOutcome.CLOSED
 
     @pytest.mark.parametrize("decision, decide", [(an_approval, approve_once), (a_reject, reject_once)])
@@ -279,7 +296,8 @@ class TestCoreDoesNotGrantIt:
         with caplog.at_level(logging.WARNING, logger=decision_lease.__name__):
             result = await decide(bench, *shown)
         assert result.outcome in (ApproveOutcome.APPROVED, RejectOutcome.CLOSED)
-        assert len(caplog.records) == 1  # that it decided without one
+        (warned,) = caplog.records  # that it decided without one
+        assert warned.args == (CASE_ID,)
 
     async def test_and_still_looks_at_the_case_again(self):
         core = DecidingCore()
@@ -428,5 +446,27 @@ def test_the_operator_is_told_what_changed(message, result, outcome):
 ], ids=["approve", "reject"])
 def test_what_was_not_sent_is_never_shown_as_done(message, result, outcome):
     shown = {o.value: message(result(o))[0]
-             for o in (outcome.CASE_BUSY, outcome.CASE_CHANGED, outcome.CASE_UNREAD)}
-    assert shown == {"case_busy": "warning", "case_changed": "warning", "case_unread": "error"}
+             for o in (outcome.CASE_BUSY, outcome.CASE_CHANGED, outcome.CASE_UNREAD,
+                       outcome.NO_ANSWER)}
+    assert shown == {"case_busy": "warning", "case_changed": "warning", "case_unread": "error",
+                     "no_answer": "error"}
+
+
+@pytest.mark.parametrize("message, result, outcome", [
+    (approve_message, ApproveResult, ApproveOutcome),
+    (reject_message, RejectResult, RejectOutcome),
+], ids=["approve", "reject"])
+def test_the_operator_is_told_when_the_case_is_free_again(message, result, outcome):
+    """In UTC, whatever zone core's stamp is in."""
+    plain = message(result(outcome.CASE_BUSY))
+    at = datetime(2026, 12, 31, 1, 2, 3, 4, tzinfo=timezone.utc)
+    severity, text = message(result(outcome.CASE_BUSY, free_at=at))
+    assert severity == plain[0] and text.startswith(plain[1])
+    assert re.findall(r"\d+", text) == ["01", "02", "03"]
+
+
+@pytest.mark.parametrize("stamp", ["2026-12-31T01:02:03+00:00", "2026-12-31T03:02:03+02:00"])
+def test_the_end_of_the_others_lease_is_read_in_utc(stamp):
+    answer = APIResult(ok=False, status_code=409, error="lease_held", detail={"expires_at": stamp})
+    assert "01:02:03 UTC" in decision_lease.when_free(
+        decision_lease._not_granted(answer, "case-1").free_at)
