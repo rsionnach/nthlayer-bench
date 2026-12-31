@@ -22,7 +22,7 @@ import weakref
 from datetime import datetime, timezone
 from functools import partial
 
-from textual.app import ComposeResult
+from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
 from textual.screen import Screen
@@ -210,6 +210,8 @@ class CaseDetailScreen(Screen):
                             severity="warning", markup=False)
             return
         self._reading = True
+        # A retry is decided already: no dialog asks again. So a quit waits for
+        # its read too, and the Bench stays open if it is not sent.
         retry = self.has_pending_reject
         self.run_worker(self._reject_flow(retry),
                         group=DECISION_WORK if retry else "reject-proposal")
@@ -229,6 +231,14 @@ class CaseDetailScreen(Screen):
         decision_not_taken = getattr(app, "decision_not_taken", None)
         if callable(decision_not_taken):
             decision_not_taken()
+
+    def _report_outcome(self, app: App, severity: str, message: str) -> None:
+        """Show how a decision ended. The message tables give "information" to
+        the outcomes in which core has it as the operator meant it, and to no
+        other."""
+        app.notify(message, severity=severity, markup=False)
+        if severity != "information":
+            self._tell_not_taken(app)
 
     def _claim_decision(self) -> bool:
         """Mark this case's decision in flight; False if one already is."""
@@ -326,9 +336,7 @@ class CaseDetailScreen(Screen):
             self.last_reject_outcome = result.outcome
             self._pending_reject = (target, body) if result.outcome in RETRYABLE else None
             severity, message = outcome_message(result)
-            self.app.notify(message, severity=severity, markup=False)
-            if severity != "information":
-                self._tell_not_taken(app)
+            self._report_outcome(app, severity, message)
         finally:
             self._release_decision(app)
 
@@ -417,9 +425,7 @@ class CaseDetailScreen(Screen):
             self._pending_approval = (
                 (target, verdict) if result.outcome in APPROVE_RETRYABLE else None)
             severity, message = approve_outcome_message(result)
-            self.app.notify(message, severity=severity, markup=False)
-            if severity != "information":
-                self._tell_not_taken(app)
+            self._report_outcome(app, severity, message)
         finally:
             self._release_decision(app)
 

@@ -69,6 +69,9 @@ OPERATOR_CHECK_SECONDS = 30.0
 # change nothing: a key held down must not cut the decision off.
 QUIT_NOTICE_SECONDS = 1.0
 
+# How long that toast stays, and so how often it is shown while the wait lasts.
+QUIT_REMINDER_SECONDS = 10.0
+
 # Map breach severity to Textual's toast severity (which controls
 # colour/persistence). Hoisted to module scope so the mapping is
 # greppable in one place — same idiom as the other module-level
@@ -279,11 +282,15 @@ class BenchApp(App):
         # still be here when its case is opened again.
         self._draft_store = draft_store
         self.drafts = Drafts(draft_store, no_store_reason=no_store_reason)
-        # A quit is waiting for a decision to reach core; the operator has been
-        # told so, and may quit without it.
+        # True while a quit waits (_quit), so that another starts no second wait.
         self._quitting = False
+        # True once the operator was told what it waits for: the next quit
+        # leaves without it.
         self._may_leave = False
-        # How many decisions core has not confirmed.
+        # Shows that toast.
+        self._quit_notice: Timer | None = None
+        # How many decisions core did not confirm in this run. It only grows:
+        # _quit compares it before and after its wait.
         self._not_taken = 0
 
     @property
@@ -313,6 +320,7 @@ class BenchApp(App):
     async def action_quit(self) -> None:
         """Quit, once core has what the operator decided [opensrm-5b6eg]."""
         if self._may_leave:
+            logger.warning("quit_before_decision_confirmed")
             self.exit()
         elif not self._quitting:
             self._quitting = True
@@ -321,7 +329,7 @@ class BenchApp(App):
 
     async def _quit(self) -> None:
         not_taken = self._not_taken
-        notice = self.set_timer(QUIT_NOTICE_SECONDS, self._say_quit_waits)
+        self._quit_notice = self.set_timer(QUIT_NOTICE_SECONDS, self._offer_to_leave)
         try:
             await earlier_keys(self)
             await decisions_sent(self)
@@ -330,21 +338,26 @@ class BenchApp(App):
             else:
                 # A retry is only in memory, and why it is needed only on screen.
                 self.notify("Core has not confirmed your decision, so the Bench is still open."
-                            " Quit again to leave it at that.",
+                            " Check the case and decide again if needed, or quit again to leave.",
                             title="Not quitting", severity="warning", timeout=LAST_WORD_SECONDS)
         finally:
-            notice.stop()
+            self._quit_notice.stop()
             self._quitting = self._may_leave = False
 
     def decision_not_taken(self) -> None:
         """A screen's word that core does not have a decision as it was meant."""
         self._not_taken += 1
 
-    def _say_quit_waits(self) -> None:
+    def _offer_to_leave(self) -> None:
+        """Say what the quit waits for, again and again while it does. From now
+        on the next quit leaves at once."""
+        if not self._quitting:
+            return  # the wait ended as the timer went off
         self._may_leave = True
         self.notify("Waiting for core to confirm your decision. Quit again to leave now:"
                     " the decision may then be lost.",
-                    title="Quitting", severity="warning", timeout=LAST_WORD_SECONDS)
+                    title="Quitting", severity="warning", timeout=QUIT_REMINDER_SECONDS)
+        self._quit_notice = self.set_timer(QUIT_REMINDER_SECONDS, self._offer_to_leave)
 
     async def _on_exit_app(self) -> None:
         # Close the shared CoreAPIClient on app shutdown so the underlying

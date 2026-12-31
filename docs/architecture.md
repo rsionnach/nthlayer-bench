@@ -59,9 +59,10 @@ src/nthlayer_bench/
                 #   super cleanup always runs.
                 # - action_quit (Ctrl+Q, q, the palette) waits for the keys
                 #   pressed before it, then for the decisions being sent
-                #   (quitting.py). Core has not confirmed one: the Bench stays
-                #   open. After QUIT_NOTICE_SECONDS=1 it says what it waits
-                #   for, and a second quit leaves at once (opensrm-5b6eg).
+                #   (quitting.py). If core has not confirmed one, the Bench
+                #   stays open. After QUIT_NOTICE_SECONDS=1 it says what it
+                #   waits for, and a second quit leaves at once
+                #   (opensrm-5b6eg).
                 # - _escalation_monitor (EscalationMonitor, one-per-session).
                 # - _escalation_lock (asyncio.Lock, skip-if-locked guard
                 #   against duplicate toasts).
@@ -85,6 +86,8 @@ src/nthlayer_bench/
                 #   persistent, "high"→"warning"/orange).
                 # - notify() override: every toast is plain text with its
                 #   control characters escaped.
+  quitting.py   # What a quit waits for: earlier_keys(), decisions_sent();
+                # DECISION_WORK, the group of the workers that send one.
   screens/      # Textual Screens — see "Per-feature design" below
   sre/          # Pure async logic (no Textual imports), one file per
                 # operator command

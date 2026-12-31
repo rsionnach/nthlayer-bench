@@ -7,6 +7,7 @@ whether the Bench is still open, never on rendered text.
 from __future__ import annotations
 
 import asyncio
+from contextlib import contextmanager
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -20,15 +21,16 @@ from nthlayer_bench.app import BenchApp
 from nthlayer_bench.quitting import decisions_being_sent
 from nthlayer_bench.screens.case_bench import CaseBenchScreen
 from nthlayer_bench.screens.case_detail import CaseDetailScreen
+from nthlayer_bench.sre import remediation_approve, remediation_reject
 from nthlayer_bench.sre.brief import CoreUnreachableError
 from nthlayer_bench.sre.case_bench import CaseBenchView
 from nthlayer_bench.sre.operator_identity import operator_identity
+from nthlayer_bench.sre.remediation_approve import ApproveOutcome
+from nthlayer_bench.sre.remediation_reject import RejectOutcome
 
-DECISIONS = pytest.mark.parametrize(
-    ("key", "first", "last"), [
-        ("a", "acquire_named_lease", "submit_verdict"),
-        ("x", "acquire_named_lease", "resolve_case"),
-    ], ids=["approve", "reject"])
+DECISIONS = pytest.mark.parametrize("key", ["a", "x"], ids=["approve", "reject"])
+# The write that ends each.
+LAST_WRITE = {"a": "submit_verdict", "x": "resolve_case"}
 
 
 async def until(condition) -> None:
@@ -60,14 +62,21 @@ class Bench:
         at_once(self.app, *keys)
 
     async def reached(self, method: str, times: int = 1) -> None:
-        await until(lambda: self.waiting(method) >= times)
+        await until(lambda: self.calls(method) >= times)
 
-    def waiting(self, method: str) -> int:
+    def calls(self, method: str) -> int:
         return self.client.asked.count(method)
 
     async def stays_open(self, seconds: float = 0.15) -> None:
         await asyncio.sleep(seconds)
         assert not self.quit
+
+    @contextmanager
+    def core_unreachable(self):
+        """For the write that makes the decision."""
+        with patch.object(self.client, "submit_verdict", _unreachable), \
+                patch.object(self.client, "apply_override", _unreachable):
+            yield
 
     def toasts(self, severity: str) -> int:
         return sum(toast.severity == severity for toast in self.app._notifications)
@@ -128,7 +137,7 @@ async def bench():
     ["enter", "ctrl+q", "ctrl+q", "ctrl+q"],
     ["enter", "escape", "ctrl+q"],
 ], ids=str)
-async def test_a_quit_in_the_same_read_as_the_decision_comes_after_it(bench, key, first, last, keys):
+async def test_a_quit_in_the_same_read_as_the_decision_comes_after_it(bench, key, keys):
     await bench.ask(key)
     bench.press(*keys)
     await until(lambda: bench.quit)
@@ -137,9 +146,10 @@ async def test_a_quit_in_the_same_read_as_the_decision_comes_after_it(bench, key
 
 @DECISIONS
 @pytest.mark.parametrize("quit_keys", [["ctrl+q"], ["escape", "q"], ["q", "q"]], ids=str)
-@pytest.mark.parametrize("held", ["first", "last", "release_named_lease"])
-async def test_a_quit_waits_for_a_decision_being_sent(bench, key, first, last, quit_keys, held):
-    held = {"first": first, "last": last}.get(held, held)
+@pytest.mark.parametrize("held", ["acquire_named_lease", "last write", "release_named_lease"])
+async def test_a_quit_waits_for_a_decision_being_sent(bench, key, quit_keys, held):
+    if held == "last write":
+        held = LAST_WRITE[key]
     answer = bench.hold(held)
     await bench.ask(key)
     bench.press("enter")
@@ -153,14 +163,13 @@ async def test_a_quit_waits_for_a_decision_being_sent(bench, key, first, last, q
 
 
 @DECISIONS
-async def test_the_bench_stays_open_when_the_decision_did_not_reach_core(bench, key, first, last):
+async def test_the_bench_stays_open_when_the_decision_did_not_reach_core(bench, key):
     """The retry is in memory: a Bench that quit would lose it."""
     answer = bench.hold("acquire_named_lease")
     await bench.ask(key)
     bench.press("enter", "ctrl+q")
     await bench.reached("acquire_named_lease")
-    with patch.object(bench.client, "submit_verdict", _unreachable), \
-            patch.object(bench.client, "apply_override", _unreachable):
+    with bench.core_unreachable():
         answer.set()
         await until(lambda: not _sending(bench))
         await bench.stays_open()
@@ -175,7 +184,7 @@ async def test_the_bench_stays_open_when_the_decision_did_not_reach_core(bench, 
 
 
 @DECISIONS
-async def test_the_bench_stays_open_when_someone_else_is_deciding(bench, key, first, last):
+async def test_the_bench_stays_open_when_someone_else_is_deciding(bench, key):
     await bench.ask(key)
     bench.core.leases[LEASE_NAME] = ("theirs", bench.core.now + 300)
     bench.press("enter", "ctrl+q")
@@ -185,7 +194,7 @@ async def test_the_bench_stays_open_when_someone_else_is_deciding(bench, key, fi
 
 
 @DECISIONS
-async def test_a_quit_given_up_says_no_more_that_it_waits(bench, monkeypatch, key, first, last):
+async def test_a_quit_given_up_says_no_more_that_it_waits(bench, monkeypatch, key):
     monkeypatch.setattr("nthlayer_bench.app.QUIT_NOTICE_SECONDS", 0.5)
     await bench.ask(key)
     bench.core.leases[LEASE_NAME] = ("theirs", bench.core.now + 300)
@@ -196,10 +205,9 @@ async def test_a_quit_given_up_says_no_more_that_it_waits(bench, monkeypatch, ke
 
 
 @DECISIONS
-async def test_a_quit_after_that_leaves_without_the_decision(bench, key, first, last):
+async def test_a_quit_after_that_leaves_without_the_decision(bench, key):
     await bench.ask(key)
-    with patch.object(bench.client, "submit_verdict", _unreachable), \
-            patch.object(bench.client, "apply_override", _unreachable):
+    with bench.core_unreachable():
         bench.press("enter", "ctrl+q")
         await until(lambda: bench.toasts("error") + bench.toasts("warning") == 2)
     await bench.stays_open()
@@ -210,12 +218,12 @@ async def test_a_quit_after_that_leaves_without_the_decision(bench, key, first, 
 
 @DECISIONS
 async def test_a_second_quit_leaves_at_once_when_told_what_it_cuts_off(
-        bench, monkeypatch, key, first, last):
+        bench, monkeypatch, caplog, key):
     monkeypatch.setattr("nthlayer_bench.app.QUIT_NOTICE_SECONDS", 0.3)
-    bench.hold(first)
+    bench.hold("acquire_named_lease")
     await bench.ask(key)
     bench.press("enter")
-    await bench.reached(first)
+    await bench.reached("acquire_named_lease")
     bench.press("ctrl+q")
     # A key held down is one quit, until the operator has been told.
     bench.press("ctrl+q", "ctrl+q")
@@ -226,6 +234,27 @@ async def test_a_second_quit_leaves_at_once_when_told_what_it_cuts_off(
     bench.press("ctrl+q")
     await until(lambda: bench.quit)
     assert bench.core.written() == []
+    assert "quit_before_decision_confirmed" in caplog.messages
+
+
+async def test_the_operator_is_told_for_as_long_as_the_quit_waits(bench, monkeypatch):
+    """Not longer: "waiting" beside "not quitting" would be wrong."""
+    monkeypatch.setattr("nthlayer_bench.app.QUIT_NOTICE_SECONDS", 0.05)
+    monkeypatch.setattr("nthlayer_bench.app.QUIT_REMINDER_SECONDS", 0.2)
+    lease = bench.hold("acquire_named_lease")
+    await bench.ask("a")
+    shown = []
+    notify = bench.app.notify
+    monkeypatch.setattr(bench.app, "notify", lambda *args, **kwargs: (
+        shown.append((kwargs.get("title"), kwargs.get("timeout"))), notify(*args, **kwargs)))
+    bench.press("enter", "ctrl+q")
+    await until(lambda: len(shown) == 3)
+    assert shown == [("Quitting", 0.2)] * 3
+    with bench.core_unreachable():
+        lease.set()
+        await until(lambda: ("Not quitting", 60.0) in shown)
+    await bench.stays_open(0.5)
+    assert shown[-1] == ("Not quitting", 60.0)
 
 
 async def test_what_the_operator_was_told_holds_for_that_quit_only(bench, monkeypatch):
@@ -251,11 +280,11 @@ async def test_what_the_operator_was_told_holds_for_that_quit_only(bench, monkey
 
 @DECISIONS
 @pytest.mark.parametrize("read", ["whoami", "get_case"])
-async def test_a_quit_waits_for_the_read_before_a_retry(bench, key, first, last, read):
+async def test_a_quit_waits_for_the_read_before_a_retry(bench, key, read):
     """The operator has decided already: no dialog asks again."""
     await _leave_a_retry(bench, key)
     answer = bench.hold(read)
-    before = bench.waiting(read)
+    before = bench.calls(read)
     bench.press(key, "ctrl+q")
     await bench.reached(read, before + 1)
     await bench.stays_open()
@@ -265,7 +294,7 @@ async def test_a_quit_waits_for_the_read_before_a_retry(bench, key, first, last,
 
 
 @DECISIONS
-async def test_the_bench_stays_open_when_a_retry_was_not_sent(bench, key, first, last):
+async def test_the_bench_stays_open_when_a_retry_was_not_sent(bench, key):
     """The case was closed meanwhile, by someone else."""
     await _leave_a_retry(bench, key)
     bench.core.case.update(state="resolved", resolution_id="vrd-theirs")
@@ -277,7 +306,7 @@ async def test_the_bench_stays_open_when_a_retry_was_not_sent(bench, key, first,
 
 
 @DECISIONS
-async def test_the_bench_stays_open_when_another_decision_was_in_the_way(bench, key, first, last):
+async def test_the_bench_stays_open_when_another_decision_was_in_the_way(bench, key):
     await bench.ask(key)
     case = bench.app.screen_stack[-2]
     assert case._claim_decision()
@@ -288,7 +317,7 @@ async def test_the_bench_stays_open_when_another_decision_was_in_the_way(bench, 
 
 
 @DECISIONS
-async def test_a_decision_not_confirmed_before_the_quit_does_not_keep_it(bench, key, first, last):
+async def test_a_decision_not_confirmed_before_the_quit_does_not_keep_it(bench, key):
     """The operator has seen that one."""
     await _leave_a_retry(bench, key)
     bench.press("ctrl+q")
@@ -316,6 +345,37 @@ async def test_with_nothing_decided_a_quit_waits_for_nothing(bench, key, keys):
     assert bench.core.written() == []
 
 
+async def test_the_next_quit_has_its_own_time_before_the_notice(bench, monkeypatch):
+    monkeypatch.setattr("nthlayer_bench.app.QUIT_NOTICE_SECONDS", 0.6)
+    await bench.ask("a")
+    bench.core.leases[LEASE_NAME] = ("theirs", bench.core.now + 300)
+    bench.press("enter", "ctrl+q")
+    await until(lambda: bench.toasts("warning") == 2)
+    await bench.stays_open(0.3)
+    bench.hold("whoami")
+    started = asyncio.get_running_loop().time()
+    bench.press("a", "ctrl+q")
+    await until(lambda: bench.app._may_leave)
+    assert asyncio.get_running_loop().time() - started >= 0.55
+
+
+async def test_a_notice_that_comes_as_the_wait_ends_is_dropped(bench):
+    """Else the next quit would cut off a decision, and the notice repeat."""
+    bench.app._offer_to_leave()
+    assert bench.toasts("warning") == 0
+    assert not bench.app._may_leave and bench.app._quit_notice is None
+
+
+def test_the_outcomes_that_let_the_bench_quit():
+    """Those in which core has the decision as the operator meant it."""
+    def confirmed(messages):
+        return {outcome for outcome, (severity, _) in messages.items() if severity == "information"}
+
+    assert confirmed(remediation_reject.OUTCOME_MESSAGES) == {RejectOutcome.CLOSED}
+    assert confirmed(remediation_approve.OUTCOME_MESSAGES) == {
+        ApproveOutcome.APPROVED, ApproveOutcome.ALREADY_APPROVED}
+
+
 @pytest.mark.parametrize("key", ["a", "x"])
 async def test_a_quit_from_an_open_dialog_decides_nothing(bench, key):
     await bench.ask(key)
@@ -335,8 +395,7 @@ async def test_a_quit_from_the_queue(bench):
 
 async def _leave_a_retry(bench: Bench, key: str) -> None:
     await bench.ask(key)
-    with patch.object(bench.client, "submit_verdict", _unreachable), \
-            patch.object(bench.client, "apply_override", _unreachable):
+    with bench.core_unreachable():
         bench.press("enter")
         case = bench.app.screen_stack[-2]
         await until(lambda: case.has_pending_approval or case.has_pending_reject)
