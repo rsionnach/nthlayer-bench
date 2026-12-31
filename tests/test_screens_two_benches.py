@@ -1,4 +1,5 @@
-"""x and a when another Bench decides on the same case (opensrm-o6c5).
+"""x and a when another Bench decides on the same case (opensrm-o6c5), and when
+several keys arrive at once (opensrm-fwpka, opensrm-px6si).
 
 Core is ``deciding_core.DecidingCore``. The operator under test has the case
 open; the other one decides through the same functions, as a client of the
@@ -146,10 +147,9 @@ async def test_what_comes_with_the_escape_that_cancels_does_nothing(bench, key, 
 ], ids=str)
 @pytest.mark.parametrize(("key", "written"), [("a", "approval"), ("x", "override")])
 @pytest.mark.parametrize("together", [False, True], ids=["one-by-one", "at-once"])
-async def test_only_the_first_key_acts_on_the_dialog(
+async def test_keys_after_the_one_that_closes_the_dialog_act_on_the_case(
         bench, together, key, written, keys, decided, left):
-    """The next one acts on the case: Escape leaves it, Enter does nothing
-    there [opensrm-px6si]."""
+    """Escape leaves it, Enter does nothing there [opensrm-px6si]."""
     core, screen, press = bench
     await press(key)
     home, case, _dialog = screen.app.screen_stack

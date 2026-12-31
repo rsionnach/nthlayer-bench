@@ -51,6 +51,7 @@ class ApproveProposalScreen(ModalScreen[str | None]):
                 id="approve-effect",
                 markup=False,
             )
+            # Enter: it dismisses this screen with the reason.
             yield ReasonInput(placeholder="Reason (optional), Enter to approve, Esc to cancel",
                               id="approve-reason")
 

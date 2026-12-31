@@ -55,6 +55,7 @@ class RejectProposalScreen(ModalScreen[str | None]):
                 id="reject-effect",
                 markup=False,
             )
+            # Enter: it dismisses this screen with the reason.
             yield ReasonInput(placeholder="Reason (optional), Enter to reject, Esc to cancel",
                               id="reject-reason")
 
