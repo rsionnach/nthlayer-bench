@@ -74,6 +74,8 @@ QUIT_NOTICE_SECONDS = 1.0
 # A quit that comes sooner after the last one is the same key, held down: it must
 # not cut off a decision the operator has only just been told about. Longer than
 # keyboards wait before they repeat (0.66 s under X11, the longest default).
+# Repeats further apart than this, from a keyboard set slower or a connection that
+# stalls, still count as another quit.
 QUIT_REPEAT_SECONDS = 0.7
 
 # How long that toast stays, and so how often it is shown while the wait lasts.
