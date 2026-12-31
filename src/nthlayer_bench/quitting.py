@@ -24,9 +24,8 @@ async def decisions_sent(app: App) -> None:
     """Wait until no decision is being sent. One may lead to the next: a retry
     reads the case, then starts the worker that sends."""
     while sending := decisions_being_sent(app):
-        for work in sending:
-            with contextlib.suppress(WorkerError):  # how it ended is not asked here
-                await work.wait()
+        with contextlib.suppress(WorkerError):  # how it ended is not asked here
+            await sending[0].wait()
 
 
 async def earlier_keys(app: App) -> None:

@@ -526,6 +526,7 @@ src/nthlayer_bench/
   field of it given every kind of value).
 - `test_quit_waits_for_decisions.py` — a quit while a decision is on its way to
   a core that holds, refuses or never gets it [opensrm-5b6eg].
+  `test_quitting.py` — the wait for the earlier keys, on slow widgets.
 - `test_notes_across_restarts.py` — an unsent note or a draft from one Bench to the
   next: the app run and quit as the command does it, against a core on a
   socket that refuses, says nothing, or stores the note and says nothing

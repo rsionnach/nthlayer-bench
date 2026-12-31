@@ -14,10 +14,10 @@ from deciding_core import LEASE_NAME, DecidingCore
 from nthlayer_common.api_client import APIResult
 from remediation_fixtures import CASE_ID
 from terminal_keys import at_once
+from textual.screen import ModalScreen
 
 from nthlayer_bench.app import BenchApp
 from nthlayer_bench.quitting import decisions_being_sent
-from nthlayer_bench.screens.approve_proposal import ApproveProposalScreen
 from nthlayer_bench.screens.case_bench import CaseBenchScreen
 from nthlayer_bench.screens.case_detail import CaseDetailScreen
 from nthlayer_bench.sre.brief import CoreUnreachableError
@@ -175,6 +175,27 @@ async def test_the_bench_stays_open_when_the_decision_did_not_reach_core(bench, 
 
 
 @DECISIONS
+async def test_the_bench_stays_open_when_someone_else_is_deciding(bench, key, first, last):
+    await bench.ask(key)
+    bench.core.leases[LEASE_NAME] = ("theirs", bench.core.now + 300)
+    bench.press("enter", "ctrl+q")
+    await until(lambda: bench.toasts("warning") == 2)
+    await bench.stays_open()
+    assert bench.core.written() == []
+
+
+@DECISIONS
+async def test_a_quit_given_up_says_no_more_that_it_waits(bench, monkeypatch, key, first, last):
+    monkeypatch.setattr("nthlayer_bench.app.QUIT_NOTICE_SECONDS", 0.5)
+    await bench.ask(key)
+    bench.core.leases[LEASE_NAME] = ("theirs", bench.core.now + 300)
+    bench.press("enter", "ctrl+q")
+    await until(lambda: bench.toasts("warning") == 2)
+    await bench.stays_open(0.7)
+    assert bench.toasts("warning") == 2
+
+
+@DECISIONS
 async def test_a_quit_after_that_leaves_without_the_decision(bench, key, first, last):
     await bench.ask(key)
     with patch.object(bench.client, "submit_verdict", _unreachable), \
@@ -283,20 +304,23 @@ async def test_a_quit_does_not_wait_for_a_widget_that_is_stuck(bench, monkeypatc
     stuck.set()
 
 
+@pytest.mark.parametrize("key", ["a", "x"])
 @pytest.mark.parametrize("keys", [["ctrl+q"], ["escape", "q"], ["q", "q"]], ids=str)
-async def test_with_nothing_decided_a_quit_waits_for_nothing(bench, keys):
+async def test_with_nothing_decided_a_quit_waits_for_nothing(bench, key, keys):
     """Neither a slow read of the case nor what it would then ask."""
     bench.hold("get_case")
-    bench.press("a")
+    bench.press(key)
     await bench.reached("get_case")
     bench.press(*keys)
     await until(lambda: bench.quit)
     assert bench.core.written() == []
 
 
-async def test_a_quit_from_an_open_dialog_decides_nothing(bench):
-    await bench.ask("a")
-    assert isinstance(bench.app.screen, ApproveProposalScreen)
+@pytest.mark.parametrize("key", ["a", "x"])
+async def test_a_quit_from_an_open_dialog_decides_nothing(bench, key):
+    await bench.ask(key)
+    assert isinstance(bench.app.screen, ModalScreen)
+    assert bench.app._not_taken == 0  # asking is no decision
     bench.press("o", "k", "ctrl+q")
     await until(lambda: bench.quit)
     assert bench.core.written() == []
