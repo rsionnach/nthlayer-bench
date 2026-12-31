@@ -234,14 +234,15 @@ class CaseDetailScreen(Screen):
             self._reading = False
             self._release_decision(self.app)
 
-    def _left_for_good(self) -> bool:
-        """True, having said so, when a retry finds another proposal but the
-        operator has left the case: there is nowhere to ask."""
+    def _nowhere_to_ask(self, retry: bool) -> bool:
+        """True when the operator has left the case. A retry gets here when
+        respond has made another proposal, and then they are told."""
         if self in self.app.screen_stack:
             return False
-        self.app.notify(f"{INELIGIBLE_MESSAGES[Ineligible.NEW_PROPOSAL]} Your decision on the"
-                        f" earlier one was not sent (case {self._case_id}).",
-                        severity="warning", markup=False)
+        if retry:
+            self.app.notify(f"{INELIGIBLE_MESSAGES[Ineligible.NEW_PROPOSAL]} Your decision on the"
+                            f" earlier one was not sent (case {self._case_id}).",
+                            severity="warning", markup=False)
         return True
 
     @staticmethod
@@ -303,7 +304,7 @@ class CaseDetailScreen(Screen):
                 handed_off = True
                 return
             self._pending_reject = None
-            if self._left_for_good():
+            if self._nowhere_to_ask(retry):
                 return
             self.app.push_screen(
                 RejectProposalScreen(target),
@@ -400,7 +401,7 @@ class CaseDetailScreen(Screen):
                 handed_off = True
                 return
             self._pending_approval = None
-            if self._left_for_good():
+            if self._nowhere_to_ask(retry):
                 return
             self.app.push_screen(
                 ApproveProposalScreen(target),

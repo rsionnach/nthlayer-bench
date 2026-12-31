@@ -340,6 +340,17 @@ async def test_a_retry_that_finds_another_proposal_is_not_sent(bench, key, left)
 
 
 @DECISIONS
+async def test_leaving_the_case_as_it_is_first_read_says_nothing(bench, key):
+    """The read may end between the screen leaving and its workers stopping."""
+    bench.press(key, "escape")
+    await until(lambda: isinstance(bench.app.screen, CaseBenchScreen))
+    await until(lambda: not _decisions_in_flight(bench.app))
+    await bench.stays_open()
+    assert len(bench.app._notifications) == 0
+    assert isinstance(bench.app.screen, CaseBenchScreen)
+
+
+@DECISIONS
 async def test_the_case_is_free_again_after_a_retry_that_outlived_it(bench, key):
     await _leave_a_retry(bench, key)
     case = bench.app.screen
