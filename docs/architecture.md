@@ -1021,7 +1021,8 @@ approve. Design: the zcup design note, rulings 2026-12-14.
   under a decision being sent: it was lost, or a reject stored its override and
   left the case open. Now every worker that takes a decision to core is in the
   `DECISION_WORK` group, a retry's read included, and a quit waits for them
-  without a time limit. A decision core has not confirmed (any outcome but an
+  without a time limit. Such a read runs on the app too: `q` `q` leaves the
+  case first, which cancelled it. A decision core has not confirmed (any outcome but an
   "information" one, or not sent) is told to the app
   (`BenchApp.decision_not_taken`), and the Bench then stays open: the retry is
   only in memory. The read before a dialog holds up no quit: nothing is

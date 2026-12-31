@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import logging
 import weakref
+from collections.abc import Awaitable, Callable
 from datetime import datetime, timezone
 from functools import partial
 
@@ -149,7 +150,7 @@ class CaseDetailScreen(Screen):
         self.last_approve_outcome: ApproveOutcome | None = None
         # Why the last x or a was not offered, None if it was [opensrm-hz6y].
         self.last_refusal: Refusal | None = None
-        # True from x or a until the read worker ends or hands off to the writes.
+        # True from x or a until the read on this screen ends or hands off to the writes.
         self._reading = False
 
     @property
@@ -202,19 +203,28 @@ class CaseDetailScreen(Screen):
         The work runs in workers, never in the key handler: Textual awaits
         an async action in the message loop, so a slow core (each call may
         retry for minutes) would otherwise hold every key, escape included.
-        The read runs on this screen and dies with it; the writes run on the
-        app, so leaving the screen cannot cut a reject off halfway.
+        The read before a dialog runs on this screen and dies with it; a retry
+        and the writes run on the app, so leaving the screen cannot cut a
+        reject off.
         """
         if not self._claim_decision():
             self.app.notify("A reject or approval of this case is still in flight.",
                             severity="warning", markup=False)
             return
-        self._reading = True
-        # A retry is decided already: no dialog asks again. So a quit waits for
-        # its read too, and the Bench stays open if it is not sent.
-        retry = self.has_pending_reject
-        self.run_worker(self._reject_flow(retry),
-                        group=DECISION_WORK if retry else "reject-proposal")
+        self._start_flow(self._reject_flow, "reject-proposal", retry=self.has_pending_reject)
+
+    def _start_flow(
+        self, flow: Callable[[bool], Awaitable[None]], group: str, *, retry: bool
+    ) -> None:
+        """Read the case, then ask or send. A retry is decided already: no
+        dialog asks again. So it is the app's work, as the writes are: leaving
+        the case does not stop it, a quit waits for it, and the Bench stays open
+        if it is not sent."""
+        if retry:
+            self.app.run_worker(flow(retry), group=DECISION_WORK)
+        else:
+            self._reading = True
+            self.run_worker(flow(retry), group=group)
 
     def on_unmount(self) -> None:
         # Textual cancels this screen's workers on unmount; a read worker
@@ -223,6 +233,16 @@ class CaseDetailScreen(Screen):
         if self._reading:
             self._reading = False
             self._release_decision(self.app)
+
+    def _left_for_good(self) -> bool:
+        """True, having said so, when a retry finds another proposal but the
+        operator has left the case: there is nowhere to ask."""
+        if self in self.app.screen_stack:
+            return False
+        self.app.notify(f"{INELIGIBLE_MESSAGES[Ineligible.NEW_PROPOSAL]} Your decision on the"
+                        f" earlier one was not sent (case {self._case_id}).",
+                        severity="warning", markup=False)
+        return True
 
     @staticmethod
     def _tell_not_taken(app: object) -> None:
@@ -283,6 +303,8 @@ class CaseDetailScreen(Screen):
                 handed_off = True
                 return
             self._pending_reject = None
+            if self._left_for_good():
+                return
             self.app.push_screen(
                 RejectProposalScreen(target),
                 callback=partial(self._on_reject_confirmed, target, operator),
@@ -351,10 +373,7 @@ class CaseDetailScreen(Screen):
             self.app.notify("A reject or approval of this case is still in flight.",
                             severity="warning", markup=False)
             return
-        self._reading = True
-        retry = self.has_pending_approval
-        self.run_worker(self._approve_flow(retry),
-                        group=DECISION_WORK if retry else "approve-proposal")
+        self._start_flow(self._approve_flow, "approve-proposal", retry=self.has_pending_approval)
 
     async def _approve_flow(self, retry: bool) -> None:
         app = self.app
@@ -381,6 +400,8 @@ class CaseDetailScreen(Screen):
                 handed_off = True
                 return
             self._pending_approval = None
+            if self._left_for_good():
+                return
             self.app.push_screen(
                 ApproveProposalScreen(target),
                 callback=partial(self._on_approve_confirmed, target, operator),

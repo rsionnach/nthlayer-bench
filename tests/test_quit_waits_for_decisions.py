@@ -13,14 +13,14 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from deciding_core import LEASE_NAME, DecidingCore
 from nthlayer_common.api_client import APIResult
-from remediation_fixtures import CASE_ID
+from remediation_fixtures import CASE_ID, produced
 from terminal_keys import at_once
 from textual.screen import ModalScreen
 
 from nthlayer_bench.app import BenchApp
 from nthlayer_bench.quitting import decisions_being_sent
 from nthlayer_bench.screens.case_bench import CaseBenchScreen
-from nthlayer_bench.screens.case_detail import CaseDetailScreen
+from nthlayer_bench.screens.case_detail import CaseDetailScreen, _decisions_in_flight
 from nthlayer_bench.sre import remediation_approve, remediation_reject
 from nthlayer_bench.sre.brief import CoreUnreachableError
 from nthlayer_bench.sre.case_bench import CaseBenchView
@@ -279,13 +279,21 @@ async def test_what_the_operator_was_told_holds_for_that_quit_only(bench, monkey
 
 
 @DECISIONS
+@pytest.mark.parametrize("quit_keys", [["ctrl+q"], ["escape", "q"], ["q", "q"]], ids=str)
+@pytest.mark.parametrize("together", [False, True], ids=["later", "at-once"])
 @pytest.mark.parametrize("read", ["whoami", "get_case"])
-async def test_a_quit_waits_for_the_read_before_a_retry(bench, key, read):
-    """The operator has decided already: no dialog asks again."""
+async def test_a_quit_waits_for_the_read_before_a_retry(bench, key, read, together, quit_keys):
+    """The operator has decided already: no dialog asks again, and leaving the
+    case takes nothing back."""
     await _leave_a_retry(bench, key)
     answer = bench.hold(read)
     before = bench.calls(read)
-    bench.press(key, "ctrl+q")
+    if together:
+        bench.press(key, *quit_keys)
+    else:
+        bench.press(key)
+        await bench.reached(read, before + 1)
+        bench.press(*quit_keys)
     await bench.reached(read, before + 1)
     await bench.stays_open()
     answer.set()
@@ -303,6 +311,49 @@ async def test_the_bench_stays_open_when_a_retry_was_not_sent(bench, key):
     await until(lambda: bench.toasts("warning") == shown + 2)
     await bench.stays_open()
     assert bench.core.written() == []
+
+
+@DECISIONS
+@pytest.mark.parametrize("left", [False, True], ids=["on-the-case", "left"])
+async def test_a_retry_that_finds_another_proposal_is_not_sent(bench, key, left):
+    """On the case the dialog asks about the new one. Elsewhere it would cover
+    whatever the operator is doing, so they are told instead."""
+    await _leave_a_retry(bench, key)
+    shown = bench.toasts("warning")
+    bench.core.rows.append(produced("remediation_proposed", 5) | {"id": "vrd-newer"})
+    read = bench.hold("get_case")
+    before = bench.calls("get_case")
+    bench.press(key)
+    await bench.reached("get_case", before + 1)
+    if left:
+        bench.press("escape")
+        await until(lambda: isinstance(bench.app.screen, CaseBenchScreen))
+    read.set()
+    if left:
+        await until(lambda: bench.toasts("warning") == shown + 1)
+        assert isinstance(bench.app.screen, CaseBenchScreen)
+    else:
+        await until(lambda: isinstance(bench.app.screen, ModalScreen))
+        assert bench.app.screen._target.remediation_id == "vrd-newer"
+        assert bench.toasts("warning") == shown
+    assert bench.core.written() == []
+
+
+@DECISIONS
+async def test_the_case_is_free_again_after_a_retry_that_outlived_it(bench, key):
+    await _leave_a_retry(bench, key)
+    case = bench.app.screen
+    read = bench.hold("get_case")
+    before = bench.calls("get_case")
+    bench.press(key)
+    await bench.reached("get_case", before + 1)
+    bench.press("escape")
+    await until(lambda: isinstance(bench.app.screen, CaseBenchScreen))
+    await until(lambda: not case.is_running)  # and unmounted
+    assert _decisions_in_flight(bench.app) == {CASE_ID}
+    read.set()
+    await until(lambda: bench.decided(key))
+    await until(lambda: _decisions_in_flight(bench.app) == set())
 
 
 @DECISIONS
