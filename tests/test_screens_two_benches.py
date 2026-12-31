@@ -12,7 +12,9 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from deciding_core import LEASE_NAME, DecidingCore, a_reject, an_approval
 from remediation_fixtures import CASE_ID
+from terminal_keys import at_once
 from textual.app import App
+from textual.pilot import Pilot
 from textual.widgets import Static
 
 from nthlayer_bench.screens.approve_proposal import ApproveProposalScreen
@@ -28,6 +30,11 @@ from nthlayer_bench.sre.remediation_approve import ApproveOutcome, approve_once
 from nthlayer_bench.sre.remediation_reject import RejectOutcome, reject_once
 
 
+async def settle(pilot) -> None:
+    for _ in range(12):  # each call to core is a turn of the loop
+        await pilot.pause()
+
+
 @pytest.fixture
 async def bench():
     """(core, screen, press): an operator with the case open."""
@@ -41,11 +48,10 @@ async def bench():
             async def press(*keys: str) -> None:
                 for key in keys:
                     await pilot.press(key)
-                    for _ in range(12):  # each call to core is a turn of the loop
-                        await pilot.pause()
+                    await settle(pilot)
 
             await app.push_screen(screen)
-            await press()
+            await settle(pilot)
             yield core, screen, press
 
 
@@ -104,6 +110,31 @@ async def test_a_decision_the_other_bench_held_up_is_sent_on_the_next_press(
     reason = (decision["judgment"]["reasoning"] if key == "a"
               else decision["outcome"]["override"]["reasoning"])
     assert reason == "ok"
+
+
+@pytest.mark.parametrize("key, written", [("a", "approval"), ("x", "override")])
+async def test_a_key_that_comes_with_enter_is_not_in_the_reason(bench, key, written):
+    core, screen, press = bench
+    await press(key)
+    at_once(screen.app, "o", "k", "j", "backspace", "enter", "x")
+    await settle(Pilot(screen.app))
+    assert core.written() == [written]
+    decision = core.rows[-1]
+    assert (decision["judgment"]["reasoning"] if key == "a"
+            else decision["outcome"]["override"]["reasoning"]) == "ok"
+    assert screen.app.screen is screen  # nor does it press x on the case
+
+
+@pytest.mark.parametrize("after", ["enter", "x"])
+@pytest.mark.parametrize("key", ["a", "x"])
+async def test_what_comes_with_the_escape_that_cancels_does_nothing(bench, key, after):
+    """The x is typed into the dialog, though that is closed by then."""
+    core, screen, press = bench
+    await press(key)
+    at_once(screen.app, "o", "k", "escape", after)
+    await settle(Pilot(screen.app))
+    assert core.written() == []
+    assert screen.app.screen is screen
 
 
 async def test_a_reject_held_up_by_an_approval_is_not_replayed_over_it(bench):

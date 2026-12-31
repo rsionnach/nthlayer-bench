@@ -45,7 +45,7 @@ from nthlayer_common.api_client import APIResult, CoreAPIClient
 from nthlayer_common.verdicts import create as verdict_create
 from nthlayer_common.verdicts.serialise import to_dict
 
-from nthlayer_bench.sre.decision_lease import NotSent, NotSentReason, decide_once
+from nthlayer_bench.sre.decision_lease import NotSent, NotSentReason, decide_once, when_free
 from nthlayer_bench.sre.reasoning_capture import DEFAULT_AUTHOR
 from nthlayer_bench.sre.remediation_proposal import (
     APPROVAL,
@@ -195,7 +195,8 @@ class ApproveOutcome(enum.Enum):
     APPROVED = "approved"                  # core stored the approval
     ALREADY_APPROVED = "already_approved"  # 409: core holds this approval's id, or the case shows one
     REFUSED = "refused"                    # another 4xx: core refused the verdict, or the lease
-    UNREACHABLE = "unreachable"            # not confirmed: transport or 5xx, also for the lease
+    UNREACHABLE = "unreachable"            # not confirmed: transport or 5xx
+    LEASE_UNANSWERED = "lease_unanswered"  # core gave no usable answer about the lease: not sent
     CASE_BUSY = "case_busy"                # another Bench is deciding: not sent
     CASE_UNREAD = "case_unread"            # core did not show the case again: not sent
     CASE_CHANGED = "case_changed"          # no longer approvable: not sent
@@ -209,6 +210,8 @@ class ApproveResult:
     core_reason: str | None = None
     # CASE_CHANGED only: what the case says now.
     why: Ineligible | None = None
+    # CASE_BUSY only, when core said: the end of the other Bench's lease.
+    free_at: datetime | None = None
 
 
 def _approve_result(answer: APIResult) -> ApproveResult:
@@ -272,7 +275,7 @@ _NOT_SENT: dict[NotSentReason, ApproveOutcome] = {
     NotSentReason.BUSY: ApproveOutcome.CASE_BUSY,
     NotSentReason.CHANGED: ApproveOutcome.CASE_CHANGED,
     NotSentReason.UNREAD: ApproveOutcome.CASE_UNREAD,
-    NotSentReason.UNANSWERED: ApproveOutcome.UNREACHABLE,
+    NotSentReason.UNANSWERED: ApproveOutcome.LEASE_UNANSWERED,
     NotSentReason.REFUSED: ApproveOutcome.REFUSED,
 }
 
@@ -280,7 +283,8 @@ _NOT_SENT: dict[NotSentReason, ApproveOutcome] = {
 def _not_approved(unsent: NotSent) -> ApproveResult:
     if unsent.why is Ineligible.ALREADY_APPROVED:
         return ApproveResult(ApproveOutcome.ALREADY_APPROVED)
-    return ApproveResult(_NOT_SENT[unsent.reason], unsent.core_reason, why=unsent.why)
+    return ApproveResult(
+        _NOT_SENT[unsent.reason], unsent.core_reason, why=unsent.why, free_at=unsent.free_at)
 
 
 async def approve_once(
@@ -328,6 +332,9 @@ OUTCOME_MESSAGES: dict[ApproveOutcome, tuple[str, str]] = {
                  " and can be rejected."),
     ApproveOutcome.UNREACHABLE: (
         "error", "Core did not confirm the approval. Press a to retry the same approval."),
+    ApproveOutcome.LEASE_UNANSWERED: (
+        "error", "Core could not say whether the case is free, so nothing was sent this time."
+                 " Press a to try again."),
     ApproveOutcome.CASE_BUSY: (
         "warning", "Someone else is deciding on this case right now, so yours was not sent."
                    " Press a to try again."),
@@ -340,15 +347,18 @@ OUTCOME_MESSAGES: dict[ApproveOutcome, tuple[str, str]] = {
 
 # Outcomes a retry may finish: the same verdict is replayed.
 RETRYABLE = frozenset({
-    ApproveOutcome.UNREACHABLE, ApproveOutcome.CASE_BUSY, ApproveOutcome.CASE_UNREAD})
+    ApproveOutcome.UNREACHABLE, ApproveOutcome.LEASE_UNANSWERED,
+    ApproveOutcome.CASE_BUSY, ApproveOutcome.CASE_UNREAD})
 
 
 def outcome_message(result: ApproveResult) -> tuple[str, str]:
     """The (severity, text) to show for ``result``, with what the case says
-    now, or core's reason."""
+    now, when it is free again, or core's reason."""
     severity, message = OUTCOME_MESSAGES[result.outcome]
     if result.why:
         message = f"{message} {INELIGIBLE_MESSAGES[result.why]}"
+    if result.free_at:
+        message = f"{message} {when_free(result.free_at)}"
     if result.core_reason:
         message = f"{message} Core said: {result.core_reason}"
     return severity, message

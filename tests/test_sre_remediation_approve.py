@@ -376,7 +376,8 @@ class TestMessages:
         assert {Ineligible.NO_PROPOSED_ACTION, Ineligible.NOT_PENDING} <= differs
 
     def test_only_what_core_did_not_take_is_retried(self):
-        assert RETRYABLE == {ApproveOutcome.UNREACHABLE, ApproveOutcome.CASE_BUSY,
+        assert RETRYABLE == {ApproveOutcome.UNREACHABLE, ApproveOutcome.LEASE_UNANSWERED,
+                             ApproveOutcome.CASE_BUSY,
                              ApproveOutcome.CASE_UNREAD}
 
     def test_core_reason_appended(self):

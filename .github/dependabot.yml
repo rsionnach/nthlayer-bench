@@ -1,6 +1,7 @@
-# Dependabot: updates for the GitHub Actions the workflows use. A patch update
-# may merge by itself (.github/workflows/dependabot-automerge.yml; its rules for
-# Python packages are the other repos', and nothing here meets them).
+# Dependabot: updates for the GitHub Actions the workflows use. An action from
+# outside GitHub is pinned to a commit, with its version in a comment, and
+# Dependabot moves both. Nothing merges by itself: a pin that moves unread is
+# no better than a tag [opensrm-8js76].
 #
 # Python dependencies are NOT here: Dependabot cannot read nthlayer-common, a
 # path source outside this repo, and failed on every run. The weekly

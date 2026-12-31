@@ -399,6 +399,9 @@ src/nthlayer_bench/
   tick tries again [opensrm-6ec6]. While another screen covers the panel its
   ticks do nothing, and it refreshes as soon as it is shown again if it missed
   one; a dialog (`ModalScreen`) leaves it in view, so it goes on [opensrm-oicu].
+- `ordered_input.py` — `OrderedInput`, for every input: its keys take effect in
+  the order they were pressed, also when several arrive in one read. In
+  Textual's own, text overtakes Enter, Backspace and Escape [opensrm-fwpka].
 - `core_text.py` — `CoreText`, the Static for text from core: no markup,
   control characters escaped, line breaks kept [opensrm-hqe8].
 - `case_bench.py` — CaseBenchPanel (Vertical): mounts in
@@ -489,6 +492,10 @@ src/nthlayer_bench/
   and `test_screens_approve_proposal.py` drive the reject and approve
   flows through CaseDetailScreen; `test_screens_operator_check.py` drives
   both against each answer core gives about who the operator is).
+- `test_workflow_actions.py` (opensrm-8js76) — every action from outside
+  GitHub is pinned to a commit with its version beside it, nothing merges a
+  pull request by itself, and the jobs that can write or read a secret, with
+  their steps and permissions, are a known list and use no uv cache.
 - `core_read.py`, `threshold_fixtures.py`, `remediation_fixtures.py`,
   `track_record_fixtures.py`, `case_fixtures.py`, `respond_read.py` — fixture helpers traced to core, to respond (its
   `read_decision`, copied from nthlayer-workers 5.4.0) and to the
@@ -895,8 +902,8 @@ opensrm-5rjv, 2026-12-12.
   refusal is an `Ineligible` member with its own message.
 - The override body is built once per confirm and kept for retry:
   core answers an identical replay 200. `UNREACHABLE`,
-  `CASE_NOT_RESOLVED`, `CASE_BUSY` and `CASE_UNREAD` (`decision_lease`
-  below) keep it on the screen; the next `x` re-reads the
+  `CASE_NOT_RESOLVED`, `LEASE_UNANSWERED`, `CASE_BUSY` and `CASE_UNREAD`
+  (`decision_lease` below) keep it on the screen; the next `x` re-reads the
   case first, replays the body with no second dialog if the same
   proposal is still pending, and drops it if the case closed or someone
   else overrode it. Every other outcome clears it; a resolve 404 is
@@ -975,8 +982,8 @@ approve. Design: the zcup design note, rulings 2026-12-14.
   child. The verdict is built once per confirm and kept for retry; a
   replay core already holds, or a second operator's approval, meets 409
   `duplicate` and reads `ALREADY_APPROVED`, so a proposal never gets two.
-  `UNREACHABLE` (transport or 5xx) is retried, as are `CASE_BUSY` and
-  `CASE_UNREAD` (`decision_lease` below); another 4xx is `REFUSED` with
+  `UNREACHABLE` (transport or 5xx) is retried, as are `LEASE_UNANSWERED`,
+  `CASE_BUSY` and `CASE_UNREAD` (`decision_lease` below); another 4xx is `REFUSED` with
   core's reason.
 - Eligibility (`approve_target`): the reject's proposal
   (`respond_proposal`: open case, respond's newest verdict a remediation
@@ -1017,12 +1024,17 @@ write only if it still takes this decision, release the lease. Decision:
 - `HOLDER` is random per process and names no one; core records the token's
   principal beside it. The same Bench renews, so a lease it failed to
   release does not stop its own retry.
-- Outcomes added to both enums: `CASE_BUSY` (another Bench is writing;
-  kept for a retry, which checks again) and `CASE_CHANGED` (with `why`, an
-  `Ineligible`; the stored decision is dropped), and `CASE_UNREAD` (the case
-  could not be read again; kept for a retry, whose own read says why). Core
-  not answering about the lease is `UNREACHABLE`; core refusing it is
-  `REFUSED` with its reason. Nothing is written in any of them.
+- Outcomes added to both enums, in all of which nothing is written:
+  - `CASE_BUSY`: another Bench is writing. Kept for a retry, which checks
+    again. `free_at` is when core says that Bench's lease runs out.
+  - `CASE_CHANGED`: with `why`, an `Ineligible`. The stored decision is dropped.
+  - `CASE_UNREAD`: the case could not be read again. Kept for a retry, whose own
+    read says why.
+  - `LEASE_UNANSWERED`: core did not answer about the lease, or with a 5xx. Kept
+    for a retry.
+
+  Core refusing the lease is `REFUSED` with its reason, and nothing is written
+  either. `UNREACHABLE` is a write core did not confirm: it may have landed.
 - A reject may follow an approval (reject wins in respond), but only by an
   operator who was shown it: `RejectTarget.approved`, which the dialog says.
 - A reject with only its resolve left takes no lease: it is decided.

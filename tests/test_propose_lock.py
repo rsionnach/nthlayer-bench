@@ -447,7 +447,9 @@ def test_the_refresh_is_set_up_as_ci_is():
     assert bench == ci_bench | {"with": ci_bench["with"] | {
         "ref": "main", "fetch-depth": 0, "persist-credentials": False}}
     assert common == ci_common | {"with": ci_common["with"] | {"persist-credentials": False}}
-    assert (floor, uv) == (ci_floor, ci_uv)
+    assert floor == ci_floor
+    # No cache: other jobs write it, and this one is given the App's key.
+    assert uv == ci_uv | {"with": {"enable-cache": False}}
 
 
 def test_the_upgrade_runs_in_the_bench_and_no_package_does():

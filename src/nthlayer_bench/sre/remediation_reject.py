@@ -39,7 +39,7 @@ from typing import Any
 
 from nthlayer_common.api_client import APIResult, CoreAPIClient
 
-from nthlayer_bench.sre.decision_lease import NotSent, NotSentReason, decide_once
+from nthlayer_bench.sre.decision_lease import NotSent, NotSentReason, decide_once, when_free
 from nthlayer_bench.sre.reasoning_capture import DEFAULT_AUTHOR
 from nthlayer_bench.sre.remediation_proposal import (
     SOURCE_SYSTEM,
@@ -110,7 +110,8 @@ class RejectOutcome(enum.Enum):
     PROPOSAL_NOT_PENDING = "proposal_not_pending"  # 422 not open: see _is_not_open
     VERDICT_NOT_FOUND = "verdict_not_found"    # 404: verdict gone
     REFUSED = "refused"                        # another 4xx, or any other 422: core refused the body, or the lease
-    UNREACHABLE = "unreachable"                # override not confirmed: transport or 5xx, also for the lease
+    UNREACHABLE = "unreachable"                # override not confirmed: transport or 5xx
+    LEASE_UNANSWERED = "lease_unanswered"  # core gave no usable answer about the lease: not sent
     CASE_NOT_RESOLVED = "case_not_resolved"    # override recorded, resolve failed: retry
     CASE_NOT_FOUND = "case_not_found"          # override recorded, core has no such case
     CASE_BUSY = "case_busy"                    # another Bench is deciding: not sent
@@ -246,6 +247,8 @@ class RejectResult:
     exc: str | None = None
     # CASE_CHANGED only: what the case says now.
     why: Ineligible | None = None
+    # CASE_BUSY only, when core said: the end of the other Bench's lease.
+    free_at: datetime | None = None
 
 
 async def _reject_and_close(
@@ -339,13 +342,14 @@ _NOT_SENT: dict[NotSentReason, RejectOutcome] = {
     NotSentReason.BUSY: RejectOutcome.CASE_BUSY,
     NotSentReason.CHANGED: RejectOutcome.CASE_CHANGED,
     NotSentReason.UNREAD: RejectOutcome.CASE_UNREAD,
-    NotSentReason.UNANSWERED: RejectOutcome.UNREACHABLE,
+    NotSentReason.UNANSWERED: RejectOutcome.LEASE_UNANSWERED,
     NotSentReason.REFUSED: RejectOutcome.REFUSED,
 }
 
 
 def _not_rejected(unsent: NotSent) -> RejectResult:
-    return RejectResult(_NOT_SENT[unsent.reason], unsent.core_reason, why=unsent.why)
+    return RejectResult(
+        _NOT_SENT[unsent.reason], unsent.core_reason, why=unsent.why, free_at=unsent.free_at)
 
 
 async def reject_once(
@@ -406,6 +410,9 @@ OUTCOME_MESSAGES: dict[RejectOutcome, tuple[str, str]] = {
         "error", "Proposal rejected, but the case was not resolved. Press x to retry."),
     RejectOutcome.CASE_NOT_FOUND: (
         "error", "Proposal rejected, but core no longer has the case to resolve."),
+    RejectOutcome.LEASE_UNANSWERED: (
+        "error", "Core could not say whether the case is free, so nothing was sent this time."
+                 " Press x to try again."),
     RejectOutcome.CASE_BUSY: (
         "warning", "Someone else is deciding on this case right now, so yours was not sent."
                    " Press x to try again."),
@@ -420,15 +427,17 @@ OUTCOME_MESSAGES: dict[RejectOutcome, tuple[str, str]] = {
 # answers an identical replay 200), then the case is resolved.
 RETRYABLE = frozenset({
     RejectOutcome.UNREACHABLE, RejectOutcome.CASE_NOT_RESOLVED,
-    RejectOutcome.CASE_BUSY, RejectOutcome.CASE_UNREAD})
+    RejectOutcome.LEASE_UNANSWERED, RejectOutcome.CASE_BUSY, RejectOutcome.CASE_UNREAD})
 
 
 def outcome_message(result: RejectResult) -> tuple[str, str]:
     """The (severity, text) to show for ``result``: the outcome's message,
-    with what the case says now, or core's reason when core gave one."""
+    with what the case says now, when it is free again, or core's reason."""
     severity, message = OUTCOME_MESSAGES[result.outcome]
     if result.why:
         message = f"{message} {INELIGIBLE_MESSAGES[result.why]}"
+    if result.free_at:
+        message = f"{message} {when_free(result.free_at)}"
     if result.core_reason:
         message = f"{message} Core said: {result.core_reason}"
     return severity, message
