@@ -14,6 +14,7 @@ from deciding_core import LEASE_NAME, DecidingCore, a_reject, an_approval
 from remediation_fixtures import CASE_ID
 from terminal_keys import at_once
 from textual.app import App
+from textual.pilot import Pilot
 from textual.widgets import Static
 
 from nthlayer_bench.screens.approve_proposal import ApproveProposalScreen
@@ -29,6 +30,11 @@ from nthlayer_bench.sre.remediation_approve import ApproveOutcome, approve_once
 from nthlayer_bench.sre.remediation_reject import RejectOutcome, reject_once
 
 
+async def settle(pilot) -> None:
+    for _ in range(12):  # each call to core is a turn of the loop
+        await pilot.pause()
+
+
 @pytest.fixture
 async def bench():
     """(core, screen, press): an operator with the case open."""
@@ -40,14 +46,12 @@ async def bench():
     with patch("nthlayer_bench.widgets.case_brief.build_paging_brief", down):
         async with app.run_test() as pilot:
             async def press(*keys: str) -> None:
-                for key in keys or [None]:
-                    if key is not None:
-                        await pilot.press(key)
-                    for _ in range(12):  # each call to core is a turn of the loop
-                        await pilot.pause()
+                for key in keys:
+                    await pilot.press(key)
+                    await settle(pilot)
 
             await app.push_screen(screen)
-            await press()
+            await settle(pilot)
             yield core, screen, press
 
 
@@ -113,7 +117,7 @@ async def test_a_key_that_comes_with_enter_is_not_in_the_reason(bench, key, writ
     core, screen, press = bench
     await press(key)
     at_once(screen.app, "o", "k", "enter", "x")
-    await press()
+    await settle(Pilot(screen.app))
     assert core.written() == [written]
     decision = core.rows[-1]
     assert (decision["judgment"]["reasoning"] if key == "a"

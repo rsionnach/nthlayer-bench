@@ -902,7 +902,7 @@ opensrm-5rjv, 2026-12-12.
   refusal is an `Ineligible` member with its own message.
 - The override body is built once per confirm and kept for retry:
   core answers an identical replay 200. `UNREACHABLE`,
-  `CASE_NOT_RESOLVED`, `NO_ANSWER`, `CASE_BUSY` and `CASE_UNREAD`
+  `CASE_NOT_RESOLVED`, `LEASE_UNANSWERED`, `CASE_BUSY` and `CASE_UNREAD`
   (`decision_lease` below) keep it on the screen; the next `x` re-reads the
   case first, replays the body with no second dialog if the same
   proposal is still pending, and drops it if the case closed or someone
@@ -982,7 +982,7 @@ approve. Design: the zcup design note, rulings 2026-12-14.
   child. The verdict is built once per confirm and kept for retry; a
   replay core already holds, or a second operator's approval, meets 409
   `duplicate` and reads `ALREADY_APPROVED`, so a proposal never gets two.
-  `UNREACHABLE` (transport or 5xx) is retried, as are `NO_ANSWER`,
+  `UNREACHABLE` (transport or 5xx) is retried, as are `LEASE_UNANSWERED`,
   `CASE_BUSY` and `CASE_UNREAD` (`decision_lease` below); another 4xx is `REFUSED` with
   core's reason.
 - Eligibility (`approve_target`): the reject's proposal
@@ -1024,14 +1024,17 @@ write only if it still takes this decision, release the lease. Decision:
 - `HOLDER` is random per process and names no one; core records the token's
   principal beside it. The same Bench renews, so a lease it failed to
   release does not stop its own retry.
-- Outcomes added to both enums: `CASE_BUSY` (another Bench is writing;
-  kept for a retry, which checks again; `free_at` is when core says its lease
-  runs out), `CASE_CHANGED` (with `why`, an
-  `Ineligible`; the stored decision is dropped), `CASE_UNREAD` (the case
-  could not be read again; kept for a retry, whose own read says why), and `NO_ANSWER`
-  (core did not answer about the lease; kept for a retry). `UNREACHABLE` is only
-  a write core did not confirm. Core refusing the lease is `REFUSED` with its
-  reason. Nothing is written in any of them.
+- Outcomes added to both enums, in all of which nothing is written:
+  - `CASE_BUSY`: another Bench is writing. Kept for a retry, which checks
+    again. `free_at` is when core says that Bench's lease runs out.
+  - `CASE_CHANGED`: with `why`, an `Ineligible`. The stored decision is dropped.
+  - `CASE_UNREAD`: the case could not be read again. Kept for a retry, whose own
+    read says why.
+  - `LEASE_UNANSWERED`: core did not answer about the lease, or with a 5xx. Kept
+    for a retry.
+
+  Core refusing the lease is `REFUSED` with its reason, and nothing is written
+  either. `UNREACHABLE` is a write core did not confirm: it may have landed.
 - A reject may follow an approval (reject wins in respond), but only by an
   operator who was shown it: `RejectTarget.approved`, which the dialog says.
 - A reject with only its resolve left takes no lease: it is decided.

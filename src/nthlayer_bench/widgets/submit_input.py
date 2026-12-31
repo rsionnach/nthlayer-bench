@@ -11,6 +11,7 @@ class SubmitInput(Input):
     slow connection, is typed meanwhile and submitted too [opensrm-fwpka].
     Handled here, Enter keeps its place among the keys."""
 
+    # Textual calls Input's own _on_key after this one: no super() call.
     async def _on_key(self, event: events.Key) -> None:
         if event.key == "enter":
             event.stop()
