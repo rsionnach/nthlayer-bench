@@ -50,3 +50,15 @@ class OrderedInput(Input):
                 await super()._on_key(event)
             else:
                 super()._on_paste(event)
+
+
+class ReasonInput(OrderedInput):
+    """The reason in a dialog that decides. Enter closes the dialog with it.
+
+    Not by way of Input.Submitted: that message comes after any keys that came
+    in the same read. An Escape among them then cancelled what Enter had
+    decided, and a second Enter closed the screen behind the dialog too
+    [opensrm-px6si]."""
+
+    async def action_submit(self) -> None:
+        self.screen.dismiss(self.value)

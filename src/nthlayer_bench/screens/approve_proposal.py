@@ -14,7 +14,7 @@ from textual.screen import ModalScreen
 from textual.widgets import Input, Static
 
 from nthlayer_bench.sre.remediation_approve import ApproveTarget, describe_approval
-from nthlayer_bench.widgets.ordered_input import OrderedInput
+from nthlayer_bench.widgets.ordered_input import ReasonInput
 
 
 class ApproveProposalScreen(ModalScreen[str | None]):
@@ -51,15 +51,12 @@ class ApproveProposalScreen(ModalScreen[str | None]):
                 id="approve-effect",
                 markup=False,
             )
-            yield OrderedInput(placeholder="Reason (optional), Enter to approve, Esc to cancel",
+            # Enter: it dismisses this screen with the reason.
+            yield ReasonInput(placeholder="Reason (optional), Enter to approve, Esc to cancel",
                               id="approve-reason")
 
     def on_mount(self) -> None:
         self.query_one("#approve-reason", Input).focus()
-
-    def on_input_submitted(self, event: Input.Submitted) -> None:
-        event.stop()
-        self.dismiss(event.value)
 
     def action_cancel(self) -> None:
         self.dismiss(None)

@@ -1,4 +1,5 @@
-"""x and a when another Bench decides on the same case (opensrm-o6c5).
+"""x and a when another Bench decides on the same case (opensrm-o6c5), and when
+several keys arrive at once (opensrm-fwpka, opensrm-px6si).
 
 Core is ``deciding_core.DecidingCore``. The operator under test has the case
 open; the other one decides through the same functions, as a client of the
@@ -135,6 +136,30 @@ async def test_what_comes_with_the_escape_that_cancels_does_nothing(bench, key, 
     await settle(Pilot(screen.app))
     assert core.written() == []
     assert screen.app.screen is screen
+
+
+@pytest.mark.parametrize(("keys", "decided", "left"), [
+    (["enter", "enter"], True, False),
+    (["o", "k", "enter", "enter", "enter"], True, False),
+    (["enter", "escape"], True, True),
+    (["escape", "enter"], False, False),
+    (["escape", "escape"], False, True),
+], ids=str)
+@pytest.mark.parametrize(("key", "written"), [("a", "approval"), ("x", "override")])
+@pytest.mark.parametrize("together", [False, True], ids=["one-by-one", "at-once"])
+async def test_keys_after_the_one_that_closes_the_dialog_act_on_the_case(
+        bench, together, key, written, keys, decided, left):
+    """Escape leaves it, Enter does nothing there [opensrm-px6si]."""
+    core, screen, press = bench
+    await press(key)
+    home, case, _dialog = screen.app.screen_stack
+    if together:
+        at_once(screen.app, *keys)
+        await settle(Pilot(screen.app))
+    else:
+        await press(*keys)
+    assert core.written() == ([written] if decided else [])
+    assert screen.app.screen_stack == ([home] if left else [home, case])
 
 
 async def test_a_reject_held_up_by_an_approval_is_not_replayed_over_it(bench):
