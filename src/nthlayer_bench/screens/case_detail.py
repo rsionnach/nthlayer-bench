@@ -397,6 +397,10 @@ class CaseDetailScreen(Screen):
                 # Approved, rejected or closed since: a stored retry is stale.
                 self._pending_approval = None
                 self._say(APPROVE_INELIGIBLE_MESSAGES[target], "warning")
+                if target is Ineligible.ALREADY_APPROVED:
+                    # What a retry was for: core took the first one, and its
+                    # answer was lost, or someone else approved.
+                    retry = False
                 return
             pending = self._pending_approval
             if pending is not None and pending[0].remediation_id == target.remediation_id:

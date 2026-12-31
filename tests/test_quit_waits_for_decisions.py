@@ -412,6 +412,64 @@ async def test_the_bench_stays_open_when_a_decision_fails_wherever_the_operator_
     assert bench.core.written() == []
 
 
+@QUITS
+@pytest.mark.parametrize(("key", "half_done"), [("a", False), ("x", False), ("x", True)],
+                         ids=["approve", "reject", "half-done reject"])
+async def test_the_bench_stays_open_when_a_retry_fails_again(bench, key, half_done, quit_keys):
+    if half_done:
+        fails = patch.object(bench.client, "resolve_case", _unreachable)
+        await bench.ask(key)
+        with fails:
+            bench.press("enter")
+            await until(lambda: len(bench.app._notifications) == 1)
+            await until(lambda: not _sending(bench))
+    else:
+        fails = bench.core_unreachable()
+        await _leave_a_retry(bench, key)
+    written = bench.core.written()
+    read = bench.hold("whoami")
+    before = bench.calls("whoami")
+    bench.press(key)
+    await bench.reached("whoami", before + 1)
+    bench.press(*quit_keys)
+    await until(lambda: bench.app._quitting)
+    shown = len(bench.app._notifications)
+    with fails:
+        read.set()
+        await until(lambda: len(bench.app._notifications) == shown + 2)
+        await bench.stays_open()
+    assert bench.core.written() == written
+    assert bench.core.case["state"] != "resolved"
+
+
+@DECISIONS
+@QUITS
+async def test_a_retry_of_what_core_took_lets_the_bench_quit(bench, key, quit_keys):
+    """Core stored the decision and its answer was lost: a retry finds it."""
+    write = {"a": "submit_verdict", "x": "apply_override"}[key]
+    take = getattr(bench.client, write)
+
+    async def lose_the_answer(*args) -> APIResult:
+        await take(*args)
+        return await _unreachable()
+
+    await bench.ask(key)
+    with patch.object(bench.client, write, lose_the_answer):
+        bench.press("enter", "ctrl+q")
+        await until(lambda: len(bench.app._notifications) == 2)
+    await bench.stays_open()
+    assert len(bench.core.written()) == 1
+    read = bench.hold("whoami")
+    before = bench.calls("whoami")
+    bench.press(key)
+    await bench.reached("whoami", before + 1)
+    bench.press(*quit_keys)
+    await bench.stays_open()
+    read.set()
+    await until(lambda: bench.quit)
+    assert bench.decided(key)
+
+
 @pytest.mark.parametrize(("reopened", "waits_in"), [
     (False, "whoami"), (False, "get_case"), (False, "resolve_case"), (True, "resolve_case")])
 @QUITS
