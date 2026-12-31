@@ -125,13 +125,16 @@ async def test_a_key_that_comes_with_enter_is_not_in_the_reason(bench, key, writ
     assert screen.app.screen is screen  # nor does it press x on the case
 
 
+@pytest.mark.parametrize("after", ["enter", "x"])
 @pytest.mark.parametrize("key", ["a", "x"])
-async def test_a_decision_cancelled_at_once_with_enter_is_not_written(bench, key):
+async def test_what_comes_with_the_escape_that_cancels_does_nothing(bench, key, after):
+    """The x is typed into the dialog, though that is closed by then."""
     core, screen, press = bench
     await press(key)
-    at_once(screen.app, "o", "k", "escape", "enter")
+    at_once(screen.app, "o", "k", "escape", after)
     await settle(Pilot(screen.app))
     assert core.written() == []
+    assert screen.app.screen is screen
 
 
 async def test_a_reject_held_up_by_an_approval_is_not_replayed_over_it(bench):
