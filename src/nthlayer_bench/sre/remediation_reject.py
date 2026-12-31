@@ -111,7 +111,7 @@ class RejectOutcome(enum.Enum):
     VERDICT_NOT_FOUND = "verdict_not_found"    # 404: verdict gone
     REFUSED = "refused"                        # another 4xx, or any other 422: core refused the body, or the lease
     UNREACHABLE = "unreachable"                # override not confirmed: transport or 5xx
-    NO_ANSWER = "no_answer"                    # core did not answer about the lease: not sent
+    LEASE_UNANSWERED = "lease_unanswered"  # core gave no usable answer about the lease: not sent
     CASE_NOT_RESOLVED = "case_not_resolved"    # override recorded, resolve failed: retry
     CASE_NOT_FOUND = "case_not_found"          # override recorded, core has no such case
     CASE_BUSY = "case_busy"                    # another Bench is deciding: not sent
@@ -342,7 +342,7 @@ _NOT_SENT: dict[NotSentReason, RejectOutcome] = {
     NotSentReason.BUSY: RejectOutcome.CASE_BUSY,
     NotSentReason.CHANGED: RejectOutcome.CASE_CHANGED,
     NotSentReason.UNREAD: RejectOutcome.CASE_UNREAD,
-    NotSentReason.UNANSWERED: RejectOutcome.NO_ANSWER,
+    NotSentReason.UNANSWERED: RejectOutcome.LEASE_UNANSWERED,
     NotSentReason.REFUSED: RejectOutcome.REFUSED,
 }
 
@@ -410,8 +410,9 @@ OUTCOME_MESSAGES: dict[RejectOutcome, tuple[str, str]] = {
         "error", "Proposal rejected, but the case was not resolved. Press x to retry."),
     RejectOutcome.CASE_NOT_FOUND: (
         "error", "Proposal rejected, but core no longer has the case to resolve."),
-    RejectOutcome.NO_ANSWER: (
-        "error", "Core did not answer, so nothing was sent this time. Press x to try again."),
+    RejectOutcome.LEASE_UNANSWERED: (
+        "error", "Core could not say whether the case is free, so nothing was sent this time."
+                 " Press x to try again."),
     RejectOutcome.CASE_BUSY: (
         "warning", "Someone else is deciding on this case right now, so yours was not sent."
                    " Press x to try again."),
@@ -426,7 +427,7 @@ OUTCOME_MESSAGES: dict[RejectOutcome, tuple[str, str]] = {
 # answers an identical replay 200), then the case is resolved.
 RETRYABLE = frozenset({
     RejectOutcome.UNREACHABLE, RejectOutcome.CASE_NOT_RESOLVED,
-    RejectOutcome.NO_ANSWER, RejectOutcome.CASE_BUSY, RejectOutcome.CASE_UNREAD})
+    RejectOutcome.LEASE_UNANSWERED, RejectOutcome.CASE_BUSY, RejectOutcome.CASE_UNREAD})
 
 
 def outcome_message(result: RejectResult) -> tuple[str, str]:

@@ -196,7 +196,7 @@ class ApproveOutcome(enum.Enum):
     ALREADY_APPROVED = "already_approved"  # 409: core holds this approval's id, or the case shows one
     REFUSED = "refused"                    # another 4xx: core refused the verdict, or the lease
     UNREACHABLE = "unreachable"            # not confirmed: transport or 5xx
-    NO_ANSWER = "no_answer"                # core did not answer about the lease: not sent
+    LEASE_UNANSWERED = "lease_unanswered"  # core gave no usable answer about the lease: not sent
     CASE_BUSY = "case_busy"                # another Bench is deciding: not sent
     CASE_UNREAD = "case_unread"            # core did not show the case again: not sent
     CASE_CHANGED = "case_changed"          # no longer approvable: not sent
@@ -275,7 +275,7 @@ _NOT_SENT: dict[NotSentReason, ApproveOutcome] = {
     NotSentReason.BUSY: ApproveOutcome.CASE_BUSY,
     NotSentReason.CHANGED: ApproveOutcome.CASE_CHANGED,
     NotSentReason.UNREAD: ApproveOutcome.CASE_UNREAD,
-    NotSentReason.UNANSWERED: ApproveOutcome.NO_ANSWER,
+    NotSentReason.UNANSWERED: ApproveOutcome.LEASE_UNANSWERED,
     NotSentReason.REFUSED: ApproveOutcome.REFUSED,
 }
 
@@ -332,8 +332,9 @@ OUTCOME_MESSAGES: dict[ApproveOutcome, tuple[str, str]] = {
                  " and can be rejected."),
     ApproveOutcome.UNREACHABLE: (
         "error", "Core did not confirm the approval. Press a to retry the same approval."),
-    ApproveOutcome.NO_ANSWER: (
-        "error", "Core did not answer, so nothing was sent this time. Press a to try again."),
+    ApproveOutcome.LEASE_UNANSWERED: (
+        "error", "Core could not say whether the case is free, so nothing was sent this time."
+                 " Press a to try again."),
     ApproveOutcome.CASE_BUSY: (
         "warning", "Someone else is deciding on this case right now, so yours was not sent."
                    " Press a to try again."),
@@ -346,7 +347,7 @@ OUTCOME_MESSAGES: dict[ApproveOutcome, tuple[str, str]] = {
 
 # Outcomes a retry may finish: the same verdict is replayed.
 RETRYABLE = frozenset({
-    ApproveOutcome.UNREACHABLE, ApproveOutcome.NO_ANSWER,
+    ApproveOutcome.UNREACHABLE, ApproveOutcome.LEASE_UNANSWERED,
     ApproveOutcome.CASE_BUSY, ApproveOutcome.CASE_UNREAD})
 
 

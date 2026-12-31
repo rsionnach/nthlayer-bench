@@ -62,7 +62,7 @@ class NotSentReason(enum.Enum):
     BUSY = "busy"              # another Bench is writing its decision on this case
     CHANGED = "changed"        # the case no longer takes this decision
     UNREAD = "unread"          # the case could not be read again
-    UNANSWERED = "unanswered"  # core did not answer about the lease
+    UNANSWERED = "unanswered"  # core did not answer about the lease, or with a 5xx
     REFUSED = "refused"        # core refused the lease
 
 
@@ -78,6 +78,8 @@ class NotSent:
     # BUSY only: when the other Bench's lease runs out, by core's clock. None
     # when core did not say.
     free_at: datetime | None = None
+    # UNANSWERED only, for the log: core's error, or the transport's.
+    problem: str | None = None
 
 
 def when_free(free_at: datetime) -> str:
@@ -110,7 +112,7 @@ def _not_granted(answer: APIResult, case_id: str) -> NotSent | None:
         return NotSent(NotSentReason.BUSY, free_at=parse_stamp(detail.get("expires_at")))
     if 400 <= code < 500:
         return NotSent(NotSentReason.REFUSED, core_reason=core_reason(answer))
-    return NotSent(NotSentReason.UNANSWERED)
+    return NotSent(NotSentReason.UNANSWERED, problem=one_line(f"{code} {answer.error}"))
 
 
 async def _check(changed: Callable[[], Awaitable[Ineligible | None]]) -> NotSent | None:
@@ -151,8 +153,8 @@ async def decide_once(
         unsent = _not_granted(
             await client.acquire_named_lease(lease_name(case_id), HOLDER, LEASE_SECONDS),
             case_id)
-    except httpx.RequestError:
-        unsent = NotSent(NotSentReason.UNANSWERED)
+    except httpx.RequestError as exc:
+        unsent = NotSent(NotSentReason.UNANSWERED, problem=type(exc).__name__)
     if unsent is None:
         # Released also after a write core did not confirm: an outage must not
         # keep the others from deciding too.
@@ -165,7 +167,9 @@ async def decide_once(
     elif unsent.reason is NotSentReason.UNANSWERED:
         # Core may have granted it and only the answer was lost.
         await _release(client, case_id)
-    logger.warning("decision_not_sent case_id=%s reason=%s why=%s core_reason=%s",
+    logger.warning("decision_not_sent case_id=%s reason=%s why=%s core_reason=%s"
+                   " free_at=%s problem=%s",
                    one_line(case_id), unsent.reason.value,
-                   unsent.why.value if unsent.why else None, unsent.core_reason)
+                   unsent.why.value if unsent.why else None, unsent.core_reason,
+                   unsent.free_at.isoformat() if unsent.free_at else None, unsent.problem)
     return unsent

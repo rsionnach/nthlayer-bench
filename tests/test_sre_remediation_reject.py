@@ -572,7 +572,7 @@ class TestMessages:
 
     def test_only_unfinished_writes_are_retried(self):
         assert RETRYABLE == {RejectOutcome.UNREACHABLE, RejectOutcome.CASE_NOT_RESOLVED,
-                             RejectOutcome.NO_ANSWER, RejectOutcome.CASE_BUSY,
+                             RejectOutcome.LEASE_UNANSWERED, RejectOutcome.CASE_BUSY,
                              RejectOutcome.CASE_UNREAD}
 
     def test_model_text_cannot_add_a_line(self):
