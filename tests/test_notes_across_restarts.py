@@ -15,6 +15,7 @@ import httpx
 import pytest
 from core_auth import ANSWERS
 from nthlayer_common.api_client import CoreAPIClient
+from terminal_keys import at_once
 from textual.widgets._toast import Toast
 
 from nthlayer_bench.app import BenchApp
@@ -780,6 +781,18 @@ async def test_a_key_typed_right_after_enter_is_not_sent(store, drafts):
         assert [v["judgment"]["reasoning"] for v in core.stored.values()] == ["a note, edited"]
         # The rest is typed text like any other.
         assert (note.value, _kept(drafts), panel._draft) == ("a note, edited!", [], None)
+
+
+async def test_a_key_that_comes_with_enter_is_not_sent(store, drafts):
+    core = Core()
+    async with _case_open(app := _app(core, store, draft_store=drafts)) as (pilot, panel):
+        panel._note_input.focus()
+        await pilot.pause()
+        at_once(app, "h", "i", "enter", "x")
+        await pilot.pause()
+        await pilot.pause()
+        assert [v["judgment"]["reasoning"] for v in core.stored.values()] == ["hi"]
+        assert (panel._note_input.value, _kept(drafts)) == ("hix", [])
 
 
 async def test_a_draft_never_replaces_what_is_being_typed(store, drafts):

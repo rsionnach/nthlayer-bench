@@ -14,6 +14,7 @@ from textual.screen import ModalScreen
 from textual.widgets import Input, Static
 
 from nthlayer_bench.sre.remediation_reject import RejectTarget, describe_proposal
+from nthlayer_bench.widgets.submit_input import SubmitInput
 
 
 EFFECT = "The proposal is overridden and the case is closed. Nothing is executed."
@@ -54,8 +55,8 @@ class RejectProposalScreen(ModalScreen[str | None]):
                 id="reject-effect",
                 markup=False,
             )
-            yield Input(placeholder="Reason (optional), Enter to reject, Esc to cancel",
-                        id="reject-reason")
+            yield SubmitInput(placeholder="Reason (optional), Enter to reject, Esc to cancel",
+                              id="reject-reason")
 
     def on_mount(self) -> None:
         self.query_one("#reject-reason", Input).focus()

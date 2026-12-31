@@ -12,6 +12,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from deciding_core import LEASE_NAME, DecidingCore, a_reject, an_approval
 from remediation_fixtures import CASE_ID
+from terminal_keys import at_once
 from textual.app import App
 from textual.widgets import Static
 
@@ -39,8 +40,9 @@ async def bench():
     with patch("nthlayer_bench.widgets.case_brief.build_paging_brief", down):
         async with app.run_test() as pilot:
             async def press(*keys: str) -> None:
-                for key in keys:
-                    await pilot.press(key)
+                for key in keys or [None]:
+                    if key is not None:
+                        await pilot.press(key)
                     for _ in range(12):  # each call to core is a turn of the loop
                         await pilot.pause()
 
@@ -104,6 +106,19 @@ async def test_a_decision_the_other_bench_held_up_is_sent_on_the_next_press(
     reason = (decision["judgment"]["reasoning"] if key == "a"
               else decision["outcome"]["override"]["reasoning"])
     assert reason == "ok"
+
+
+@pytest.mark.parametrize("key, written", [("a", "approval"), ("x", "override")])
+async def test_a_key_that_comes_with_enter_is_not_in_the_reason(bench, key, written):
+    core, screen, press = bench
+    await press(key)
+    at_once(screen.app, "o", "k", "enter", "x")
+    await press()
+    assert core.written() == [written]
+    decision = core.rows[-1]
+    assert (decision["judgment"]["reasoning"] if key == "a"
+            else decision["outcome"]["override"]["reasoning"]) == "ok"
+    assert screen.app.screen is screen  # nor does it press x on the case
 
 
 async def test_a_reject_held_up_by_an_approval_is_not_replayed_over_it(bench):
