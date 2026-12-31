@@ -46,7 +46,7 @@ from nthlayer_bench.sre.thresholds import describe_exception, one_line
 from nthlayer_bench.sre.write_queue import WriteQueue
 from nthlayer_bench.widgets.core_text import CoreText
 from nthlayer_bench.widgets.polling import REFRESH_SECONDS, PollingPanel
-from nthlayer_bench.widgets.submit_input import SubmitInput
+from nthlayer_bench.widgets.ordered_input import OrderedInput
 
 logger = logging.getLogger(__name__)
 
@@ -153,7 +153,7 @@ class ReasoningCapturePanel(PollingPanel, Vertical):
         with Vertical(id="notes-box"):
             yield _NotesList(id="notes-list")
         # Selected on focus, a note given back would be replaced by the first key.
-        self._note_input = SubmitInput(
+        self._note_input = OrderedInput(
             placeholder="Add a note (Enter to submit)…", id="note-input", select_on_focus=False)
         yield self._note_input
         yield CoreText(id="status")

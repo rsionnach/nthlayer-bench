@@ -788,7 +788,7 @@ async def test_a_key_that_comes_with_enter_is_not_sent(store, drafts):
     async with _case_open(app := _app(core, store, draft_store=drafts)) as (pilot, panel):
         panel._note_input.focus()
         await pilot.pause()
-        at_once(app, "h", "i", "enter", "x")
+        at_once(app, "h", "i", "j", "backspace", "enter", "x")
         await pilot.pause()
         await pilot.pause()
         assert [v["judgment"]["reasoning"] for v in core.stored.values()] == ["hi"]

@@ -10,4 +10,5 @@ def at_once(app: App, *keys: str) -> None:
     that the app hands each on before the last is done with. ``pilot.press``
     waits after each."""
     for key in keys:
-        app.post_message(events.Key(key, key if len(key) == 1 else None))
+        character = " " if key == "space" else key if len(key) == 1 else None
+        app.post_message(events.Key(key, character))

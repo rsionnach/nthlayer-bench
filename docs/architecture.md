@@ -399,9 +399,9 @@ src/nthlayer_bench/
   tick tries again [opensrm-6ec6]. While another screen covers the panel its
   ticks do nothing, and it refreshes as soon as it is shown again if it missed
   one; a dialog (`ModalScreen`) leaves it in view, so it goes on [opensrm-oicu].
-- `submit_input.py` — `SubmitInput`, every input that Enter submits: a key
-  that came with Enter in one read is not submitted with it
-  [opensrm-fwpka].
+- `ordered_input.py` — `OrderedInput`, for every input: its keys take effect in
+  the order they were pressed, also when several arrive in one read. In
+  Textual's own, text overtakes Enter, Backspace and Escape [opensrm-fwpka].
 - `core_text.py` — `CoreText`, the Static for text from core: no markup,
   control characters escaped, line breaks kept [opensrm-hqe8].
 - `case_bench.py` — CaseBenchPanel (Vertical): mounts in

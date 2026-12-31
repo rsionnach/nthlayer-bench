@@ -116,13 +116,22 @@ async def test_a_decision_the_other_bench_held_up_is_sent_on_the_next_press(
 async def test_a_key_that_comes_with_enter_is_not_in_the_reason(bench, key, written):
     core, screen, press = bench
     await press(key)
-    at_once(screen.app, "o", "k", "enter", "x")
+    at_once(screen.app, "o", "k", "j", "backspace", "enter", "x")
     await settle(Pilot(screen.app))
     assert core.written() == [written]
     decision = core.rows[-1]
     assert (decision["judgment"]["reasoning"] if key == "a"
             else decision["outcome"]["override"]["reasoning"]) == "ok"
     assert screen.app.screen is screen  # nor does it press x on the case
+
+
+@pytest.mark.parametrize("key", ["a", "x"])
+async def test_a_decision_cancelled_at_once_with_enter_is_not_written(bench, key):
+    core, screen, press = bench
+    await press(key)
+    at_once(screen.app, "o", "k", "escape", "enter")
+    await settle(Pilot(screen.app))
+    assert core.written() == []
 
 
 async def test_a_reject_held_up_by_an_approval_is_not_replayed_over_it(bench):
