@@ -250,6 +250,26 @@ def test_a_note_being_sent_when_the_bench_quits_reaches_core_once(
     assert _on_disk(store) == []
 
 
+def test_a_note_sent_in_the_same_read_as_the_quit_is_kept(tmp_path, server):
+    """Textual runs Ctrl+Q ahead of an Enter that is still on its way up
+    [opensrm-5b6eg]."""
+    store = NoteStore(tmp_path / "notes", server.url)
+
+    async def note_and_quit(app: BenchApp) -> None:
+        await _until(lambda: app.screen.query(ReasoningCapturePanel))
+        panel = app.screen.query_one(ReasoningCapturePanel)
+        await _until(lambda: panel._cached_case)
+        server.core.note = "silent"
+        panel._note_input.focus()
+        await _until(lambda: app.focused is panel._note_input)
+        at_once(app, "o", "k", "enter", "ctrl+q")
+        await _until(lambda: app._exit)
+
+    _run_and_quit(server, store, note_and_quit)
+    (note,) = store.load(ALICE.recorded, datetime.now(timezone.utc)).notes
+    assert note.verdict.judgment.reasoning == "ok"
+
+
 async def test_a_note_left_by_an_earlier_run_is_queued_and_announced(store):
     _leave(store, "a note", ALICE.recorded)
     async with (app := _app(Core(), store)).run_test() as pilot:

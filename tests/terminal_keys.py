@@ -11,7 +11,7 @@ from textual.app import App
 _BYTES = {
     "enter": "\r", "backspace": "\x7f", "escape": "\x1b[27u", "tab": "\t", "shift+tab": "\x1b[Z",
     "left": "\x1b[D", "home": "\x1b[H", "end": "\x1b[F", "shift+home": "\x1b[1;2H",
-    "ctrl+u": "\x15", "f1": "\x1bOP", "space": " ",
+    "ctrl+q": "\x11", "ctrl+u": "\x15", "f1": "\x1bOP", "space": " ",
 }
 
 
