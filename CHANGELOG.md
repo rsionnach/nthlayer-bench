@@ -6,6 +6,13 @@ across the ecosystem under the v1.5 epic plan; we did not reconstruct phase-by-p
 git history because that history did not exist as commits at the time the work
 was being done. This narrative is the honest substitute.
 
+## [1.19.2](https://github.com/rsionnach/nthlayer-bench/compare/v1.19.1...v1.19.2) (2027-01-01)
+
+
+### Bug Fixes
+
+* a quit waits for the decisions being sent (opensrm-5b6eg) ([f67eba8](https://github.com/rsionnach/nthlayer-bench/commit/f67eba8e9ef4d31f93401472bbe736b3adef760a))
+
 ## [1.19.1](https://github.com/rsionnach/nthlayer-bench/compare/v1.19.0...v1.19.1) (2026-12-31)
 
 
