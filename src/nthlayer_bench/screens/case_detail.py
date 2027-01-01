@@ -19,10 +19,11 @@ from __future__ import annotations
 
 import logging
 import weakref
+from collections.abc import Awaitable, Callable
 from datetime import datetime, timezone
 from functools import partial
 
-from textual.app import ComposeResult
+from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
 from textual.screen import Screen
@@ -30,6 +31,7 @@ from textual.widgets import Footer, Header, Static
 
 from nthlayer_common.api_client import CoreAPIClient
 
+from nthlayer_bench.quitting import DECISION_WORK
 from nthlayer_bench.screens.approve_proposal import ApproveProposalScreen
 from nthlayer_bench.screens.reject_proposal import RejectProposalScreen
 from nthlayer_bench.sre.brief import BriefError
@@ -148,7 +150,7 @@ class CaseDetailScreen(Screen):
         self.last_approve_outcome: ApproveOutcome | None = None
         # Why the last x or a was not offered, None if it was [opensrm-hz6y].
         self.last_refusal: Refusal | None = None
-        # True from x or a until the read worker ends or hands off to the writes.
+        # True from x or a until the read on this screen ends or hands off to the writes.
         self._reading = False
 
     @property
@@ -184,8 +186,7 @@ class CaseDetailScreen(Screen):
         self.last_refusal = decision_refusal(check, approving=approving)
         if self.last_refusal is None:
             return check.identity
-        self.app.notify(refusal_message(self.last_refusal, check, approving=approving),
-                        severity="warning", markup=False)
+        self._say(refusal_message(self.last_refusal, check, approving=approving), "warning")
         return None
 
     def _tell_app(self, check: OperatorCheck) -> None:
@@ -201,15 +202,28 @@ class CaseDetailScreen(Screen):
         The work runs in workers, never in the key handler: Textual awaits
         an async action in the message loop, so a slow core (each call may
         retry for minutes) would otherwise hold every key, escape included.
-        The read runs on this screen and dies with it; the writes run on the
-        app, so leaving the screen cannot cut a reject off halfway.
+        The read before a dialog runs on this screen and dies with it; a retry
+        and the writes run on the app, so leaving the screen cannot cut a
+        reject off.
         """
         if not self._claim_decision():
             self.app.notify("A reject or approval of this case is still in flight.",
                             severity="warning", markup=False)
             return
-        self._reading = True
-        self.run_worker(self._reject_flow(), group="reject-proposal")
+        self._start_flow(self._reject_flow, "reject-proposal", retry=self.has_pending_reject)
+
+    def _start_flow(
+        self, flow: Callable[[bool], Awaitable[None]], group: str, *, retry: bool
+    ) -> None:
+        """Read the case, then ask or send. A retry is decided already: no
+        dialog asks again. So it is the app's work, as the writes are: leaving
+        the case does not stop it, a quit waits for it, and the Bench stays open
+        if it is not sent."""
+        if retry:
+            self.app.run_worker(flow(retry), group=DECISION_WORK)
+        else:
+            self._reading = True
+            self.run_worker(flow(retry), group=group)
 
     def on_unmount(self) -> None:
         # Textual cancels this screen's workers on unmount; a read worker
@@ -218,6 +232,39 @@ class CaseDetailScreen(Screen):
         if self._reading:
             self._reading = False
             self._release_decision(self.app)
+
+    def _nowhere_to_ask(self, retry: bool) -> bool:
+        """True when the operator has left the case. A retry gets here when
+        respond has made another proposal, and then they are told."""
+        if self in self.app.screen_stack:
+            return False
+        if retry:
+            self._say(f"{INELIGIBLE_MESSAGES[Ineligible.NEW_PROPOSAL]} Your decision on the"
+                      " earlier one was not sent.", "warning")
+        return True
+
+    def _say(self, message: str, severity: str) -> None:
+        """A toast about this case, which it names once the operator has left:
+        what is on the screen then is something else."""
+        if self not in self.app.screen_stack:
+            message = f"Case {self._case_id}: {message}"
+        self.app.notify(message, severity=severity, markup=False)
+
+    @staticmethod
+    def _tell_not_taken(app: object) -> None:
+        """Core does not have a decision as the operator meant it: a Bench that
+        is quitting stays open."""
+        decision_not_taken = getattr(app, "decision_not_taken", None)
+        if callable(decision_not_taken):
+            decision_not_taken()
+
+    def _report_outcome(self, app: App, severity: str, message: str) -> None:
+        """Show how a decision ended. The message tables give "information" to
+        the outcomes in which core has it as the operator meant it, and to no
+        other."""
+        self._say(message, severity)
+        if severity != "information":
+            self._tell_not_taken(app)
 
     def _claim_decision(self) -> bool:
         """Mark this case's decision in flight; False if one already is."""
@@ -230,7 +277,7 @@ class CaseDetailScreen(Screen):
     def _release_decision(self, app: object) -> None:
         _decisions_in_flight(app).discard(self._case_id)
 
-    async def _reject_flow(self) -> None:
+    async def _reject_flow(self, retry: bool) -> None:
         app = self.app
         handed_off = False
         try:
@@ -245,7 +292,7 @@ class CaseDetailScreen(Screen):
             if isinstance(target, Ineligible):
                 # Closed or overridden elsewhere since: a stored retry is stale.
                 self._pending_reject = None
-                self.app.notify(INELIGIBLE_MESSAGES[target], severity="warning", markup=False)
+                self._say(INELIGIBLE_MESSAGES[target], "warning")
                 return
             if target.override_recorded:
                 # The reject was confirmed before and its override landed;
@@ -262,6 +309,8 @@ class CaseDetailScreen(Screen):
                 handed_off = True
                 return
             self._pending_reject = None
+            if self._nowhere_to_ask(retry):
+                return
             self.app.push_screen(
                 RejectProposalScreen(target),
                 callback=partial(self._on_reject_confirmed, target, operator),
@@ -271,6 +320,8 @@ class CaseDetailScreen(Screen):
             self._reading = False
             if not handed_off:
                 self._release_decision(app)
+                if retry:
+                    self._tell_not_taken(app)
 
     def _on_reject_confirmed(
         self, target: RejectTarget, operator: OperatorIdentity, reason: str | None,
@@ -280,6 +331,7 @@ class CaseDetailScreen(Screen):
         if not self._claim_decision():
             self.app.notify("Another reject or approval of this case is in flight; nothing was sent.",
                             severity="warning", markup=False)
+            self._tell_not_taken(self.app)
             return
         # Built once: a retry must replay this body exactly.
         body = build_reject_override(target, reason, now=datetime.now(timezone.utc),
@@ -293,11 +345,11 @@ class CaseDetailScreen(Screen):
         else:
             logger.error("decision_read_failed", exc_info=exc)
             reason = describe_exception(exc)
-        self.app.notify(f"Could not read the case: {reason}", severity="error", markup=False)
+        self._say(f"Could not read the case: {reason}", "error")
 
     def _start_write(self, target: RejectTarget, body: dict | None) -> None:
         """Hand the writes to an app worker; it releases the case's claim."""
-        self.app.run_worker(self._write(target, body), group="reject-proposal-write")
+        self.app.run_worker(self._write(target, body), group=DECISION_WORK)
 
     async def _write(self, target: RejectTarget, body: dict | None) -> None:
         app = self.app
@@ -312,7 +364,7 @@ class CaseDetailScreen(Screen):
             self.last_reject_outcome = result.outcome
             self._pending_reject = (target, body) if result.outcome in RETRYABLE else None
             severity, message = outcome_message(result)
-            self.app.notify(message, severity=severity, markup=False)
+            self._report_outcome(app, severity, message)
         finally:
             self._release_decision(app)
 
@@ -327,10 +379,9 @@ class CaseDetailScreen(Screen):
             self.app.notify("A reject or approval of this case is still in flight.",
                             severity="warning", markup=False)
             return
-        self._reading = True
-        self.run_worker(self._approve_flow(), group="approve-proposal")
+        self._start_flow(self._approve_flow, "approve-proposal", retry=self.has_pending_approval)
 
-    async def _approve_flow(self) -> None:
+    async def _approve_flow(self, retry: bool) -> None:
         app = self.app
         handed_off = False
         try:
@@ -345,8 +396,11 @@ class CaseDetailScreen(Screen):
             if isinstance(target, Ineligible):
                 # Approved, rejected or closed since: a stored retry is stale.
                 self._pending_approval = None
-                self.app.notify(APPROVE_INELIGIBLE_MESSAGES[target], severity="warning",
-                                markup=False)
+                self._say(APPROVE_INELIGIBLE_MESSAGES[target], "warning")
+                if target is Ineligible.ALREADY_APPROVED:
+                    # What a retry was for: core took the first one, and its
+                    # answer was lost, or someone else approved.
+                    retry = False
                 return
             pending = self._pending_approval
             if pending is not None and pending[0].remediation_id == target.remediation_id:
@@ -355,6 +409,8 @@ class CaseDetailScreen(Screen):
                 handed_off = True
                 return
             self._pending_approval = None
+            if self._nowhere_to_ask(retry):
+                return
             self.app.push_screen(
                 ApproveProposalScreen(target),
                 callback=partial(self._on_approve_confirmed, target, operator),
@@ -363,6 +419,8 @@ class CaseDetailScreen(Screen):
             self._reading = False
             if not handed_off:
                 self._release_decision(app)
+                if retry:
+                    self._tell_not_taken(app)
 
     def _on_approve_confirmed(
         self, target: ApproveTarget, operator: OperatorIdentity, reason: str | None,
@@ -372,6 +430,7 @@ class CaseDetailScreen(Screen):
         if not self._claim_decision():
             self.app.notify("Another reject or approval of this case is in flight; nothing was sent.",
                             severity="warning", markup=False)
+            self._tell_not_taken(self.app)
             return
         # Built once: a retry must replay this verdict exactly.
         verdict = build_approval_verdict(target, reason, now=datetime.now(timezone.utc),
@@ -380,7 +439,7 @@ class CaseDetailScreen(Screen):
 
     def _start_approve_write(self, target: ApproveTarget, verdict: dict) -> None:
         """Hand the write to an app worker; it releases the case's claim."""
-        self.app.run_worker(self._approve_write(target, verdict), group="approve-proposal-write")
+        self.app.run_worker(self._approve_write(target, verdict), group=DECISION_WORK)
 
     async def _approve_write(self, target: ApproveTarget, verdict: dict) -> None:
         app = self.app
@@ -396,7 +455,7 @@ class CaseDetailScreen(Screen):
             self._pending_approval = (
                 (target, verdict) if result.outcome in APPROVE_RETRYABLE else None)
             severity, message = approve_outcome_message(result)
-            self.app.notify(message, severity=severity, markup=False)
+            self._report_outcome(app, severity, message)
         finally:
             self._release_decision(app)
 

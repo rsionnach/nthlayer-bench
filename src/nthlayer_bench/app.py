@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
+import time
 from collections.abc import Callable
 from enum import Enum
 from typing import TypeVar
@@ -25,6 +27,7 @@ from textual.widgets import Footer, Header, Static
 from nthlayer_common.api_client import CoreAPIClient
 
 from nthlayer_bench import __version__
+from nthlayer_bench.quitting import decisions_sent, earlier_keys
 from nthlayer_bench.sre.drafts import Drafts, DraftStore
 from nthlayer_bench.sre.escalation import (
     EscalationEvent,
@@ -63,6 +66,20 @@ LAST_WORD_SECONDS = 60.0
 # at each decision: a restarted core may have other tokens. It keeps the header
 # and the author of new notes right; a decision asks core itself.
 OPERATOR_CHECK_SECONDS = 30.0
+
+# How long a quit waits for a decision before it says so. Until then more quits
+# change nothing.
+QUIT_NOTICE_SECONDS = 1.0
+
+# A quit that comes sooner after the last one is the same key, held down: it must
+# not cut off a decision the operator has only just been told about. Longer than
+# keyboards wait before they repeat (0.66 s under X11, the longest default).
+# Repeats further apart than this, from a keyboard set slower or a connection that
+# stalls, still count as another quit.
+QUIT_REPEAT_SECONDS = 0.7
+
+# How long that toast stays, and so how often it is shown while the wait lasts.
+QUIT_REMINDER_SECONDS = 10.0
 
 # Map breach severity to Textual's toast severity (which controls
 # colour/persistence). Hoisted to module scope so the mapping is
@@ -274,6 +291,18 @@ class BenchApp(App):
         # still be here when its case is opened again.
         self._draft_store = draft_store
         self.drafts = Drafts(draft_store, no_store_reason=no_store_reason)
+        # True while a quit waits (_quit), so that another starts no second wait.
+        self._quitting = False
+        # When the last quit came, held keys included.
+        self._last_quit = -math.inf
+        # True once the operator was told what it waits for: the next quit
+        # leaves without it.
+        self._may_leave = False
+        # Shows that toast.
+        self._quit_notice: Timer | None = None
+        # How many decisions core did not confirm in this run. It only grows:
+        # _quit compares it before and after its wait.
+        self._not_taken = 0
 
     @property
     def write_queue(self) -> WriteQueue:
@@ -298,6 +327,53 @@ class BenchApp(App):
         if self._client is None:
             self._client = CoreAPIClient(base_url=self.core_url)
         return self._client
+
+    async def action_quit(self) -> None:
+        """Quit, once core has what the operator decided [opensrm-5b6eg]."""
+        now = time.monotonic()
+        held_down = now - self._last_quit < QUIT_REPEAT_SECONDS
+        self._last_quit = now
+        if held_down:
+            return
+        if self._may_leave:
+            logger.warning("quit_before_decision_confirmed")
+            self.exit()
+        elif not self._quitting:
+            self._quitting = True
+            # In a worker: the app has to go on handling keys and messages.
+            self.run_worker(self._quit(), group="quit")
+
+    async def _quit(self) -> None:
+        not_taken = self._not_taken
+        self._quit_notice = self.set_timer(QUIT_NOTICE_SECONDS, self._offer_to_leave)
+        try:
+            await earlier_keys(self)
+            await decisions_sent(self)
+            if self._not_taken == not_taken:
+                self.exit()
+            else:
+                # A retry is only in memory, and why it is needed only on screen.
+                self.notify("Core has not confirmed your decision, so the Bench is still open."
+                            " Check the case and decide again if needed, or quit again to leave.",
+                            title="Not quitting", severity="warning", timeout=LAST_WORD_SECONDS)
+        finally:
+            self._quit_notice.stop()
+            self._quitting = self._may_leave = False
+
+    def decision_not_taken(self) -> None:
+        """A screen's word that core does not have a decision as it was meant."""
+        self._not_taken += 1
+
+    def _offer_to_leave(self) -> None:
+        """Say what the quit waits for, again and again while it does. From now
+        on the next quit leaves at once."""
+        if not self._quitting:
+            return  # the wait ended as the timer went off
+        self._may_leave = True
+        self.notify("Waiting for core to confirm your decision. Quit again to leave now:"
+                    " the decision may then be lost.",
+                    title="Quitting", severity="warning", timeout=QUIT_REMINDER_SECONDS)
+        self._quit_notice = self.set_timer(QUIT_REMINDER_SECONDS, self._offer_to_leave)
 
     async def _on_exit_app(self) -> None:
         # Close the shared CoreAPIClient on app shutdown so the underlying

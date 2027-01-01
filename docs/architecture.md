@@ -57,6 +57,13 @@ src/nthlayer_bench/
                 #   instance per app run).
                 # - _on_exit_app closes client in try/finally so Textual
                 #   super cleanup always runs.
+                # - action_quit (Ctrl+Q, q, the palette) waits for the keys
+                #   pressed before it, then for the decisions being sent
+                #   (quitting.py). If core has not confirmed one, the Bench
+                #   stays open. After QUIT_NOTICE_SECONDS=1 it says what it
+                #   waits for, and a second quit leaves at once. One within
+                #   QUIT_REPEAT_SECONDS=0.7 of the last is a key held down
+                #   and does nothing (opensrm-5b6eg).
                 # - _escalation_monitor (EscalationMonitor, one-per-session).
                 # - _escalation_lock (asyncio.Lock, skip-if-locked guard
                 #   against duplicate toasts).
@@ -80,6 +87,8 @@ src/nthlayer_bench/
                 #   persistent, "high"→"warning"/orange).
                 # - notify() override: every toast is plain text with its
                 #   control characters escaped.
+  quitting.py   # What a quit waits for: earlier_keys(), decisions_sent();
+                # DECISION_WORK, the group of the workers that send one.
   screens/      # Textual Screens — see "Per-feature design" below
   sre/          # Pure async logic (no Textual imports), one file per
                 # operator command
@@ -519,6 +528,9 @@ src/nthlayer_bench/
   pinned. Across the modules that read a case: `test_sre_case_chain.py`
   (against what the producers write) and `test_sre_case_hostile.py` (every
   field of it given every kind of value).
+- `test_quit_waits_for_decisions.py` — a quit while a decision is on its way to
+  a core that holds, refuses or never gets it [opensrm-5b6eg].
+  `test_quitting.py` — the wait for the earlier keys, on slow widgets.
 - `test_notes_across_restarts.py` — an unsent note or a draft from one Bench to the
   next: the app run and quit as the command does it, against a core on a
   socket that refuses, says nothing, or stores the note and says nothing
@@ -1006,6 +1018,19 @@ approve. Design: the zcup design note, rulings 2026-12-14.
   decision per case in flight (`_DECISIONS_IN_FLIGHT`, shared with the
   reject, so a reject and an approve of one case never write at once).
   Every outcome is logged, INFO for `APPROVED`, WARNING otherwise.
+- Quitting (`quitting.py`) [opensrm-5b6eg]. A quit used to close the client
+  under a decision being sent: it was lost, or a reject stored its override and
+  left the case open. Now every worker that takes a decision to core is in the
+  `DECISION_WORK` group, a retry's read included, and a quit waits for them
+  without a time limit. Such a read runs on the app too: `q` `q` leaves the
+  case first, which cancelled it. A decision core has not confirmed (any outcome but an
+  "information" one, or not sent) is told to the app
+  (`BenchApp.decision_not_taken`), and the Bench then stays open: the retry is
+  only in memory. The read before a dialog holds up no quit: nothing is
+  decided yet. Notes do not either: they are on disk.
+- Textual runs Ctrl+Q ahead of an Enter from the same read, so a quit first
+  waits for the earlier keys (`earlier_keys`): twice up from the focused widget
+  to the app, once for the keys and once for the messages they cause.
 
 ### `decision_lease` — one decision on a case at a time (opensrm-o6c5)
 
